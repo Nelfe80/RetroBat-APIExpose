@@ -33,6 +33,12 @@ public sealed class NelfePlayOptions
     public bool ShowMultiplayerCollection { get; set; } = true;
 
     /// <summary>
+    /// EXTEND MODE : la ROM derivee (Dune II patche) est marquee <c>hidden</c> dans la gamelist de son systeme, pour n'etre vue que dans la
+    /// collection MULTIPLAYER (le jeu d'origine reste dans la liste du systeme). Couper si EmulationStation cache aussi le jeu de la collection.
+    /// </summary>
+    public bool HideExtendGamesFromSystem { get; set; } = true;
+
+    /// <summary>
     /// Afficher la collection « NelfePlay Adventure » (26/11/2026) : les aventures a plusieurs qui se reprennent. Visible par
     /// defaut comme MULTIPLAYER, dont elle suit les gamerooms ; hors <see cref="Enabled"/>, elle disparait.
     /// </summary>

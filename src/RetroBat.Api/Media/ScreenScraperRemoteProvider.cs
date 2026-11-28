@@ -69,6 +69,7 @@ public sealed class ScreenScraperRemoteProvider
     private readonly ApiExposeTaxonomyService _taxonomy;
     private readonly MediaLocalizationResolver _mediaLocalizationResolver;
     private readonly ILogger<ScreenScraperRemoteProvider>? _logger;
+    private readonly RetroBat.Api.Extend.ExtendFiches? _extendFiches;
     private readonly HttpClient _httpClient = new()
     {
         Timeout = TimeSpan.FromSeconds(45)
@@ -87,8 +88,10 @@ public sealed class ScreenScraperRemoteProvider
         IOptionsMonitor<ApiExposeOptions> options,
         ApiExposeTaxonomyService taxonomy,
         MediaLocalizationResolver mediaLocalizationResolver,
-        ILogger<ScreenScraperRemoteProvider>? logger = null)
+        ILogger<ScreenScraperRemoteProvider>? logger = null,
+        RetroBat.Api.Extend.ExtendFiches? extendFiches = null)
     {
+        _extendFiches = extendFiches;
         _connectionService = connectionService;
         _capabilityService = capabilityService;
         _projectionService = projectionService;
@@ -807,9 +810,14 @@ public sealed class ScreenScraperRemoteProvider
         string requestedLanguage,
         CancellationToken cancellationToken)
     {
-        foreach (var romName in BuildCatalogRomNames(plan))
+        // EXTEND MODE (28/11) : un jeu derive d'une conversion est demande a ScreenScraper sous l'identite de sa ROM D'ORIGINE
+        // (libelle, taille, md5, crc de la fiche) : la ROM patchee, elle, n'existe pas chez lui. Le jeu garde son nom et sa fiche.
+        var derive = _extendFiches?.Reconnaitre(plan.FrontendSystemId, plan.GamePath, plan.GamelistMd5);
+        var origine = RetroBat.Api.Extend.ExtendIdentite.Origine(derive);
+        var noms = origine is not null ? origine.NomsDeRom : BuildCatalogRomNames(plan);
+        foreach (var romName in noms)
         {
-            var uri = BuildCatalogUrl(connection, screenScraperSystemId, plan, romName);
+            var uri = BuildCatalogUrl(connection, screenScraperSystemId, plan, romName, origine);
             await MediaUpdateAuditLog.AppendAsync(
                 plan,
                 "remote-scrape-catalog-query",
@@ -861,10 +869,21 @@ public sealed class ScreenScraperRemoteProvider
             }
 
             var payload = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-            await TryWriteRawCatalogCacheAsync(plan, romName, payload, cancellationToken);
+            // Jamais de copie brute pour un jeu derive : elle porterait le nom et le texte de l'ORIGINE, et trois services la
+            // relisent pour reecrire les textes du jeu (MediaPrefetch, MediaMaintenance, GamelistUpdate).
+            if (derive is null)
+            {
+                await TryWriteRawCatalogCacheAsync(plan, romName, payload, cancellationToken);
+            }
+
             using var document = JsonDocument.Parse(payload);
             _capabilityService.UpdateFromResponse(document.RootElement, "jeuInfos.php");
             var catalog = ParseCatalog(document.RootElement, requestedLanguage);
+            if (catalog != null && derive is not null)
+            {
+                AppliquerFiche(catalog, derive);
+            }
+
             if (catalog != null)
             {
                 await MediaUpdateAuditLog.AppendAsync(
@@ -1324,17 +1343,63 @@ public sealed class ScreenScraperRemoteProvider
         }
     }
 
-    private string BuildCatalogUrl(
+    /// <summary>
+    /// EXTEND MODE : le jeu garde SON identite (nom, joueurs, resume par langue de la fiche) ; ScreenScraper ne fournit que ce que la
+    /// fiche ne dit pas (genre, famille, studio, annee, medias de l'origine). Le resume de l'origine est ecarte, la traduction
+    /// automatique retombe sur le resume anglais de la fiche pour une langue que la fiche n'a pas.
+    /// </summary>
+    internal static void AppliquerFiche(ScreenScraperGameCatalog catalog, RetroBat.Api.Extend.ExtendConversion derive)
+    {
+        if (RetroBat.Api.Extend.ExtendIdentite.Nom(derive) is { } nom)
+        {
+            catalog.Name = nom;
+        }
+
+        if (RetroBat.Api.Extend.ExtendIdentite.Joueurs(derive.Fiche) is { } joueurs)
+        {
+            catalog.Players = joueurs;
+        }
+
+        var resumes = RetroBat.Api.Extend.ExtendIdentite.Resumes(derive.Fiche);
+        if (resumes.Count > 0)
+        {
+            catalog.SynopsisByLanguage = new Dictionary<string, string>(resumes, StringComparer.OrdinalIgnoreCase);
+        }
+        else
+        {
+            catalog.SynopsisByLanguage = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    internal static string BuildCatalogUrl(
         ScreenScraperConnectionInfo connection,
         string screenScraperSystemId,
         MediaProjectionPlan plan,
-        string romName)
+        string romName,
+        RetroBat.Api.Extend.ExtendRecherche? origine = null)
     {
         var parameters = BuildCommonParameters(connection);
         parameters["output"] = "json";
         parameters["systemeid"] = screenScraperSystemId;
         parameters["romnom"] = romName;
         parameters["romtype"] = plan.IsFolderBasedSystem ? "dossier" : "rom";
+
+        if (origine is not null)
+        {
+            // Identite de la ROM d'origine : jamais la taille ni le md5 du fichier patche.
+            parameters["romtaille"] = origine.Taille.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (!string.IsNullOrWhiteSpace(origine.Md5))
+            {
+                parameters["md5"] = origine.Md5;
+            }
+
+            if (!string.IsNullOrWhiteSpace(origine.Crc))
+            {
+                parameters["crc"] = origine.Crc;
+            }
+
+            return BuildUrl(connection.BaseUrl, "jeuInfos.php", parameters);
+        }
 
         if (File.Exists(plan.GamePath))
         {
@@ -1453,7 +1518,10 @@ public sealed class ScreenScraperRemoteProvider
             return baseTypes;
         }
 
-        var priorityRegions = _mediaLocalizationResolver.BuildMediaRegionPriority(plan, normalizedKind);
+        // EXTEND MODE : la region de medias de la fiche (« eu ») passe avant la preference de la borne ; les repli ne changent pas.
+        var regionDeLaFiche = RetroBat.Api.Extend.ExtendIdentite.RegionDesMedias(_extendFiches?.Reconnaitre(plan.FrontendSystemId, plan.GamePath, plan.GamelistMd5));
+        var priorityRegions = RetroBat.Api.Extend.ExtendIdentite.RegionsAvecPreferee(
+            _mediaLocalizationResolver.BuildMediaRegionPriority(plan, normalizedKind), regionDeLaFiche);
         var preferredRegion = priorityRegions.FirstOrDefault() ?? ResolvePreferredScreenScraperRegion();
         var regions = BuildStrictVisualRegionFallback(priorityRegions, preferredRegion);
         var relaxedFallbackRegions = BuildRelaxedVisualRegionFallback(normalizedKind, regions);
@@ -1478,10 +1546,12 @@ public sealed class ScreenScraperRemoteProvider
             }
         }
 
-        return expanded
+        var liste = expanded
             .Where(type => !string.IsNullOrWhiteSpace(type))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+        // EXTEND MODE : pour chaque type de base, la region de la fiche d'abord (wheel(eu), wheel-hd(eu)) avant tout « wheel » d'ailleurs.
+        return RetroBat.Api.Extend.ExtendIdentite.TypesRegionDeLaFicheDabord(liste, baseTypes, regionDeLaFiche);
     }
 
     private static IReadOnlyList<string> BuildStrictVisualRegionFallback(
@@ -2855,7 +2925,7 @@ public sealed class ScreenScraperRemoteProvider
         }
     }
 
-    private sealed class ScreenScraperGameCatalog
+    internal sealed class ScreenScraperGameCatalog
     {
         public string GameId { get; set; } = string.Empty;
         public string Name { get; set; } = string.Empty;
