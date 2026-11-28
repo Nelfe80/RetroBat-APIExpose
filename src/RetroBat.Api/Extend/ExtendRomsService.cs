@@ -44,6 +44,12 @@ public sealed class ExtendRomsService : BackgroundService
         public Func<bool>? Actif { get; init; }
         public Version? Api { get; init; }
         public Func<string, string, string, string, bool>? Declarer { get; init; }
+
+        /// <summary>Essais : remplace l'inscription des champs de la fiche (systeme, chemin, joueurs, description). Absent : la gamelist.</summary>
+        public Func<string, string, string?, string?, bool>? DeclarerFiche { get; init; }
+
+        /// <summary>Essais : la langue des jeux de la borne (« fr »). Absent : <see cref="CabinetLocale"/>.</summary>
+        public Func<string?>? LangueDesJeux { get; init; }
         public Func<string, string, bool>? Retirer { get; init; }
         public Func<string, bool>? CoeurPose { get; init; }
     }
@@ -62,6 +68,7 @@ public sealed class ExtendRomsService : BackgroundService
     private readonly MultiplayerCollectionSyncService? _collection;
     private readonly IEventBus? _bus;
     private readonly ILogger<ExtendRomsService>? _logger;
+    private readonly CabinetLocale? _cabinetLocale;
     private readonly Reglages _reglages;
     private readonly SemaphoreSlim _porte = new(1, 1);
     private readonly object _verrouEtat = new();
@@ -73,8 +80,9 @@ public sealed class ExtendRomsService : BackgroundService
 
     public ExtendRomsService(IOptionsMonitor<ApiExposeOptions>? options = null, DataPackSyncService? dataPack = null,
         GamelistUpdateService? gamelists = null, MultiplayerCollectionSyncService? collection = null, IEventBus? bus = null,
-        ILogger<ExtendRomsService>? logger = null, Reglages? reglages = null)
+        ILogger<ExtendRomsService>? logger = null, Reglages? reglages = null, CabinetLocale? cabinetLocale = null)
     {
+        _cabinetLocale = cabinetLocale;
         _options = options;
         _dataPack = dataPack;
         _gamelists = gamelists;
@@ -480,8 +488,17 @@ public sealed class ExtendRomsService : BackgroundService
     {
         try
         {
-            return _reglages.Declarer?.Invoke(f.System!, destination, f.Title!, f.Core!.Name!)
-                ?? _gamelists?.DeclarerJeuDerive(f.System!, destination, f.Title!, f.Core!.Name!) ?? false;
+            // Les champs de la fiche (28/11) : joueurs, et le resume dans la langue de la borne (profil de langue de l'API, puis ES, puis anglais).
+            var joueurs = ExtendIdentite.Joueurs(f.Fiche);
+            var description = ExtendIdentite.Description(f.Fiche, _reglages.LangueDesJeux is { } langue ? langue() : _cabinetLocale?.LangueDesJeux);
+            var changee = _reglages.Declarer?.Invoke(f.System!, destination, f.Title!, f.Core!.Name!)
+                ?? _gamelists?.DeclarerJeuDerive(f.System!, destination, f.Title!, f.Core!.Name!, joueurs, description) ?? false;
+            if (_reglages.DeclarerFiche is { } fiche)
+            {
+                changee |= fiche(f.System!, destination, joueurs, description);
+            }
+
+            return changee;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
         {

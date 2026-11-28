@@ -217,6 +217,27 @@ public sealed class ExtendConversion
     [JsonPropertyName("result")] public ExtendResultat? Result { get; set; }
     [JsonPropertyName("core")] public ExtendCoeur? Core { get; set; }
     [JsonPropertyName("min_api")] public string? MinApi { get; set; }
+
+    /// <summary>Le bloc <c>fiche</c> (28/11, Data Pack extend-fiche) : genre, joueurs, jeu d'origine et resume par langue. Facultatif.</summary>
+    [JsonPropertyName("fiche")] public ExtendFiche? Fiche { get; set; }
+}
+
+/// <summary>
+/// LA FICHE D'UN JEU DERIVE (28/11) : ce que la gamelist et les medias savent du jeu sans interroger personne. Tout est facultatif :
+/// une conversion sans <c>fiche</c> reste valide. Le <c>summary</c> vient du Data Pack, jamais de ScreenScraper (qui ne connait que l'origine).
+/// </summary>
+public sealed class ExtendFiche
+{
+    [JsonPropertyName("genre")] public string? Genre { get; set; }
+    [JsonPropertyName("players")] public ExtendJoueurs? Players { get; set; }
+    [JsonPropertyName("source_game")] public Dictionary<string, string>? SourceGame { get; set; }
+    [JsonPropertyName("summary")] public Dictionary<string, string>? Summary { get; set; }
+}
+
+public sealed class ExtendJoueurs
+{
+    [JsonPropertyName("min")] public int Min { get; set; }
+    [JsonPropertyName("max")] public int Max { get; set; }
 }
 
 public sealed class ExtendSource

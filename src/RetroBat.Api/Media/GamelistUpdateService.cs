@@ -8113,6 +8113,15 @@ public class GamelistUpdateService : IGamelistSelectionSyncService, IDisposable
     /// Un fichier hors du dossier du systeme n'est jamais inscrit. Vrai si la gamelist a change.
     /// </summary>
     public bool DeclarerJeuDerive(string frontendSystemId, string cheminAbsolu, string nom, string coeur, CancellationToken cancellationToken = default)
+        => DeclarerJeuDerive(frontendSystemId, cheminAbsolu, nom, coeur, null, null, cancellationToken);
+
+    /// <summary>
+    /// Idem, avec les champs de la FICHE de conversion (28/11) : <paramref name="joueurs"/> (« 2-4 ») et <paramref name="description"/> (le
+    /// resume dans la langue de la borne) sont ecrits quand ils sont donnes. Jamais de <c>md5</c> : celui de la ROM d'origine ne doit pas
+    /// y figurer (il sert a reconnaitre le jeu ailleurs), et celui du fichier derive n'est pas notre affaire ici.
+    /// </summary>
+    public bool DeclarerJeuDerive(string frontendSystemId, string cheminAbsolu, string nom, string coeur, string? joueurs, string? description,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(frontendSystemId) || string.IsNullOrWhiteSpace(cheminAbsolu))
         {
@@ -8137,11 +8146,26 @@ public class GamelistUpdateService : IGamelistSelectionSyncService, IDisposable
 
             var noeud = FindOrCreateGameNode(document.Root, relatif);
             var avant = noeud.ToString(SaveOptions.DisableFormatting);
-            SetOrCreateElement(noeud, "path", relatif);
-            SetOrCreateElement(noeud, "name", string.IsNullOrWhiteSpace(nom) ? Path.GetFileNameWithoutExtension(cheminAbsolu) : nom.Trim());
-            SetOrCreateElement(noeud, "emulator", "libretro");
-            SetOrCreateElement(noeud, "core", coeur);
+            ChampsDuJeuDerive(noeud, relatif, Path.GetFileNameWithoutExtension(cheminAbsolu), nom, coeur, joueurs, description);
             return noeud.ToString(SaveOptions.DisableFormatting) != avant && SaveGamelistDocument(document, gamelistPath, cancellationToken);
+        }
+    }
+
+    /// <summary>Les champs d'une entree de ROM derivee. Jamais de <c>md5</c> : il est a la ROM, pas a la fiche. Pur sur l'element.</summary>
+    internal static void ChampsDuJeuDerive(XElement noeud, string relatif, string nomDeFichier, string nom, string coeur, string? joueurs, string? description)
+    {
+        SetOrCreateElement(noeud, "path", relatif);
+        SetOrCreateElement(noeud, "name", string.IsNullOrWhiteSpace(nom) ? nomDeFichier : nom.Trim());
+        SetOrCreateElement(noeud, "emulator", "libretro");
+        SetOrCreateElement(noeud, "core", coeur);
+        if (!string.IsNullOrWhiteSpace(joueurs))
+        {
+            SetOrCreateElement(noeud, "players", joueurs.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(description))
+        {
+            SetOrCreateElement(noeud, "desc", description.Trim());
         }
     }
 

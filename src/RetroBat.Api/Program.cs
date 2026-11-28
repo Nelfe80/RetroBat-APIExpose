@@ -504,6 +504,7 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<RetroBat.Api.Speed
 builder.Services.AddSingleton<RetroBat.Api.Multiplayer.MultiplayerCollectionSyncService>();
 builder.Services.AddHostedService<RetroBat.Api.Multiplayer.MultiplayerCoeursService>();
 // EXTEND MODE (28/11) : les ROMs derivees d'un patch (fiches extend/catalogue.json du Data Pack) a partir de la ROM du joueur.
+builder.Services.AddSingleton<RetroBat.Api.Extend.ExtendFiches>();
 builder.Services.AddSingleton<RetroBat.Api.Extend.ExtendRomsService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RetroBat.Api.Extend.ExtendRomsService>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerCollectionSyncService>());
