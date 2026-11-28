@@ -99,6 +99,24 @@ public static class ExtendIdentite
             ? priorite
             : new[] { regionDeLaFiche }.Concat(priorite.Where(r => !string.Equals(r, regionDeLaFiche, StringComparison.OrdinalIgnoreCase))).ToList();
 
+    /// <summary>
+    /// Les types de medias a demander, ceux de la region de la fiche EN TETE pour chaque type de base : « wheel(eu) », « wheel-hd(eu) »,
+    /// puis la liste d'origine. Sans cela, « wheel » sans region (l'americain) passait avant « wheel-hd(eu) » : ScreenScraper n'a le
+    /// logo europeen de Dune II qu'en HD (28/11, meme correctif que le site 225cb1b).
+    /// </summary>
+    public static IReadOnlyList<string> TypesRegionDeLaFicheDabord(IReadOnlyList<string> types, IReadOnlyList<string> typesDeBase, string? regionDeLaFiche)
+    {
+        if (string.IsNullOrWhiteSpace(regionDeLaFiche) || typesDeBase.Count == 0)
+        {
+            return types;
+        }
+
+        var tete = typesDeBase.Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => $"{t}({regionDeLaFiche})").ToList();
+        return tete.Concat(types.Where(t => !tete.Contains(t, StringComparer.OrdinalIgnoreCase)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
     /// <summary>Le nombre de joueurs de la fiche (« 2-4 », ou « 2 » si min = max), ou null.</summary>
     public static string? Joueurs(ExtendFiche? fiche)
     {

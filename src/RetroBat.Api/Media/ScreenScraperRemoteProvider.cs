@@ -1546,10 +1546,12 @@ public sealed class ScreenScraperRemoteProvider
             }
         }
 
-        return expanded
+        var liste = expanded
             .Where(type => !string.IsNullOrWhiteSpace(type))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+        // EXTEND MODE : pour chaque type de base, la region de la fiche d'abord (wheel(eu), wheel-hd(eu)) avant tout « wheel » d'ailleurs.
+        return RetroBat.Api.Extend.ExtendIdentite.TypesRegionDeLaFicheDabord(liste, baseTypes, regionDeLaFiche);
     }
 
     private static IReadOnlyList<string> BuildStrictVisualRegionFallback(

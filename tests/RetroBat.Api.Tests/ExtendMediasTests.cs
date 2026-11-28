@@ -257,6 +257,18 @@ public class ExtendMediasTests : IDisposable
         Assert.Equal(["fr", "us"], ExtendIdentite.RegionsAvecPreferee(["fr", "us"], null));
     }
 
+    [Fact]
+    public void Le_logo_HD_de_la_region_de_la_fiche_passe_avant_un_logo_ordinaire_d_une_autre_region()
+    {
+        // Ce que la boucle des types produisait : tous les « wheel » (dont le « wheel » sans region, l'americain de Dune II) avant « wheel-hd(eu) ».
+        IReadOnlyList<string> avant = ["wheel(eu)", "wheel(wor)", "wheel", "wheel(us)", "wheel-hd(eu)", "wheel-hd(wor)", "wheel-hd"];
+        var apres = ExtendIdentite.TypesRegionDeLaFicheDabord(avant, ["wheel", "wheel-hd"], "eu");
+        Assert.Equal(["wheel(eu)", "wheel-hd(eu)", "wheel(wor)", "wheel", "wheel(us)", "wheel-hd(wor)", "wheel-hd"], apres);
+
+        // Sans region de fiche (jeu ordinaire) : rien ne change.
+        Assert.Same(avant, ExtendIdentite.TypesRegionDeLaFicheDabord(avant, ["wheel", "wheel-hd"], null));
+    }
+
     // ---- le catalogue ----
 
     [Fact]
