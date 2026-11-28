@@ -1350,9 +1350,9 @@ public sealed class ScreenScraperRemoteProvider
     /// </summary>
     internal static void AppliquerFiche(ScreenScraperGameCatalog catalog, RetroBat.Api.Extend.ExtendConversion derive)
     {
-        if (!string.IsNullOrWhiteSpace(derive.Title))
+        if (RetroBat.Api.Extend.ExtendIdentite.Nom(derive) is { } nom)
         {
-            catalog.Name = derive.Title.Trim();
+            catalog.Name = nom;
         }
 
         if (RetroBat.Api.Extend.ExtendIdentite.Joueurs(derive.Fiche) is { } joueurs)
@@ -1518,7 +1518,10 @@ public sealed class ScreenScraperRemoteProvider
             return baseTypes;
         }
 
-        var priorityRegions = _mediaLocalizationResolver.BuildMediaRegionPriority(plan, normalizedKind);
+        // EXTEND MODE : la region de medias de la fiche (« eu ») passe avant la preference de la borne ; les repli ne changent pas.
+        var regionDeLaFiche = RetroBat.Api.Extend.ExtendIdentite.RegionDesMedias(_extendFiches?.Reconnaitre(plan.FrontendSystemId, plan.GamePath, plan.GamelistMd5));
+        var priorityRegions = RetroBat.Api.Extend.ExtendIdentite.RegionsAvecPreferee(
+            _mediaLocalizationResolver.BuildMediaRegionPriority(plan, normalizedKind), regionDeLaFiche);
         var preferredRegion = priorityRegions.FirstOrDefault() ?? ResolvePreferredScreenScraperRegion();
         var regions = BuildStrictVisualRegionFallback(priorityRegions, preferredRegion);
         var relaxedFallbackRegions = BuildRelaxedVisualRegionFallback(normalizedKind, regions);

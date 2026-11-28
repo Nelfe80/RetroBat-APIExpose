@@ -85,6 +85,20 @@ public static class ExtendIdentite
         return new ExtendRecherche(noms, source.Size, md5, crc);
     }
 
+    /// <summary>Le nom affiche d'un jeu derive : <c>fiche.title</c>, sinon le <c>title</c> de la conversion.</summary>
+    public static string? Nom(ExtendConversion? f)
+        => !string.IsNullOrWhiteSpace(f?.Fiche?.Title) ? f!.Fiche!.Title!.Trim() : string.IsNullOrWhiteSpace(f?.Title) ? null : f!.Title!.Trim();
+
+    /// <summary>La region de medias preferee de la fiche (« eu »), minuscule, ou null.</summary>
+    public static string? RegionDesMedias(ExtendConversion? f)
+        => string.IsNullOrWhiteSpace(f?.Fiche?.MediaRegion) ? null : f!.Fiche!.MediaRegion!.Trim().ToLowerInvariant();
+
+    /// <summary>Les regions de medias a essayer : celle de la fiche d'abord (sans doublon), puis la preference de la borne.</summary>
+    public static IReadOnlyList<string> RegionsAvecPreferee(IReadOnlyList<string> priorite, string? regionDeLaFiche)
+        => string.IsNullOrWhiteSpace(regionDeLaFiche)
+            ? priorite
+            : new[] { regionDeLaFiche }.Concat(priorite.Where(r => !string.Equals(r, regionDeLaFiche, StringComparison.OrdinalIgnoreCase))).ToList();
+
     /// <summary>Le nombre de joueurs de la fiche (« 2-4 », ou « 2 » si min = max), ou null.</summary>
     public static string? Joueurs(ExtendFiche? fiche)
     {

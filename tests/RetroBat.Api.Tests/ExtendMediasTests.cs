@@ -36,7 +36,7 @@ public class ExtendMediasTests : IDisposable
         Fiche = avecFiche
             ? new ExtendFiche
             {
-                Genre = "strategy", Players = new ExtendJoueurs { Min = 2, Max = 4 },
+                Title = "Dune II", MediaRegion = "EU", Genre = "strategy", Players = new ExtendJoueurs { Min = 2, Max = 4 },
                 Summary = new Dictionary<string, string> { ["fr"] = "Resume francais", ["en"] = "English summary", ["es"] = "Resumen" },
             }
             : null,
@@ -129,7 +129,7 @@ public class ExtendMediasTests : IDisposable
         ScreenScraperRemoteProvider.AppliquerFiche(catalogue, Dune());
 
         var fr = catalogue.BuildFieldsForLanguage("fr");
-        Assert.Equal("Dune II Multiplayer", fr["name"]);
+        Assert.Equal("Dune II", fr["name"]);   // le nom d'ES : fiche.title, pas l'identifiant de la conversion
         Assert.Equal("2-4", fr["players"]);
         Assert.Equal("Resume francais", fr["desc"]);
         Assert.Equal("Strategie", fr["genre"]);   // le genre, le studio et l'annee restent ceux de l'origine
@@ -169,14 +169,22 @@ public class ExtendMediasTests : IDisposable
     {
         var noeud = new XElement("game", new XElement("image", "./media/images/dune.png"));
         GamelistUpdateService.ChampsDuJeuDerive(noeud, "./Dune II Multiplayer (NelfePlay).md", "Dune II Multiplayer (NelfePlay)",
-            "Dune II Multiplayer", "genesis_plus_gx_nelfelink", "2-4", "Resume francais");
-        Assert.Equal("Dune II Multiplayer", noeud.Element("name")!.Value);
+            "Dune II", "genesis_plus_gx_nelfelink", "2-4", "Resume francais", cacher: true);
+        Assert.Equal("Dune II", noeud.Element("name")!.Value);
+        Assert.Equal("true", noeud.Element("hidden")!.Value);
         Assert.Equal("2-4", noeud.Element("players")!.Value);
         Assert.Equal("Resume francais", noeud.Element("desc")!.Value);
         Assert.Equal("genesis_plus_gx_nelfelink", noeud.Element("core")!.Value);
         Assert.Equal("./media/images/dune.png", noeud.Element("image")!.Value); // les medias deja la sont gardes
         Assert.Null(noeud.Element("md5"));
         Assert.DoesNotContain(Md5Origine, noeud.ToString());
+
+        // Option coupee : le <hidden> que nous avions pose est retire, celui du joueur ne l'est jamais.
+        GamelistUpdateService.ChampsDuJeuDerive(noeud, "./Dune II Multiplayer (NelfePlay).md", "x", "Dune II", "c", "2-4", "r", cacher: false);
+        Assert.Null(noeud.Element("hidden"));
+        var duJoueur = new XElement("game", new XElement("hidden", "true"));
+        GamelistUpdateService.ChampsDuJeuDerive(duJoueur, "./x.md", "x", "T", "c", null, null, cacher: false);
+        Assert.Equal("true", duJoueur.Element("hidden")!.Value);
 
         // Sans fiche : rien d'ajoute, et une valeur deja la n'est pas effacee.
         var nu = new XElement("game", new XElement("desc", "garde"));
@@ -213,24 +221,41 @@ public class ExtendMediasTests : IDisposable
             JsonSerializer.Serialize(new { schema = ExtendCatalogue.Schema, conversions = new[] { fiche } }));
 
         var inscrites = new List<string>();
+        var nomsAffiches = new List<string>();
         var service = new ExtendRomsService(reglages: new ExtendRomsService.Reglages
         {
             RacineResources = resources, RacineRoms = roms, FichierEtat = Path.Combine(_racine, "r-" + langue, "extend.json"),
             PartieEnCours = () => false, Actif = () => true, Api = new Version(1, 9, 227),
-            Declarer = (_, _, _, _) => true,
-            DeclarerFiche = (systeme, chemin, joueurs, description) =>
+            CacherDeLaListe = () => true,
+            Declarer = (_, chemin, nom, _) => { nomsAffiches.Add(nom); return true; },
+            DeclarerFiche = (systeme, chemin, joueurs, description, cacher) =>
             {
-                inscrites.Add(Path.GetFileName(chemin) + "|" + joueurs + "|" + description);
+                inscrites.Add(Path.GetFileName(chemin) + "|" + joueurs + "|" + description + "|" + cacher);
                 return true;
             },
             LangueDesJeux = () => langue,
             Retirer = (_, _) => true, CoeurPose = _ => true,
         });
         Assert.True(service.Passe("essai", CancellationToken.None));
-        Assert.Equal(["Jeu Multiplayer (NelfePlay).md|2-4|" + attendu], inscrites);
+        Assert.Equal(["Jeu Multiplayer (NelfePlay).md|2-4|" + attendu + "|True"], inscrites);
+        Assert.Equal(["Dune II"], nomsAffiches);
     }
 
     private static string Sha(byte[] octets) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(octets)).ToLowerInvariant();
+
+    [Fact]
+    public void Le_nom_affiche_est_fiche_title_puis_title_et_la_region_des_medias_passe_en_tete()
+    {
+        Assert.Equal("Dune II", ExtendIdentite.Nom(Dune()));
+        Assert.Equal("Dune II Multiplayer", ExtendIdentite.Nom(Dune(avecFiche: false)));
+        var sansTitre = Dune(); sansTitre.Fiche!.Title = " ";
+        Assert.Equal("Dune II Multiplayer", ExtendIdentite.Nom(sansTitre));
+        Assert.Equal("eu", ExtendIdentite.RegionDesMedias(Dune()));
+        Assert.Null(ExtendIdentite.RegionDesMedias(Dune(avecFiche: false)));
+
+        Assert.Equal(["eu", "fr", "us"], ExtendIdentite.RegionsAvecPreferee(["fr", "EU", "us"], "eu"));
+        Assert.Equal(["fr", "us"], ExtendIdentite.RegionsAvecPreferee(["fr", "us"], null));
+    }
 
     // ---- le catalogue ----
 

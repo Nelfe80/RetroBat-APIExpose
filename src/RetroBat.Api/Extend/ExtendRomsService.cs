@@ -45,11 +45,14 @@ public sealed class ExtendRomsService : BackgroundService
         public Version? Api { get; init; }
         public Func<string, string, string, string, bool>? Declarer { get; init; }
 
-        /// <summary>Essais : remplace l'inscription des champs de la fiche (systeme, chemin, joueurs, description). Absent : la gamelist.</summary>
-        public Func<string, string, string?, string?, bool>? DeclarerFiche { get; init; }
+        /// <summary>Essais : remplace l'inscription des champs de la fiche (systeme, chemin, joueurs, description, cacher). Absent : la gamelist.</summary>
+        public Func<string, string, string?, string?, bool, bool>? DeclarerFiche { get; init; }
 
         /// <summary>Essais : la langue des jeux de la borne (« fr »). Absent : <see cref="CabinetLocale"/>.</summary>
         public Func<string?>? LangueDesJeux { get; init; }
+
+        /// <summary>Essais : cacher la ROM derivee de la liste de son systeme. Absent : l'option <c>NelfePlay.HideExtendGamesFromSystem</c>.</summary>
+        public Func<bool>? CacherDeLaListe { get; init; }
         public Func<string, string, bool>? Retirer { get; init; }
         public Func<string, bool>? CoeurPose { get; init; }
     }
@@ -491,11 +494,14 @@ public sealed class ExtendRomsService : BackgroundService
             // Les champs de la fiche (28/11) : joueurs, et le resume dans la langue de la borne (profil de langue de l'API, puis ES, puis anglais).
             var joueurs = ExtendIdentite.Joueurs(f.Fiche);
             var description = ExtendIdentite.Description(f.Fiche, _reglages.LangueDesJeux is { } langue ? langue() : _cabinetLocale?.LangueDesJeux);
-            var changee = _reglages.Declarer?.Invoke(f.System!, destination, f.Title!, f.Core!.Name!)
-                ?? _gamelists?.DeclarerJeuDerive(f.System!, destination, f.Title!, f.Core!.Name!, joueurs, description) ?? false;
+            var cacher = _reglages.CacherDeLaListe?.Invoke() ?? _options?.CurrentValue.NelfePlay is { HideExtendGamesFromSystem: true };
+            // Le nom d'ES est le nom du jeu (fiche.title, « Dune II »), pas l'identifiant de la conversion (title).
+            var nom = ExtendIdentite.Nom(f)!;
+            var changee = _reglages.Declarer?.Invoke(f.System!, destination, nom, f.Core!.Name!)
+                ?? _gamelists?.DeclarerJeuDerive(f.System!, destination, nom, f.Core!.Name!, joueurs, description, cacher) ?? false;
             if (_reglages.DeclarerFiche is { } fiche)
             {
-                changee |= fiche(f.System!, destination, joueurs, description);
+                changee |= fiche(f.System!, destination, joueurs, description, cacher);
             }
 
             return changee;

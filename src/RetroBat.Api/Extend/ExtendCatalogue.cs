@@ -228,6 +228,12 @@ public sealed class ExtendConversion
 /// </summary>
 public sealed class ExtendFiche
 {
+    /// <summary>Le nom AFFICHE (« Dune II ») : celui d'ES et du jeu d'origine. Absent : le <c>title</c> de la conversion, qui reste l'identifiant interne.</summary>
+    [JsonPropertyName("title")] public string? Title { get; set; }
+
+    /// <summary>La region des medias a preferer chez ScreenScraper (« eu »), avant les repli habituels. Absente : la preference de la borne.</summary>
+    [JsonPropertyName("media_region")] public string? MediaRegion { get; set; }
+
     [JsonPropertyName("genre")] public string? Genre { get; set; }
     [JsonPropertyName("players")] public ExtendJoueurs? Players { get; set; }
     [JsonPropertyName("source_game")] public Dictionary<string, string>? SourceGame { get; set; }
