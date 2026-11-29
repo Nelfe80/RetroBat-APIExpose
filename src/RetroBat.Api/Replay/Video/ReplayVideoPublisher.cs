@@ -205,6 +205,19 @@ public sealed class ReplayVideoPublisher
                     continue;
                 }
 
+                // UN FILM RENDU D'UN JEU VERTICAL NE PART JAMAIS COUCHE (29/11, films de Getupor) : l'image affichee n'est pas
+                // redressee quand le coeur se tait sur sa rotation ; le rendu n'a aucun autre controle.
+                if (MatroskaEntete.Lire(film.Fichier) is { } enteteRendu
+                    && ReplayCaptureService.VerticalFilmeCouche(
+                        ReplayCaptureService.JeuVerticalDuGroupe(manifest.Game.SystemFolder ?? manifest.Game.SystemId, manifest.Game.RomGroup),
+                        enteteRendu.Largeur, enteteRendu.Hauteur, null))
+                {
+                    details.Add(cible.ReplayId + " : jeu vertical rendu couche (" + enteteRendu.Largeur + "x" + enteteRendu.Hauteur + "), pas d'envoi");
+                    _logger.LogWarning("Video : {ReplayId} non envoye, jeu vertical rendu couche ({L}x{H}).", cible.ReplayId, enteteRendu.Largeur, enteteRendu.Hauteur);
+                    await SignalerEchecAsync(credential, cible.ReplayId, "image_couchee", ct).ConfigureAwait(false);
+                    continue;
+                }
+
                 var (videoId, refus) = await EnvoyerAsync(credential, cible.ReplayId, film.Fichier, film.Debut, film.Fin,
                     manifest.Frames.NominalFps, ct).ConfigureAwait(false);
                 if (videoId is null && refus == FilmIncomplet)

@@ -398,6 +398,18 @@ public sealed class DirectDuRecordService : IHostedService, IDisposable
             _journal.LogInformation("Direct : {Jeu} approche du record a {Score}, mais aucun film ne tourne : pas de direct.", romGroup, score);
             return;
         }
+        // UN JEU VERTICAL JAMAIS COUCHE (29/11, ESP Ra.De. de Vampire) : le jeu du direct est reconnu par son groupe de ROMs
+        // (celui du classement), pas par le chemin que la capture a retenu au depart ; film en paysage sans quart de tour
+        // qui le redresse = pas de direct.
+        if (MatroskaEntete.Lire(film.Fichier) is { } enteteDuFilm
+            && ReplayCaptureService.VerticalFilmeCouche(
+                ReplayCaptureService.JeuVerticalDuGroupe(_contexte.Ui.Running?.SystemId, romGroup),
+                enteteDuFilm.Largeur, enteteDuFilm.Hauteur, film.Rotation))
+        {
+            _journal.LogWarning("Direct : {Jeu} est un jeu vertical et son film est couche (image {L}x{H}, rotation {Rotation}) : pas de direct.",
+                romGroup, enteteDuFilm.Largeur, enteteDuFilm.Hauteur, film.Rotation?.ToString() ?? "inconnue");
+            return;
+        }
         var exe = LanceurDuDirect.Chemin(AppContext.BaseDirectory);
         var origine = FilmALaTailleDOrigine(film.Fichier);
         var envoi = Envoi(exe, _exe, film.Rotation, origine);
