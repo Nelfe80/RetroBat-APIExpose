@@ -45,6 +45,15 @@ public sealed record MultiplayerCatalogue
         MultiplayerCore? coeur = jeu.Core is { Length: > 0 } propre
             ? new MultiplayerCore { Core = propre }
             : Cores.TryGetValue(jeu.System, out var duSysteme) ? duSysteme : null;
+        // LE SPECTATEUR D'UN JEU A SON COEUR (29/11, Dune II) : le bloc « spectator » de la fiche passe au coeur du jeu, qu'il soit
+        // le sien ou celui du systeme. Il PRIME sur celui du coeur du systeme (remplace, ne fusionne pas) : la vue de toutes les
+        // machines depend du coeur et du jeu, et le systeme ne peut pas la connaitre pour un coeur propre au jeu. Un jeu a coeur
+        // propre n'herite jamais du spectateur du coeur de son systeme (une autre dll, d'autres options).
+        if (coeur != null && jeu.Spectator is { } duJeu)
+        {
+            coeur = coeur with { Spectator = duJeu };
+        }
+
         if (coeur == null || jeu.Options is not { Count: > 0 } options)
         {
             return coeur;
@@ -154,6 +163,14 @@ public sealed record MultiplayerGame
     /// <summary>Options du coeur propres a ce jeu (un reglage DIP d'arcade), les memes sur toutes les bornes.</summary>
     [JsonPropertyName("options")]
     public IReadOnlyDictionary<string, string>? Options { get; init; }
+
+    /// <summary>
+    /// LE SPECTATEUR CACHE DE CE JEU (29/11) : meme forme que celui d'un coeur (<see cref="MultiplayerCore.Spectator"/>), pour un jeu
+    /// qui a son propre coeur (Dune II, <c>genesis_plus_gx_nelfelink</c> : <c>nelfelink_view = all</c>). Il prime sur celui du coeur
+    /// du systeme. Une API d'avant ignore le champ : le jeu n'a alors que la console de l'hote au direct.
+    /// </summary>
+    [JsonPropertyName("spectator")]
+    public MultiplayerSpectatorView? Spectator { get; init; }
 
     /// <summary>
     /// LES REGLAGES QUE LE LANCEUR ECRIT LUI-MEME (Micro Mages, 25/10) : pour une option qu'il connait (une « feature »
@@ -1949,8 +1966,43 @@ public sealed class MultiplayerCatalogueStore
             return "type de manette par port incoherent";
         }
 
-        return ValiderLesVues(jeu) ?? ValiderLeDepart(jeu) ?? ValiderLeDepartDuCoeur(jeu) ?? ValiderLeClassement(jeu) ?? ValiderLOrdreDesPlaces(jeu)
+        return ValiderLeSpectateur(jeu) ?? ValiderLesVues(jeu) ?? ValiderLeDepart(jeu) ?? ValiderLeDepartDuCoeur(jeu) ?? ValiderLeClassement(jeu) ?? ValiderLOrdreDesPlaces(jeu)
             ?? ValiderLeRelais(jeu) ?? ValiderLaManetteDEquipe(jeu) ?? MultiplayerMissionEnd.Valider(jeu);
+    }
+
+    /// <summary>
+    /// LE SPECTATEUR DU JEU (29/11) : une grille lisible (<c>auto</c> ou « colonnes x lignes », de 1 a 4), des options aux cles
+    /// non vides, et un coeur a lancer (propre au jeu ou celui de son systeme : sans coeur, rien ne se lance). Un spectateur
+    /// mal forme ecarte le jeu seul, comme les autres champs ; sans lui le direct ne montrerait que l'hote. Pur.
+    /// </summary>
+    internal static string? ValiderLeSpectateur(MultiplayerGame jeu)
+    {
+        if (jeu.Spectator is not { } vue)
+        {
+            return null;
+        }
+
+        if (vue.Grid is { } grille && !string.Equals(grille.Trim(), "auto", StringComparison.OrdinalIgnoreCase))
+        {
+            var morceaux = grille.Trim().ToLowerInvariant().Split('x');
+            if (morceaux.Length != 2 || !int.TryParse(morceaux[0], out var c) || !int.TryParse(morceaux[1], out var l)
+                || c is < 1 or > 4 || l is < 1 or > 4)
+            {
+                return "grille du spectateur illisible : « " + grille + " »";
+            }
+        }
+
+        if (vue.Options is { } options && options.Any(o => string.IsNullOrWhiteSpace(o.Key) || o.Value is null))
+        {
+            return "option du spectateur sans nom ou sans valeur";
+        }
+
+        if (vue.Options is not { Count: > 0 } && string.IsNullOrWhiteSpace(vue.Grid))
+        {
+            return "spectateur vide (ni options ni grille)";
+        }
+
+        return null;
     }
 
     /// <summary>
