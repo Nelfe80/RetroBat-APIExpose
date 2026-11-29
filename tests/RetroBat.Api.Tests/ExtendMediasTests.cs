@@ -193,6 +193,24 @@ public class ExtendMediasTests : IDisposable
         Assert.Null(nu.Element("players"));
     }
 
+    [Fact]
+    public void Le_jeu_derive_reste_visible_par_defaut_et_le_cache_d_une_ancienne_version_est_nettoye()
+    {
+        Assert.False(new NelfePlayOptions().HideExtendGamesFromSystem);
+
+        // Gamelist d'une borne qui avait cache le jeu (hidden + marque) : nettoyee au passage, option a faux.
+        var cache = new XElement("game", new XElement("hidden", "true"), new XElement(GamelistUpdateService.MarqueCacheeParExtend, "true"));
+        GamelistUpdateService.ChampsDuJeuDerive(cache, "./x.md", "x", "Dune II", "c", null, null, cacher: false);
+        Assert.Null(cache.Element("hidden"));
+        Assert.Null(cache.Element(GamelistUpdateService.MarqueCacheeParExtend));
+
+        // hidden du joueur (sans marque) : garde.
+        var duJoueur = new XElement("game", new XElement("hidden", "true"));
+        GamelistUpdateService.ChampsDuJeuDerive(duJoueur, "./x.md", "x", "Dune II", "c", null, null, cacher: false);
+        Assert.Equal("true", duJoueur.Element("hidden")!.Value);
+        Assert.Null(duJoueur.Element(GamelistUpdateService.MarqueCacheeParExtend));
+    }
+
     // ---- le service Extend passe joueurs et resume dans la langue de la borne ----
 
     [Theory]

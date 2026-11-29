@@ -8168,7 +8168,9 @@ public class GamelistUpdateService : IGamelistSelectionSyncService, IDisposable
             SetOrCreateElement(noeud, "desc", description.Trim());
         }
 
-        // Cache de la liste du systeme (ES la garde pour la collection) : on ne retire que le <hidden> que NOUS avons pose.
+        // Option vraie (non par defaut) : cache de la liste du systeme. Attention, ES applique <hidden> PARTOUT, collections comprises : le jeu
+        // disparait aussi de MULTIPLAYER, d'ou le defaut a faux (29/11). Option fausse : on retire, a chaque passage, le <hidden> que NOUS
+        // avions pose (reconnu a la marque), jamais celui du joueur (sans marque).
         if (cacher)
         {
             SetOrCreateElement(noeud, "hidden", "true");
