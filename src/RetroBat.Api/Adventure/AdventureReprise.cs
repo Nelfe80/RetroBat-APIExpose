@@ -42,10 +42,34 @@ public static class AdventureReprise
             : new(ModeDeReprise.Neuf, pourquoi + " et pas de sauvegarde : partie neuve");
     }
 
-    /// <summary>Les deux empreintes se valent, ou l'une est inconnue (une version ancienne sans empreinte ne bloque pas).</summary>
+    /// <summary>
+    /// Familles de coeurs dont les etats se rechargent l'un dans l'autre (prefixes d'empreinte, 8 hex comme dans les listes
+    /// `core_sha256` des departs du Data Pack). mGBA Splitscreen : cf385d94 (livre jusqu'en 1.9.226) et 11bab589 (1.9.227, taille
+    /// des etats par session) ne different que par la taille annoncee ; le Data Pack 48e64ee7 admet leurs departs sous les deux.
+    /// </summary>
+    private static readonly string[][] CoeursEquivalents = [["cf385d94", "11bab589"]];
+
+    private static int Famille(string? empreinte)
+    {
+        if (string.IsNullOrWhiteSpace(empreinte)) return -1;
+        var e = empreinte.Trim();
+        for (var i = 0; i < CoeursEquivalents.Length; i++)
+            if (CoeursEquivalents[i].Any(p => e.StartsWith(p, StringComparison.OrdinalIgnoreCase))) return i;
+        return -1;
+    }
+
+    /// <summary>Les deux empreintes se valent (ou sont de la meme famille de coeurs equivalents), ou l'une est inconnue (une version ancienne sans empreinte ne bloque pas).</summary>
     public static bool CoeurCompatible(string? duCoeurDeLaVersion, string? installe)
         => string.IsNullOrEmpty(duCoeurDeLaVersion) || string.IsNullOrEmpty(installe)
-           || string.Equals(duCoeurDeLaVersion, installe, StringComparison.OrdinalIgnoreCase);
+           || string.Equals(duCoeurDeLaVersion, installe, StringComparison.OrdinalIgnoreCase)
+           || (Famille(duCoeurDeLaVersion) is var f && f >= 0 && f == Famille(installe));
+
+    /// <summary>
+    /// L'empreinte de coeur que porte un depot de version : celle de l'aventure quand le coeur installe lui est equivalent (le site
+    /// n'accepte que la chaine de l'aventure, sinon 409 core_mismatch et la version ne partirait jamais), sinon l'installe.
+    /// </summary>
+    public static string? CoeurDuDepot(string? coeurDeLAventure, string? installe)
+        => !string.IsNullOrEmpty(coeurDeLAventure) && CoeurCompatible(coeurDeLAventure, installe) ? coeurDeLAventure : installe;
 }
 
 /// <summary>
