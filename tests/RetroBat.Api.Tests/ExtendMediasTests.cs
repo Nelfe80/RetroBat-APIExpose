@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Xml.Linq;
 using RetroBat.Api.Extend;
+using RetroBat.Api.Infrastructure;
 using RetroBat.Api.Media;
 using RetroBat.Domain.Models;
 using Xunit;
