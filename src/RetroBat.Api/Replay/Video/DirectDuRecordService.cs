@@ -398,9 +398,28 @@ public sealed class DirectDuRecordService : IHostedService, IDisposable
             _journal.LogInformation("Direct : {Jeu} approche du record a {Score}, mais aucun film ne tourne : pas de direct.", romGroup, score);
             return;
         }
+        // UN JEU VERTICAL JAMAIS COUCHE (29/11, ESP Ra.De. de Vampire) : le jeu du direct est reconnu par son groupe de ROMs
+        // (celui du classement), pas par le chemin que la capture a retenu au depart. Coeur muet : l'API redresse elle-meme
+        // avec le sens de la base de MAME (30/11) ; sans sens connu, pas de direct.
+        var rotationDuFilm = film.Rotation;
+        if (MatroskaEntete.Lire(film.Fichier) is { } enteteDuFilm)
+        {
+            var jeuVertical = ReplayCaptureService.JeuVerticalDuGroupe(_contexte.Ui.Running?.SystemId, romGroup);
+            var set = Path.GetFileNameWithoutExtension(_contexte.Ui.Running?.GamePath);
+            rotationDuFilm = SensDesJeuxVerticaux.RotationDuFilm(jeuVertical, enteteDuFilm.Largeur, enteteDuFilm.Hauteur,
+                film.Rotation, () => SensDesJeuxVerticaux.SensDeMame(set));
+            if (ReplayCaptureService.VerticalFilmeCouche(jeuVertical, enteteDuFilm.Largeur, enteteDuFilm.Hauteur, rotationDuFilm))
+            {
+                _journal.LogWarning("Direct : {Jeu} est un jeu vertical et son film est couche (image {L}x{H}, sens inconnu du coeur et de MAME, set {Set}) : pas de direct.",
+                    romGroup, enteteDuFilm.Largeur, enteteDuFilm.Hauteur, set ?? "?");
+                return;
+            }
+            if (rotationDuFilm != film.Rotation)
+                _journal.LogInformation("Direct : {Jeu} vertical, coeur muet : sens {Rotation} pris dans la base de MAME (set {Set}).", romGroup, rotationDuFilm, set ?? "?");
+        }
         var exe = LanceurDuDirect.Chemin(AppContext.BaseDirectory);
         var origine = FilmALaTailleDOrigine(film.Fichier);
-        var envoi = Envoi(exe, _exe, film.Rotation, origine);
+        var envoi = Envoi(exe, _exe, rotationDuFilm, origine);
         if (envoi is null)
         {
             _journal.LogInformation("Direct : {Jeu} approche du record a {Score}, mais le film est {Film} et l'exe du direct manque : pas de direct.",
@@ -474,7 +493,7 @@ public sealed class DirectDuRecordService : IHostedService, IDisposable
                 // tenu jusqu'a la fin de l'exe : la fin de la partie n'arrete pas le Deck que ce direct montre encore (19/11)
                 using var bailDuDeck = _deck?.TenirPourLeDirect(exe) ?? RetroBat.Api.Deck.BailDuDirect.Aucun;
                 var deckDuDirect = bailDuDeck.Options;
-                var r = await LanceurDuDirect.DiffuserAsync(exe!, film.Fichier, ouvert.Ingest, film.Rotation ?? 0, _journal, arret.Token,
+                var r = await LanceurDuDirect.DiffuserAsync(exe!, film.Fichier, ouvert.Ingest, rotationDuFilm ?? 0, _journal, arret.Token,
                         annonce: annonce, classement: CheminDeLaCarte, options: [.. optionsDesClips, .. deckDuDirect],
                         forme: film.Forme, fond: film.Fond, crt: film.Crt)
                     .ConfigureAwait(false);
@@ -483,7 +502,7 @@ public sealed class DirectDuRecordService : IHostedService, IDisposable
                 // L'exe tombe au demarrage (aucun encodeur, Windows trop ancien...) : la recopie telle quelle prend le
                 // relais pour un jeu droit filme agrandi, la partie continuant.
                 if (r.Code != 0 && r.Duree < TimeSpan.FromSeconds(20) && !arret.IsCancellationRequested
-                    && Envoi(null, false, film.Rotation, origine) == "relais")
+                    && Envoi(null, false, rotationDuFilm, origine) == "relais")
                 {
                     _journal.LogInformation("Direct : {Direct}, l'exe n'a pas tenu : recopie du film.", ouvert.LiveId);
                     envoi = "relais";

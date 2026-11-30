@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using RetroBat.Api.Replay.Models;
 using RetroBat.Api.Replay.Playback;
 using RetroBat.Api.Replay.Storage;
 using RetroBat.Domain.Paths;
@@ -57,7 +58,7 @@ public sealed class ReplayVideoRenderer
     /// <param name="Fidelite">Le controle de fidelite (<see cref="ControleDeFidelite"/>) : fidele, desync ou non_verifie.</param>
     public sealed record RenduVideo(bool Ok, string? Raison, string? Fichier, long Debut, long Fin, long FrameAtteinte,
         double Secondes, string Fidelite = ControleDeFidelite.NonVerifie, string? DetailFidelite = null,
-        IReadOnlyList<(long Frame, long Score)>? Releves = null, string? TraceDEpreuve = null);
+        IReadOnlyList<(long Frame, long Score)>? Releves = null, string? TraceDEpreuve = null, int? Rotation = null);
 
     /// <summary>
     /// Rend la performance d'un replay. <paramref name="debut"/> et <paramref name="fin"/> sont en frames du
@@ -259,6 +260,9 @@ public sealed class ReplayVideoRenderer
 
         var film = new DirectoryInfo(films).GetFiles("*.mkv").Where(f => f.Length > 0)
             .OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault()?.FullName;
+        // JEU VERTICAL, COEUR MUET (30/11, films de Getupor) : RetroArch ne tourne l'image affichee que si le coeur annonce une
+        // rotation ; sinon le film sort couche. L'API le redresse alors elle-meme, dans l'en-tete, selon la base de MAME.
+        var rotationDuFilm = RedresserSiVertical(film, manifest.Game, resolution.Runtime.RomPath);
         var ok = pilote.Complet && film is not null;
         var raison = pilote.Raison ?? (film is null ? "aucun_film" : null);
         var verdict = epreuve is not null
@@ -273,7 +277,36 @@ public sealed class ReplayVideoRenderer
             chrono.Elapsed.TotalSeconds > 0 ? Math.Max(0, pilote.FrameAtteinte) / chrono.Elapsed.TotalSeconds : 0,
             verdict.Issue, verdict.Detail, releves.Count);
         return new RenduVideo(ok, ok ? null : raison, film, debut, fin, pilote.FrameAtteinte, chrono.Elapsed.TotalSeconds,
-            verdict.Issue, verdict.Detail, releves, controleDEpreuve?.Trace);
+            verdict.Issue, verdict.Detail, releves, controleDEpreuve?.Trace, rotationDuFilm);
+    }
+
+    /// <summary>
+    /// Redresse le film rendu d'un jeu vertical que le coeur n'a pas tourne : l'image est en paysage, le sens vient de la base
+    /// de MAME (<see cref="SensDesJeuxVerticaux"/>), le quart de tour s'inscrit dans l'en-tete sans reencoder
+    /// (<see cref="MatroskaRotation"/>). Rend le quart de tour inscrit (1 ou 3), ou null (jeu droit, film deja droit, sens
+    /// inconnu, en-tete inscriptible refuse : le publieur refuse alors un film couche).
+    /// </summary>
+    internal int? RedresserSiVertical(string? film, ReplayGame jeu, string? cheminDeLaRom)
+    {
+        if (film is null || MatroskaEntete.Lire(film) is not { } entete || entete.Origine) return null;
+        var vertical = ReplayCaptureService.JeuVerticalDuGroupe(jeu.SystemFolder ?? jeu.SystemId, jeu.RomGroup);
+        var set = Path.GetFileNameWithoutExtension(cheminDeLaRom);
+        var sens = SensDesJeuxVerticaux.RotationDuFilm(vertical, entete.Largeur, entete.Hauteur, null,
+            () => SensDesJeuxVerticaux.SensDeMame(set));
+        if (!vertical || sens is not (1 or 3))
+        {
+            if (vertical && entete.Largeur > entete.Hauteur)
+                _logger.LogWarning("Video : jeu vertical rendu couche ({L}x{H}), sens inconnu de MAME (set {Set}).", entete.Largeur, entete.Hauteur, set ?? "?");
+            return null;
+        }
+        if (!MatroskaRotation.Redresser(film, sens.Value))
+        {
+            _logger.LogWarning("Video : jeu vertical rendu couche ({L}x{H}), rotation {Sens} non inscrite dans le film.", entete.Largeur, entete.Hauteur, sens);
+            return null;
+        }
+        _logger.LogInformation("Video : jeu vertical rendu couche ({L}x{H}), redresse de {Sens} quart(s) de tour (base de MAME, set {Set}).",
+            entete.Largeur, entete.Hauteur, sens, set ?? "?");
+        return sens;
     }
 
     /// <summary>

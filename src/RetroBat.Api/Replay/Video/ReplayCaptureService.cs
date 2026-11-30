@@ -1271,6 +1271,25 @@ public sealed class ReplayCaptureService : BackgroundService
     internal static bool PortraitUneFoisTourne(long largeur, long hauteur, int? rotation)
         => rotation is { } r && largeur != hauteur && (largeur > hauteur) == (r is 1 or 3);
 
+    /// <summary>
+    /// UN JEU VERTICAL QUI SORIRAIT COUCHE (29/11, ESP Ra.De. de Vampire en direct, et les films de Getupor) : le jeu est
+    /// vertical (selon le referentiel, quelle que soit la facon dont on l'a su), l'image du film est en paysage et aucun
+    /// quart de tour (1 ou 3) ne la redressera. Un tel film ne part jamais. Pur.
+    /// </summary>
+    internal static bool VerticalFilmeCouche(bool jeuVertical, long largeur, long hauteur, int? rotation)
+        => jeuVertical && largeur > hauteur && rotation is not (1 or 3);
+
+    /// <summary>
+    /// Le jeu d'un groupe de ROMs (celui que le site classe) est-il vertical selon le referentiel ? Independant du chemin
+    /// du jeu lance, que l'evenement d'ES peut annoncer apres le depart de la capture. Faux si le referentiel ne sait pas.
+    /// </summary>
+    internal static bool JeuVerticalDuGroupe(string? systeme, string? romGroup)
+    {
+        if (string.IsNullOrWhiteSpace(romGroup)) return false;
+        try { return RetroBat.Api.Infrastructure.GamelistIdentity.EstVertical(systeme, romGroup, null); }
+        catch (Exception) { return false; }
+    }
+
     /// <summary>Pendant la capture : l'en-tete (jeu vertical ?) puis la cadence du jeu.</summary>
     private async Task SurveillerAsync(CancellationToken ct)
     {
@@ -1280,6 +1299,13 @@ public sealed class ReplayCaptureService : BackgroundService
         if (!c.EnteteVerifiee && MatroskaEntete.Lire(c.Fichier) is { } entete)
         {
             c.EnteteVerifiee = true;
+            // L'evenement de depart d'ES peut arriver apres celui du replay : le chemin du jeu lu au depart de la capture etait
+            // alors celui du jeu d'avant. On le relit ici, le jeu vertical est reconnu sur le jeu qui tourne (29/11).
+            if (!c.Verticale && !c.DuSpectateur && JeuVertical(_cheminDuJeu))
+            {
+                c.Verticale = true;
+                c.Set = Path.GetFileNameWithoutExtension(_cheminDuJeu);
+            }
             // LE SENS D'UN JEU VERTICAL QUE LE COEUR N'A PAS ANNONCE (09/11) : l'image du film, puis la base de MAME.
             if (c.Verticale && c.Rotation is null)
             {
