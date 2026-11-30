@@ -65,6 +65,30 @@ public class AdventureTests : IDisposable
         Assert.Equal(ModeDeReprise.Etat, AdventureReprise.Decider(Version(3, coeur: null), 3, "bbbb").Mode);
     }
 
+    private const string MgbaLivre = "cf385d94" + "0000000000000000000000000000000000000000000000000000000000";
+    private const string MgbaTailleParSession = "11bab5895078ecc9fc754df487904643700f3c4ee9f15dffc340af25ad3c8a0b";
+
+    [Fact]
+    public void Une_aventure_gba_jouee_sous_l_ancien_mgba_reprend_a_l_etat_sous_le_nouveau_et_inversement()
+    {
+        Assert.Equal(ModeDeReprise.Etat, AdventureReprise.Decider(Version(2, coeur: MgbaLivre), 2, MgbaTailleParSession).Mode);
+        Assert.Equal(ModeDeReprise.Etat, AdventureReprise.Decider(Version(2, coeur: MgbaTailleParSession), 2, MgbaLivre).Mode);
+        // Un autre nombre de joueurs reste une partie neuve avec la sauvegarde de la cartouche.
+        Assert.Equal(ModeDeReprise.NeufAvecSauvegarde, AdventureReprise.Decider(Version(2, coeur: MgbaLivre), 3, MgbaTailleParSession).Mode);
+        // Un coeur d'une autre famille reste refuse.
+        Assert.Equal(ModeDeReprise.NeufAvecSauvegarde, AdventureReprise.Decider(Version(2, coeur: MgbaLivre), 2, "dddd0000").Mode);
+        Assert.False(AdventureReprise.CoeurCompatible("snes9x1234", MgbaTailleParSession));
+    }
+
+    [Fact]
+    public void Le_depot_garde_l_empreinte_de_l_aventure_quand_le_coeur_installe_lui_est_equivalent()
+    {
+        // Le site n'accepte que la chaine de l'aventure (409 core_mismatch sinon).
+        Assert.Equal(MgbaLivre, AdventureReprise.CoeurDuDepot(MgbaLivre, MgbaTailleParSession));
+        Assert.Equal("bbbb", AdventureReprise.CoeurDuDepot("aaaa", "bbbb"));
+        Assert.Equal("bbbb", AdventureReprise.CoeurDuDepot(null, "bbbb"));
+    }
+
     // ── la cadence (pure) ──────────────────────────────────────────────────────────────────────────
 
     [Theory]
