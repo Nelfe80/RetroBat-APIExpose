@@ -42,6 +42,23 @@ public static class SensDesJeuxVerticaux
         return sensDeMame is 1 or 3 ? sensDeMame : null;
     }
 
+    /// <summary>
+    /// LA ROTATION A APPLIQUER A UN FILM (decision du user du 30/11 : l'API redresse elle-meme les films de jeux verticaux
+    /// quand le coeur se tait). Ce que le coeur a annonce passe en premier ; sans lui, un jeu vertical dont l'image est
+    /// couchee prend le sens de la base de MAME (<paramref name="sensDeMame"/>, 1 ou 3), une image deja en portrait n'est pas
+    /// tournee (0). Null : jeu vertical couche dont le sens est inconnu (le film ne part pas). Un jeu droit garde le sens du
+    /// coeur, ou 0. Pur : la lecture de MAME n'a lieu que si elle sert.
+    /// </summary>
+    public static int? RotationDuFilm(bool jeuVertical, long largeur, long hauteur, int? rotationDuCoeur, Func<int?> sensDeMame)
+    {
+        if (!jeuVertical) return rotationDuCoeur ?? 0;
+        if (rotationDuCoeur is 1 or 2 or 3) return rotationDuCoeur;
+        if (largeur <= 0 || hauteur <= 0) return null;
+        if (hauteur > largeur) return 0;
+        var sens = sensDeMame();
+        return sens is 1 or 3 ? sens : null;
+    }
+
     /// <summary>La rotation de MAME (degres horaires) en quarts de tour libretro (antihoraires). Pur.</summary>
     public static int? DepuisMame(int degres) => degres switch
     {
