@@ -133,3 +133,52 @@ public class NvramAvantLeLancementTests
         finally { Directory.Delete(saves, true); }
     }
 }
+
+/// <summary>
+/// Robotron (29/11) : la CMOS vierge le bloque sur « FACTORY SETTINGS RESTORED » ; le Data Pack porte alors la NVRAM
+/// d'usine (<c>ram/arcade/nvram-usine/fbneo/robotron.fs</c>), posee a la place de la copie effacee.
+/// </summary>
+public class NvramUsinePoseeTests
+{
+    [Fact]
+    public void L_usine_du_Data_Pack_est_posee_a_l_emplacement_du_coeur_et_ecrase_la_copie_laissee()
+    {
+        var racine = Path.Combine(Path.GetTempPath(), "nvramusine_" + Guid.NewGuid().ToString("N"));
+        var saves = Path.Combine(racine, "saves");
+        var usine = Path.Combine(racine, "usine");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(usine, "fbneo"));
+            var octets = Enumerable.Range(0, 1024).Select(i => (byte)(0xF0 | (i & 0x0F))).ToArray();
+            File.WriteAllBytes(Path.Combine(usine, "fbneo", "robotron.fs"), octets);
+            var copie = Path.Combine(saves, "fbneo", "fbneo", "robotron.fs");
+            Directory.CreateDirectory(Path.GetDirectoryName(copie)!);
+            File.WriteAllBytes(copie, new byte[] { 1, 2, 3 });
+
+            var poses = NvramSnapshotService.PoserLUsine("fbneo", ["fbneo/robotron.fs"], saves, usine);
+
+            Assert.Equal(1, poses);
+            Assert.Equal(octets, File.ReadAllBytes(copie));
+        }
+        finally { Directory.Delete(racine, recursive: true); }
+    }
+
+    [Fact]
+    public void Sans_usine_au_Data_Pack_rien_n_est_pose_et_une_epingle_dangereuse_est_ignoree()
+    {
+        var racine = Path.Combine(Path.GetTempPath(), "nvramusine_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(racine, "usine"));
+            var saves = Path.Combine(racine, "saves");
+            var usine = Path.Combine(racine, "usine");
+            File.WriteAllBytes(Path.Combine(racine, "secret.fs"), [1]);
+
+            Assert.Equal(0, NvramSnapshotService.PoserLUsine("fbneo", ["fbneo/19xx.nv"], saves, usine));
+            Assert.Equal(0, NvramSnapshotService.PoserLUsine("fbneo", ["../secret.fs"], saves, usine));
+            Assert.Equal(0, NvramSnapshotService.PoserLUsine("../x", ["fbneo/robotron.fs"], saves, usine));
+            Assert.False(Directory.Exists(saves));
+        }
+        finally { Directory.Delete(racine, recursive: true); }
+    }
+}

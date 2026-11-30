@@ -221,7 +221,49 @@ public sealed class NvramSnapshotService : IHostedService, IDisposable
                 _journal.LogWarning(ex, "NVRAM : {Fichier} n'a pas pu etre effacee.", Relatif(chemin));
             }
         }
+        // Un jeu dont la CMOS vierge le bloque (Robotron : « FACTORY SETTINGS RESTORED » attend la touche Advance que le
+        // RetroPad n'a pas) recoit sa NVRAM d'usine, portee par le Data Pack.
+        PoserLUsine(systeme, epingles, journal: _journal);
         return effaces;
+    }
+
+    /// <summary>
+    /// LA NVRAM D'USINE POSEE (29/11, Robotron). Effacer ne suffit pas a tous les jeux : sous FBNeo, Robotron part d'une
+    /// CMOS vierge sur « FACTORY SETTINGS RESTORED » et n'en sort jamais (mesure au banc sans fenetre, 3 600 images : ni
+    /// attente, ni demo, ni pieces). Le Data Pack porte donc, pour ces jeux seulement, le fichier tel que le coeur
+    /// l'ecrit apres une initialisation propre : <c>ram/arcade/nvram-usine/&lt;epingle&gt;</c> (la meme forme que l'epingle
+    /// du profil : <c>fbneo/robotron.fs</c>). Pose a la place de la copie effacee, aux memes moments (selection, avant
+    /// chaque lancement, apres le passeport). Sans fichier d'usine au Data Pack : rien n'est pose, l'effacement seul reste
+    /// la regle. Le depart du passeport est alors cette NVRAM d'usine, que le site accepte quand les plages epinglees
+    /// sont d'usine. Retourne le nombre de fichiers poses.
+    /// </summary>
+    internal static int PoserLUsine(string systeme, IReadOnlyList<string> epingles, string? racineSaves = null,
+        string? racineUsine = null, ILogger? journal = null)
+    {
+        if (epingles.Count == 0 || !SystemeSur(systeme)) return 0;
+        var usine = racineUsine ?? DataPackPaths.Local("ram/arcade/nvram-usine");
+        var poses = 0;
+        foreach (var epingle in epingles)
+        {
+            try
+            {
+                if (EpingleSure(epingle) is not { } sure) continue;
+                var source = Path.Combine(usine, sure.Replace('/', Path.DirectorySeparatorChar));
+                if (!File.Exists(source)) continue;
+                var octets = File.ReadAllBytes(source);
+                if (octets.Length == 0 || octets.Length > TailleEpingleeMax) continue;
+                var destination = Canonique(systeme, sure, racineSaves);
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                File.WriteAllBytes(destination, octets);
+                poses++;
+                journal?.LogInformation("NVRAM : {Fichier} posee a l'etat d'usine ({Octets} octets, Data Pack).", sure, octets.Length);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                journal?.LogWarning(ex, "NVRAM : l'usine de {Fichier} n'a pas pu etre posee.", epingle);
+            }
+        }
+        return poses;
     }
 
     /// <summary>Les NVRAM que le profil epingle (« fbneo/19xx.nv », « nvram/19xx/eeprom »), lues dans sa reponse.</summary>
