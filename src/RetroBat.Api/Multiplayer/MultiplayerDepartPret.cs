@@ -745,6 +745,44 @@ public sealed class MultiplayerFinDeRencontre
         return null;
     }
 
+    /// <summary>
+    /// LES OPTIONS A RETENIR (01/12) : toute la rencontre, la garde puis la valeur de chaque entree <c>remember</c> du jeu, au
+    /// rythme du guet (500 ms). <paramref name="retenir"/> recoit chaque valeur valide (garde tenue, bornes respectees) ; la
+    /// derniere gagne (une revanche aux regles changees donne une nouvelle valeur). Rien n'est retenu hors de la garde.
+    /// </summary>
+    public async Task SuivreLesOptionsAsync(IReadOnlyList<MultiplayerRemember> regles, Action<MultiplayerRemember, long> retenir, CancellationToken ct)
+    {
+        var dernieres = new Dictionary<string, long>(StringComparer.Ordinal);
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                foreach (var regle in regles)
+                {
+                    var carte = regle.ParLaCarteDuCoeur;
+                    long? garde = regle.Guard is { } g ? await LireLeSignalAsync(g, ct, carte).ConfigureAwait(false) : null;
+                    if (regle.Guard is not null && garde is null)
+                    {
+                        continue;
+                    }
+
+                    var octets = regle.Decalage is { } adresse ? await LireLesOctetsAsync(adresse, regle.Bytes, ct, carte).ConfigureAwait(false) : null;
+                    if (MultiplayerReglesRetenues.ValeurARetenir(regle, garde, octets) is { } valeur
+                        && !(dernieres.TryGetValue(regle.Option, out var avant) && avant == valeur))
+                    {
+                        dernieres[regle.Option] = valeur;
+                        retenir(regle, valeur);
+                    }
+                }
+
+                await Task.Delay(_periode, ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
     /// <summary>Un signal d'une fin a plusieurs (garde, fin, mort, arrivee), sur sa largeur (1 a 4 octets), ou null : absent ou pas lu.</summary>
     private async Task<long?> LireLeSignalAsync(MultiplayerDuelGuard? signal, CancellationToken ct, bool carte)
         => signal?.Decalage is { } adresse && await LireLesOctetsAsync(adresse, signal.Bytes, ct, carte).ConfigureAwait(false) is { } octets

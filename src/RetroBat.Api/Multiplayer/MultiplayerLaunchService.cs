@@ -57,6 +57,9 @@ public sealed class MultiplayerLaunchService : IHostedService
     private readonly HashSet<string> _lancees = new(StringComparer.Ordinal);
     private readonly MultiplayerDepartPret _depart;
     private readonly MultiplayerFinDeRencontre _fin;
+
+    /// <summary>Les options de coeur retenues d'un lancement a l'autre (bloc <c>remember</c> du catalogue).</summary>
+    private readonly MultiplayerOptionsRetenues _optionsRetenues;
     private readonly MultiplayerStatsMoteur _moteurDesStats;
 
     /// <summary>Le suivi des statistiques de la rencontre chez l'hote (profil du jeu) ; il rend ce qu'il a vu quand le guet s'arrete.</summary>
@@ -132,6 +135,7 @@ public sealed class MultiplayerLaunchService : IHostedService
         _depart = new MultiplayerDepartPret(new CommandesRetroArchUdp());
         _attente = new MultiplayerAttenteDesInvites(new CommandesRetroArchUdp());
         _fin = new MultiplayerFinDeRencontre(new CommandesRetroArchUdp());
+        _optionsRetenues = new MultiplayerOptionsRetenues(MultiplayerOptionsRetenues.CheminParDefaut, journal);
         _manette = new MultiplayerRelaisDeLaManette(new CommandesRetroArchUdp(), journal);
         _moteurDesStats = new MultiplayerStatsMoteur(new CommandesRetroArchUdp());
         _panneau.RencontreClasseeEnCours = () => RencontreClasseeEnCours;
@@ -656,6 +660,7 @@ public sealed class MultiplayerLaunchService : IHostedService
             }
         }
 
+        GarderLesOptions(jeu, jeton);
         var issue = await _fin.AttendreLIssueAsync(jeu, places, jeton).ConfigureAwait(false);
         if (issue is null)
         {
@@ -786,6 +791,7 @@ public sealed class MultiplayerLaunchService : IHostedService
                 }
             }
 
+            GarderLesOptions(jeu, ct);
             var issue = await _fin.AttendreLIssueAsync(jeu, places, ct).ConfigureAwait(false);
             if (issue is null)
             {
@@ -812,6 +818,34 @@ public sealed class MultiplayerLaunchService : IHostedService
         catch (OperationCanceledException)
         {
         }
+    }
+
+    /// <summary>
+    /// LES OPTIONS RETENUES (01/12, « l'API retient les regles ») : pendant la rencontre, relit les options que le catalogue
+    /// declare (<c>remember</c>), les garde par jeu ; le lancement suivant les repose (<see cref="Lancer"/>). Le guet de
+    /// l'hote suffit (c'est P1 qui regle), celui de l'invite garde la meme valeur pour le jour ou il sera hote.
+    /// </summary>
+    private void GarderLesOptions(MultiplayerGame jeu, CancellationToken jeton)
+    {
+        var regles = MultiplayerReglesRetenues.Valides(jeu, out var raison);
+        if (raison is not null)
+        {
+            _journal.LogWarning("MULTIPLAYER : options a retenir de {Jeu} ecartees ({Raison})", jeu.Id, raison);
+        }
+
+        if (regles.Count == 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(() => _fin.SuivreLesOptionsAsync(regles, (regle, valeur) =>
+        {
+            var texte = valeur.ToString(CultureInfo.InvariantCulture);
+            if (_optionsRetenues.Retenir(jeu.Id, regle.Option, texte))
+            {
+                _journal.LogInformation("MULTIPLAYER : {Jeu}, option {Option} retenue pour le prochain lancement : {Valeur}", jeu.Id, regle.Option, texte);
+            }
+        }, jeton), jeton);
     }
 
     /// <summary>Le profil de statistiques du jeu (son fichier, sinon son bloc <c>stats.life</c>), ou null : rien a mesurer.</summary>
@@ -1287,7 +1321,15 @@ public sealed class MultiplayerLaunchService : IHostedService
             : lancement.Role == "guest";
         _panneau.AnnoncerLeLancement(room, jeu, tenir);
 
-        var imposees = MultiplayerLaunchPlan.OptionsDuCoeur(jeu.Core, Math.Max(2, lancement.Players), lancement.Seat);
+        var imposees = new Dictionary<string, string>(MultiplayerLaunchPlan.OptionsDuCoeur(jeu.Core, Math.Max(2, lancement.Players), lancement.Seat), StringComparer.Ordinal);
+        // LES REGLES RETENUES (01/12) : l'option declaree par le catalogue (`remember`) prend la valeur gardee, ou son defaut,
+        // chez l'hote comme chez l'invite ; le spectateur cache copie ces options. Toujours posee : le fichier est global.
+        foreach (var (cle, valeur) in MultiplayerReglesRetenues.OptionsAPoser(jeu.Game, _optionsRetenues))
+        {
+            imposees[cle] = valeur;
+            _journal.LogInformation("MULTIPLAYER : {Jeu}, option retenue {Option} = {Valeur}", jeu.Game.Id, cle, valeur);
+        }
+
         var optionsAvant = RetroArchConfigEdit.Poser(OptionsDesCoeurs, imposees);
         // Les DIP du jeu que le catalogue ne fixe pas reprennent la valeur par defaut du coeur, la meme sur toutes les
         // bornes : le netplay ne synchronise pas les options, et une difficulte ou un nombre de vies changes sur une
