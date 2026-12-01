@@ -130,6 +130,12 @@ public class MultiplayerReglesRetenuesTests : IDisposable
         Assert.Equal("none", MultiplayerReglesRetenues.OptionsAPoser(jeu, Fichier())["nelfelink_rules"]);
         File.WriteAllText(Path.Combine(_dossier, "state", "nelfeplay", "retenues.json"), "{ pas du json");
         Assert.Equal("none", MultiplayerReglesRetenues.OptionsAPoser(jeu, Fichier())["nelfelink_rules"]);
+        // Un jeu a null dans le fichier : ni le lancement ni la relecture ne tombent.
+        File.WriteAllText(Path.Combine(_dossier, "state", "nelfeplay", "retenues.json"), "{ \"megadrive/dune2-multiplayer\": null, \"gba/autre\": { \"x\": \"1\" } }");
+        Assert.Equal("none", MultiplayerReglesRetenues.OptionsAPoser(jeu, Fichier())["nelfelink_rules"]);
+        Assert.True(Fichier().Retenir(jeu.Id, "nelfelink_rules", "79"));
+        Assert.Equal("79", MultiplayerReglesRetenues.OptionsAPoser(jeu, Fichier())["nelfelink_rules"]);
+        Assert.Equal("1", Fichier().Valeur("gba/autre", "x"));
     }
 
     [Fact]

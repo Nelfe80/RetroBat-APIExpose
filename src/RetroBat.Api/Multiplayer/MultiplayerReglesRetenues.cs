@@ -228,9 +228,17 @@ public sealed class MultiplayerOptionsRetenues
     {
         try
         {
-            return File.Exists(_chemin)
-                ? JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(File.ReadAllText(_chemin)) ?? []
-                : [];
+            if (!File.Exists(_chemin))
+            {
+                return [];
+            }
+
+            // Un fichier abime peut porter un jeu a null ({"jeu": null}) : ecarte, sinon Valeur et Retenir tomberaient
+            // (NullReferenceException) jusque dans le lancement.
+            var lu = JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>?>>(File.ReadAllText(_chemin));
+            return lu is null
+                ? []
+                : lu.Where(paire => paire.Value is not null).ToDictionary(paire => paire.Key, paire => paire.Value!, StringComparer.Ordinal);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
