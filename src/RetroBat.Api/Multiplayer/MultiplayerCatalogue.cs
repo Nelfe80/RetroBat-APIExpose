@@ -389,6 +389,14 @@ public sealed record MultiplayerGame
     public MultiplayerRankingEnd? RankingEnd { get; init; }
 
     /// <summary>
+    /// LES OPTIONS DE COEUR QUE L'API RETIENT entre deux lancements (01/12 : « l'API retient les regles ») : relues en
+    /// rencontre, gardees par jeu, reposees au lancement suivant chez l'hote et chez l'invite. Une entree illisible ecarte
+    /// ce bloc seul (<see cref="MultiplayerReglesRetenues.Valides"/>). Une API d'avant l'ignore.
+    /// </summary>
+    [JsonPropertyName("remember")]
+    public IReadOnlyList<MultiplayerRemember>? Remember { get; init; }
+
+    /// <summary>
     /// UNE FIN PAR NOMBRE DE JOUEURS (CDC Classements v1.1 §7, n° 16 ; Slam Masters : duel sans camp a deux, equipes a trois
     /// ou quatre) : d'autres fins, chacune avec ses <c>players</c>. <see cref="RankingEnd"/> vaut pour ses <c>players</c>, ou
     /// pour les nombres qu'aucune autre ne prend. Une API d'avant ne lit que <see cref="RankingEnd"/>.
