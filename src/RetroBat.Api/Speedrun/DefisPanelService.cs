@@ -50,6 +50,8 @@ public sealed partial class DefisPanelService
     private IReadOnlyList<Reglement> _defis = [];
     private Dictionary<DefisPanelModel.Onglet, List<(LigneDeDefi Ligne, Reglement? Defi)>> _lignes = new();
     private IReadOnlyDictionary<string, (int Tentatives, long? Meilleur)> _bilan = new Dictionary<string, (int, long?)>();
+    /// <summary>Le meilleur temps local de chaque version de chaque defi : « TOI » ne compte que celles que le tableau ouvert reprend.</summary>
+    private IReadOnlyDictionary<(string DefiId, int Version), long>? _parVersion;
     /// <summary>Le chemin de l'image de chaque challenge du jeu, resolu une fois a l'ouverture.</summary>
     private IReadOnlyDictionary<string, string> _images = new Dictionary<string, string>();
     private IReadOnlyDictionary<string, ClassementDEpreuve> _tableaux = new Dictionary<string, ClassementDEpreuve>();
@@ -134,6 +136,7 @@ public sealed partial class DefisPanelService
             _defis = _collection.DefisDuJeu(chemin);
             _images = ImagesDesDefis.Pour(_defis, chemin);
             _bilan = _session.BilanDuJournal();
+            _parVersion = _session.MeilleursParVersion();
             _glypheValider = glypheValider.Length > 0 ? glypheValider : "a";
             _glypheDefier = glypheDefier.Length > 0 ? glypheDefier : "y";
             _glypheAnnuler = glypheAnnuler.Length > 0 ? glypheAnnuler : "b";
@@ -178,7 +181,7 @@ public sealed partial class DefisPanelService
     private List<DefisPanelModel.Onglet> Recomposer()
     {
         var langue = Langue();
-        _lignes = Composer(_defis, _bilan, langue, _tableaux, Pseudo, _images);
+        _lignes = Composer(_defis, _bilan, langue, _tableaux, Pseudo, _images, _parVersion, T("speedrun.panel.local", "local"));
         _records = ComposerLesRecords(_defis, _tableaux, langue, Pseudo);
         var onglets = _lignes.Where(p => p.Value.Any(l => l.Defi is not null)).Select(p => p.Key).ToList();
         if (_records.Count > 0) onglets.Add(DefisPanelModel.Onglet.Records);
@@ -762,7 +765,7 @@ public sealed partial class DefisPanelService
                 ? defi.AfficherLaValeur(record.Valeur) + " · " + record.Joueur : SansValeur(defi)),
             new(T("speedrun.panel.you", "You"), MaPlace(defi, _tableaux, Pseudo) is { } place
                 ? defi.AfficherLaValeur(place.Valeur) + " · #" + place.Rang
-                : MonTemps(defi, _bilan, _tableaux, Pseudo)),
+                : MonTemps(defi, _bilan, _tableaux, Pseudo, _parVersion, T("speedrun.panel.local", "local"))),
         ];
     }
 
@@ -811,14 +814,36 @@ public sealed partial class DefisPanelService
         => pseudo.Length == 0 ? null
             : tableaux.GetValueOrDefault(defi.Ruleset)?.Lignes.FirstOrDefault(l => string.Equals(l.Joueur, pseudo, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>Le temps publie du joueur, sinon son meilleur temps du journal de cette borne.</summary>
-    private static string MonTemps(Reglement defi, IReadOnlyDictionary<string, (int Tentatives, long? Meilleur)> bilan,
-        IReadOnlyDictionary<string, ClassementDEpreuve> tableaux, string pseudo)
-        => defi.ClasseAuScore
-            // (15/11) au score : la place publiee seulement, le journal local ne garde pas de score par seance
-            ? MaPlace(defi, tableaux, pseudo) is { } place ? defi.AfficherLaValeur(place.Valeur) : SansValeur(defi)
-            : (MaPlace(defi, tableaux, pseudo)?.Valeur ?? bilan.GetValueOrDefault(defi.ChallengeId).Meilleur) is { } temps
-            ? Chronometrage.Afficher(temps, defi.Cadence) : SansTemps;
+    /// <summary>
+    /// Le meilleur temps du journal de cette borne qui PEUT compter sous ce defi : celui de sa version et des versions que
+    /// <c>ranking.includes</c> reprend, jamais celui d'une version que le site ne classe pas ici (support neogeoff du 01/12, cause
+    /// B : « TOI » 3:32.94 d'une v7 non reprise, plus rapide que « RECORD » 3:41.44 de la v9). Sans le detail par version
+    /// (<paramref name="parVersion"/> absent), le meilleur temps du defi toutes versions confondues, comme avant.
+    /// </summary>
+    internal static long? MeilleurLocal(Reglement defi, IReadOnlyDictionary<string, (int Tentatives, long? Meilleur)> bilan,
+        IReadOnlyDictionary<(string DefiId, int Version), long>? parVersion)
+    {
+        if (parVersion is null) return bilan.GetValueOrDefault(defi.ChallengeId).Meilleur;
+        long? meilleur = null;
+        var id = defi.ChallengeId.ToLowerInvariant();
+        foreach (var v in defi.VersionsReprises())
+            if (parVersion.TryGetValue((id, v), out var t) && (meilleur is not { } m || t < m)) meilleur = t;
+        return meilleur;
+    }
+
+    /// <summary>
+    /// « TOI » : la place publiee du joueur sur le tableau OUVERT, la meme source que « RECORD ». Sans place publiee, son
+    /// meilleur temps local d'une version reprise, suivi du mot « local » (temps pas encore publie ou non classe) ; sinon rien.
+    /// </summary>
+    internal static string MonTemps(Reglement defi, IReadOnlyDictionary<string, (int Tentatives, long? Meilleur)> bilan,
+        IReadOnlyDictionary<string, ClassementDEpreuve> tableaux, string pseudo,
+        IReadOnlyDictionary<(string DefiId, int Version), long>? parVersion = null, string libelleLocal = "local")
+    {
+        if (MaPlace(defi, tableaux, pseudo) is { } place) return defi.AfficherLaValeur(place.Valeur);
+        // (15/11) au score : la place publiee seulement, le journal local ne garde pas de score par seance
+        if (defi.ClasseAuScore) return SansValeur(defi);
+        return MeilleurLocal(defi, bilan, parVersion) is { } temps ? Chronometrage.Afficher(temps, defi.Cadence) + " " + libelleLocal : SansTemps;
+    }
 
     private static bool EstUnSpeedrun(Reglement defi) => defi.Kind.StartsWith("speedrun_", StringComparison.Ordinal);
 
@@ -908,7 +933,8 @@ public sealed partial class DefisPanelService
     internal Dictionary<DefisPanelModel.Onglet, List<(LigneDeDefi Ligne, Reglement? Defi)>> Composer(
         IReadOnlyList<Reglement> defis, IReadOnlyDictionary<string, (int Tentatives, long? Meilleur)> bilan, string langue,
         IReadOnlyDictionary<string, ClassementDEpreuve>? classements = null, string pseudo = "",
-        IReadOnlyDictionary<string, string>? images = null)
+        IReadOnlyDictionary<string, string>? images = null,
+        IReadOnlyDictionary<(string DefiId, int Version), long>? parVersion = null, string libelleLocal = "local")
     {
         var tableaux = classements ?? new Dictionary<string, ClassementDEpreuve>();
         var resultat = new Dictionary<DefisPanelModel.Onglet, List<(LigneDeDefi, Reglement?)>>();
@@ -923,7 +949,8 @@ public sealed partial class DefisPanelService
             lignes.Add((new LigneDeDefi(surtitre, Groupe: true), null));
             foreach (var d in groupe.OrderBy(d => d.Ordre).ThenBy(d => d.Titre(langue), StringComparer.CurrentCultureIgnoreCase))
             {
-                var (tentatives, meilleur) = bilan.GetValueOrDefault(d.ChallengeId);
+                var tentatives = bilan.GetValueOrDefault(d.ChallengeId).Tentatives;
+                var meilleur = MeilleurLocal(d, bilan, parVersion);
                 if (groupe.Key.Onglet == DefisPanelModel.Onglet.Training)
                 {
                     // TRAINING (14/11) : ni record ni temps, le nombre de seances de cette borne seulement
@@ -933,7 +960,7 @@ public sealed partial class DefisPanelService
                 }
 
                 var marque = meilleur is not null ? "reussi" : tentatives > 0 ? "tente" : "";
-                var toi = MonTemps(d, bilan, tableaux, pseudo);
+                var toi = MonTemps(d, bilan, tableaux, pseudo, parVersion, libelleLocal);
                 var record = LeRecord(d, tableaux) is { } r ? d.AfficherLaValeur(r.Valeur) : SansValeur(d);
                 var badge = meilleur is not null ? T("speedrun.panel.done", "DONE")
                     : tentatives > 0 ? T("speedrun.panel.tried", "TRIED") + " × " + tentatives : "";
