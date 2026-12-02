@@ -222,14 +222,15 @@ public static class MultiplayerLaunchPlan
     /// decor qui porte les panneaux en jeu (<see cref="MultiplayerDecor"/>), ou null.
     /// </summary>
     public static string? Arguments(string manettes, string systeme, string coeur, string rom, MultiplayerGame jeu, int place, IEnumerable<string> netplay,
-        int joueurs = 2, string? decor = null, IReadOnlyDictionary<string, string>? reglagesDuLanceur = null)
+        int joueurs = 2, string? decor = null, IReadOnlyDictionary<string, string>? reglagesDuLanceur = null, MultiplayerSucces succes = MultiplayerSucces.Coupes)
     {
         if (!CommandsController.NomDeLanceur(systeme) || !CommandsController.NomDeLanceur(coeur))
         {
             return null;
         }
 
-        var morceaux = new List<string> { manettes, "-system", systeme, "-emulator", "libretro", "-core", coeur, "-retroachievements", "0" };
+        var morceaux = new List<string> { manettes, "-system", systeme, "-emulator", "libretro", "-core", coeur };
+        morceaux.AddRange(ArgumentsDesSucces(succes));
         // Les notifications de RetroArch coupees pour la partie (11/11) : les messages de NelfePlay vont au bandeau de l'API
         morceaux.AddRange(RetroBat.Api.Infrastructure.NotificationsRetroArch.Arguments);
         morceaux.AddRange(ArgumentsDuTempsPartage);
@@ -263,6 +264,39 @@ public static class MultiplayerLaunchPlan
         morceaux.AddRange(["-rom", '"' + rom.Replace("\"", "") + '"']);
         return string.Join(' ', morceaux.Where(morceau => morceau.Length > 0));
     }
+
+    /// <summary>
+    /// LES SUCCES RETROACHIEVEMENTS DE LA PARTIE (decision du user du 02/12, revise V24-24), en arguments du lanceur.
+    /// <see cref="MultiplayerSucces.Coupes"/> : <c>-retroachievements 0</c>, comme avant (Adventure).
+    /// <see cref="MultiplayerSucces.Hardcore"/> : le choix d'allumer RetroAchievements reste au joueur (ES), le mode hardcore est impose
+    /// (<c>-retroachievements.hardcore 1</c>). <see cref="MultiplayerSucces.HorsHardcore"/> : le depart pret charge un etat, que le
+    /// hardcore refuse ; il est coupe pour la partie, les succes tournent sans lui. Pur.
+    /// </summary>
+    internal static IReadOnlyList<string> ArgumentsDesSucces(MultiplayerSucces succes) => succes switch
+    {
+        MultiplayerSucces.Hardcore => ["-retroachievements.hardcore", "1"],
+        MultiplayerSucces.HorsHardcore => ["-retroachievements.hardcore", "0"],
+        _ => ["-retroachievements", "0"],
+    };
+
+    /// <summary>
+    /// Le reglage de <c>retroarch.cfg</c> qui accompagne <see cref="ArgumentsDesSucces"/> (le lanceur ecrit le meme, ceci le pose aussi
+    /// pour que le journal des reglages le rende a la fin de la partie, comme le reste), ou rien quand les succes sont coupes. Pur.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> ReglagesDesSucces(MultiplayerSucces succes) => succes switch
+    {
+        MultiplayerSucces.Hardcore => new Dictionary<string, string>(StringComparer.Ordinal) { ["cheevos_hardcore_mode_enable"] = "true" },
+        MultiplayerSucces.HorsHardcore => new Dictionary<string, string>(StringComparer.Ordinal) { ["cheevos_hardcore_mode_enable"] = "false" },
+        _ => new Dictionary<string, string>(StringComparer.Ordinal),
+    };
+
+    /// <summary>
+    /// L'etat des succes d'une partie que cette borne joue (decision du user du 02/12) : coupes pour Adventure ; sans depart pret
+    /// charge (jeu de niveau Classique, salle CLASSIC, jeu NelfePlay sans etat pour ce contenu) : hardcore ; avec un depart pret :
+    /// hors hardcore. Le spectateur, lui, garde <c>cheevos_enable=false</c> (<see cref="MultiplayerSpectateur"/>). Pur.
+    /// </summary>
+    public static MultiplayerSucces SuccesDeLaPartie(bool aventure, bool departPret)
+        => aventure ? MultiplayerSucces.Coupes : departPret ? MultiplayerSucces.HorsHardcore : MultiplayerSucces.Hardcore;
 
     /// <summary>
     /// Ce qui pourrait alterer le temps d'une partie partagee, coupe le temps du lancement (retour du user du 22/10) : le

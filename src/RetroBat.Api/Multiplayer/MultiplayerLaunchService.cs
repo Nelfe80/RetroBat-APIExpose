@@ -1287,7 +1287,10 @@ public sealed class MultiplayerLaunchService : IHostedService
         var reglagesDuLanceur = Aventure is { } pourLeLanceur && pourLeLanceur.EstUneAventure(room)
             ? pourLeLanceur.ReglagesDuLanceur(room, lancement.Role == "host")
             : null;
-        var arguments = MultiplayerLaunchPlan.Arguments(manettes, systeme, coeur, jeu.Path, jeuLance, lancement.Seat, netplay, joueurs, decor, reglagesDuLanceur);
+        // LES SUCCES (02/12, revise V24-24) : hardcore quand aucun etat n'est charge, hors hardcore avec un depart pret, coupes en aventure.
+        var succes = MultiplayerLaunchPlan.SuccesDeLaPartie(Aventure is { } pourLesSucces && pourLesSucces.EstUneAventure(room), DepartDeLaRoom(room, jeu) is not null);
+        _journal.LogInformation("MULTIPLAYER : {Jeu}, succes RetroAchievements {Succes} ({Room})", jeu.Game.Id, succes, room.Room);
+        var arguments = MultiplayerLaunchPlan.Arguments(manettes, systeme, coeur, jeu.Path, jeuLance, lancement.Seat, netplay, joueurs, decor, reglagesDuLanceur, succes);
         if (arguments is null)
         {
             progression?.Echouer(ProgressionDuLancement.Lanceur);
@@ -1346,6 +1349,11 @@ public sealed class MultiplayerLaunchService : IHostedService
         // L'ecran partage : la vue de cette place, a son format (« -ratio config » sur la ligne du lanceur).
         var vue = jeu.Game.VueDeLaPlace(lancement.Seat, joueurs);
         var reglagesDeLaPlace = new Dictionary<string, string>(MultiplayerLaunchPlan.Place(jeu.Game.PortsDeLaPlace(lancement.Seat)), StringComparer.Ordinal);
+        foreach (var (cle, valeur) in MultiplayerLaunchPlan.ReglagesDesSucces(succes))
+        {
+            reglagesDeLaPlace[cle] = valeur;
+        }
+
         if (jeu.Game.TeamRelay is not null)
         {
             foreach (var (cle, valeur) in MultiplayerLaunchPlan.PartageDesPorts)

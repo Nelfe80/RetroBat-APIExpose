@@ -378,6 +378,28 @@ public sealed partial class MultiplayerPanelService
         return string.Empty;
     }
 
+    /// <summary>
+    /// La cle du texte qui dit l'etat des succes de cette partie, ou null (le joueur n'a pas RetroAchievements, partie d'aventure, ou
+    /// jeu inconnu). Hors hardcore : le depart pret charge un etat. Hardcore : aucun etat charge (niveau Classique, salle CLASSIC).
+    /// </summary>
+    private string? CleDuBandeauDesSucces(MultiplayerRoom room, MultiplayerInstalledGame? jeu)
+    {
+        if (jeu is null || room.AdventureId is not null)
+        {
+            return null;
+        }
+
+        var systeme = RetroBat.Api.Netplay.NetplayHostService.SystemeDuChemin(jeu.Path, RetroBat.Domain.Paths.RetroBatPaths.RomsRoot);
+        if (!RetroBat.Api.Infrastructure.NotificationsRetroArch.SuccesActifs(systeme, jeu.Path))
+        {
+            return null;
+        }
+
+        return MultiplayerLaunchPlan.SuccesDeLaPartie(false, jeu.DepartPour(Math.Max(2, room.Launch?.Players ?? 2)) is not null) == MultiplayerSucces.HorsHardcore
+            ? "multiplayer.cheevos.softcore"
+            : "multiplayer.cheevos.hardcore";
+    }
+
     private LeaderboardOverlayService.EcranDeLancement? ComposerLEcranDeLancement()
     {
         MultiplayerRoom? room;
@@ -457,7 +479,7 @@ public sealed partial class MultiplayerPanelService
         var legende = attendus.Count == 0
             ? T("multiplayer.launch.all_ready")
             : _textes.Format("multiplayer.launch.waiting", langue, ("players", string.Join(T("multiplayer.launch.and"), attendus)));
-        var classique = room.Level != MultiplayerLevels.NelfePlay;
+        var classique = room.NiveauEffectif != MultiplayerLevels.NelfePlay;
         var entete = jeu.EstClasse ? T("multiplayer.launch.header.ranked")
             : coop ? T("multiplayer.launch.header.coop") + (MultiplayerScoring.Concourt(jeu) ? " · " + MultiplayerScoring.Etiquette : string.Empty)
             : T("multiplayer.launch.header.match");
@@ -468,6 +490,12 @@ public sealed partial class MultiplayerPanelService
             ? Nombre("multiplayer.launch.rounds", fin.FirstTo)
             : string.Empty;
         var conseil = classique ? T("multiplayer.classic.message") : ConseilDans(jeu.Ecran?.Conseils, langue);
+        // LE BANDEAU DES SUCCES (02/12) : dit au joueur qui a RetroAchievements dans quel mode ils tournent, hardcore ou non.
+        if (CleDuBandeauDesSucces(room, _jeu) is { } cleSucces)
+        {
+            conseil = conseil.Length == 0 ? T(cleSucces) : conseil + "  " + T(cleSucces);
+        }
+
         var titreDuConseil = conseil.Length == 0 ? string.Empty : classique ? T("multiplayer.badge.classic") : T("multiplayer.launch.tip");
         return new LeaderboardOverlayService.EcranDeLancement(
             room.Room,

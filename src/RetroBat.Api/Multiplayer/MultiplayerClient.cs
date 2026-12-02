@@ -50,10 +50,36 @@ public sealed class MultiplayerClient
     /// en passant sur FOR PLAYERS…, <see cref="MultiplayerSortes.Amis"/> en passant sur FOR FRIENDS.
     /// </summary>
     public Task<MultiplayerReponse?> RejoindreAsync(string jeu, string contenu, int? rttMs, bool panneauOuvert, CancellationToken ct,
-        IReadOnlyDictionary<string, int>? choix = null, string? sorte = null)
-        => sorte is null
-            ? EnvoyerAsync("join", AvecLaLangue(new { game = jeu, content = contenu, rtt_ms = rttMs, panel = panneauOuvert, choices = choix }), ct)
-            : EnvoyerAsync("join", AvecLaLangue(new { game = jeu, content = contenu, rtt_ms = rttMs, panel = panneauOuvert, choices = choix, kind = sorte }), ct);
+        IReadOnlyDictionary<string, int>? choix = null, string? sorte = null, string? mode = null)
+        => EnvoyerAsync("join", AvecLaLangue(CorpsDeJoin(jeu, contenu, rttMs, panneauOuvert, choix, sorte, mode)), ct);
+
+    /// <summary>
+    /// Le corps de <c>join</c>. <c>mode</c> (02/12) n'y est que pour <c>classic</c> : un site d'avant l'ignore et rend une salle sans
+    /// <c>mode</c>, que la borne lit comme NELFEPLAY ; une borne d'avant n'envoie jamais ce champ. Pur.
+    /// </summary>
+    internal static JsonObject CorpsDeJoin(string jeu, string contenu, int? rttMs, bool panneauOuvert, IReadOnlyDictionary<string, int>? choix,
+        string? sorte, string? mode)
+    {
+        var corps = new JsonObject
+        {
+            ["game"] = jeu,
+            ["content"] = contenu,
+            ["rtt_ms"] = rttMs,
+            ["panel"] = panneauOuvert,
+            ["choices"] = choix is null ? null : JsonSerializer.SerializeToNode(choix),
+        };
+        if (sorte is not null)
+        {
+            corps["kind"] = sorte;
+        }
+
+        if (MultiplayerModes.Normaliser(mode) == MultiplayerModes.Classic)
+        {
+            corps["mode"] = MultiplayerModes.Classic;
+        }
+
+        return corps;
+    }
 
     /// <summary>
     /// LA LANGUE DE LA BORNE (celle d'ES et de l'API), declaree au site avec <c>join</c> et <c>invitation</c> pour qu'une aventure choisisse son
@@ -358,6 +384,24 @@ public sealed record MultiplayerRoom
 
     [JsonPropertyName("level")]
     public string Level { get; init; } = MultiplayerLevels.Classique;
+
+    /// <summary>
+    /// LE MODE DE LA SALLE (decision du user du 02/12) : <c>nelfeplay</c> ou <c>classic</c>, fixe par son ouvreur a l'ouverture.
+    /// Absent (site d'avant, jeu de niveau Classique) : <c>nelfeplay</c>, sans effet pour un jeu Classique.
+    /// </summary>
+    [JsonPropertyName("mode")]
+    public string? Mode { get; init; }
+
+    /// <summary>La salle est en mode CLASSIC : le jeu demarre comme une borne, sans depart pret ni ELO.</summary>
+    [JsonIgnore]
+    public bool EstClassic => MultiplayerModes.Normaliser(Mode) == MultiplayerModes.Classic;
+
+    /// <summary>
+    /// Le niveau que la partie joue vraiment : <see cref="Level"/>, sauf une salle CLASSIC, qui prend le chemin du niveau Classique.
+    /// C'est lui que les ecrans lisent pour le badge, le message du mode classique et le resultat.
+    /// </summary>
+    [JsonIgnore]
+    public string NiveauEffectif => EstClassic ? MultiplayerLevels.Classique : Level;
 
     /// <summary>
     /// NELFEPLAY ADVENTURE (26/11, CONTRAT.md §8) : la vue de la salle porte <c>"adventure":{"id","session"}</c> quand elle est la

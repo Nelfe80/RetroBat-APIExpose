@@ -401,7 +401,8 @@ public sealed class MultiplayerSessionService : BackgroundService
 
         _appui = true;
         var reponse = await _client.RejoindreAsync(jeu.Game.Id, jeu.ContentKey, _relais?.MeilleurTempsMs, PanneauOuvert, ct,
-            jeu.Game.Choices is { Count: > 0 } ? MesChoix(jeu.Game) : null, sorte).ConfigureAwait(false);
+            jeu.Game.Choices is { Count: > 0 } ? MesChoix(jeu.Game) : null, sorte,
+            ProposeLesDeuxModes(jeu) ? ModeVoulu(jeu.Game.Id) : null).ConfigureAwait(false);
         if (reponse is null)
         {
             return "offline";
@@ -730,7 +731,51 @@ public sealed class MultiplayerSessionService : BackgroundService
     /// </summary>
     public MultiplayerInstalledGame? JeuDeLaRoom(MultiplayerRoom room)
         => Jeux(room.AdventureId is not null).FirstOrDefault(jeu => jeu.Game.Id == room.Game
-            && string.Equals(jeu.ContentKey, room.Content, StringComparison.OrdinalIgnoreCase));
+            && string.Equals(jeu.ContentKey, room.Content, StringComparison.OrdinalIgnoreCase)) is { } trouve
+            ? EnModeDeLaRoom(trouve, room)
+            : null;
+
+    /// <summary>
+    /// LE MODE CLASSIC (02/12) : une salle CLASSIC d'un jeu MULTIPLAYER de niveau NelfePlay se joue avec le jeu tel que le niveau
+    /// Classique le joue (<see cref="MultiplayerGame.EnClassic"/>) : pas de depart pret, pas d'injection, pas de roulement, pas
+    /// de fin de rencontre lue donc pas d'ELO. Une salle d'aventure ou sans mode : le jeu inchange. Pur.
+    /// </summary>
+    internal static MultiplayerInstalledGame EnModeDeLaRoom(MultiplayerInstalledGame jeu, MultiplayerRoom room)
+        => room.EstClassic && room.AdventureId is null && jeu.Game.EstNelfePlay ? jeu with { Game = jeu.Game.EnClassic() } : jeu;
+
+    /// <summary>
+    /// LE MODE QUE CE JOUEUR VEUT A L'OUVERTURE d'une salle de ce jeu (decision du user du 02/12) : <c>nelfeplay</c> par defaut,
+    /// <c>classic</c> apres la touche L du panneau. Garde le temps de l'API ; seule la salle fait foi une fois ouverte.
+    /// </summary>
+    private readonly Dictionary<string, string> _modesVoulus = new(StringComparer.Ordinal);
+
+    /// <summary>Le mode voulu pour ce jeu ; <c>nelfeplay</c> sans choix.</summary>
+    public string ModeVoulu(string jeuId)
+    {
+        lock (_modesVoulus)
+        {
+            return _modesVoulus.TryGetValue(jeuId, out var mode) ? mode : MultiplayerModes.NelfePlay;
+        }
+    }
+
+    /// <summary>Le mode voulu change : NELFEPLAY devient CLASSIC et inversement. Rend le nouveau mode.</summary>
+    public string BasculerLeMode(string jeuId)
+    {
+        lock (_modesVoulus)
+        {
+            var suivant = _modesVoulus.TryGetValue(jeuId, out var actuel) && actuel == MultiplayerModes.Classic
+                ? MultiplayerModes.NelfePlay
+                : MultiplayerModes.Classic;
+            _modesVoulus[jeuId] = suivant;
+            return suivant;
+        }
+    }
+
+    /// <summary>
+    /// Ce jeu propose-t-il les deux modes ? Un jeu MULTIPLAYER de niveau NelfePlay avec son depart pret, hors Adventure : les jeux de
+    /// niveau Classique ont toujours leurs succes en hardcore, sans choix.
+    /// </summary>
+    public bool ProposeLesDeuxModes(MultiplayerInstalledGame jeu) => !EstUneAventure(jeu) && jeu.Game.EstNelfePlay;
 
     /// <summary>Le jeu installe sur cette borne avec ce jeu ET ce contenu, ou null : rejoindre se desynchroniserait.</summary>
     public MultiplayerInstalledGame? JeuCompatible(string jeu, string contenu, bool aventure = false)
