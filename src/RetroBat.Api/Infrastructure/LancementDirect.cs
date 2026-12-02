@@ -13,6 +13,12 @@ namespace RetroBat.Api.Infrastructure;
 public static class LancementDirect
 {
     /// <summary>
+    /// LOT 2b (02/12) : l'hebergement automatique des parties World Scoring et des defis. Pose au demarrage de l'API (Program.cs) ;
+    /// null aux essais. Un lancement qui porte deja « -netplaymode » (defi LIVE avec Deck, MULTIPLAYER) n'est jamais double.
+    /// </summary>
+    public static RetroBat.Api.Netplay.HebergementAutomatiqueService? Hebergement { get; set; }
+
+    /// <summary>
     /// Demarre le lanceur et pose le jeu en cours. Rend null si le lanceur ne demarre pas.
     ///
     /// SANS EMULATIONSTATION, PERSONNE NE DIT QUEL JEU TOURNE. Le contexte « jeu en cours » vient d'ordinaire du
@@ -23,8 +29,15 @@ public static class LancementDirect
     /// </summary>
     public static Process? Lancer(string arguments, string systeme, string romPath, ApiContext contexte, IEventBus bus, ILogger logger)
     {
-        var lanceur = RetroBat.Api.Netplay.NetplayLaunch.DemarrerDirectement(arguments, logger);
-        if (lanceur is null) return null;
+        // Hote netplay d'office pour une partie World Scoring ou un defi (decision pure, plafond de 3 s, sinon lancement d'avant).
+        var hote = Hebergement?.PreparerLancementDirect(arguments, systeme, romPath);
+        var lanceur = RetroBat.Api.Netplay.NetplayLaunch.DemarrerDirectement(hote?.Arguments ?? arguments, logger);
+        if (lanceur is null)
+        {
+            hote?.Abandonner();
+            return null;
+        }
+        hote?.Demarrer();
 
         var jeu = new GameReference
         {

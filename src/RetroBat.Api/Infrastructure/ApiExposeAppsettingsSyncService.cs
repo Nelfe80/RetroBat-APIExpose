@@ -178,6 +178,8 @@ public sealed class ApiExposeAppsettingsSyncService
             ["global.apiexpose.nelfeplay.show_adventure_collection"] = Bool("NelfePlay", "ShowAdventureCollection"),
             // La collection « NELFEPLAY CHALLENGES & SPEEDRUNS », dans GAME EVENTS MANAGER ; visible par defaut.
             ["global.apiexpose.nelfeplay.show_challenges_collection"] = Bool("NelfePlay", "ShowChallengesCollection"),
+            // Lot 2b (02/12) : lancer en hote netplay (spectateurs seuls) les parties World Scoring et les defis ; allume par defaut.
+            ["global.apiexpose.netplay.host_auto"] = Bool("NelfePlay", "HostAuto"),
             // Le vocal Discord des parties MULTIPLAYER (lot B, 12/11) : allume par defaut ; sans liaison ni consentement sur
             // le site il ne se passe rien. L'entree du menu d'ES reste a poser (config-ESmenus du Data Pack).
             ["global.apiexpose.nelfeplay.voice_chat"] = Bool("NelfePlay", "Voice", "Enabled"),
