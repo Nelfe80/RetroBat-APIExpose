@@ -525,6 +525,11 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
                     // FOR FRIENDS : X regle le nombre de joueurs attendus (28/10).
                     panneau.Joueurs();
                 }
+                else if (appuye && slot is not null && slot == SlotDeLIdentite("l"))
+                {
+                    // LE MODE DE LA SALLE (02/12) : L passe NELFEPLAY a CLASSIC, pour un jeu de niveau NelfePlay.
+                    panneau.ChangerLeMode();
+                }
                 else if (slot is not null && slot == SlotDeLIdentite("y"))
                 {
                     // LE VOCAL (lot B, 12/11) : Y rejoint le vocal propose ou coupe le micro ; maintenu, coupe le son.
@@ -872,7 +877,7 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
             _systemeAffiche = systeme;
             _ouvertureUtc = DateTime.UtcNow;
             _entrerA = _ouvertureUtc + EntreeAutomatique;
-            await _multiplayer.OuvrirAsync(cheminDuJeu, Glyphe(SlotValider), Glyphe(SlotAnnuler), ct, glypheX: Glyphe(SlotDeLIdentite("x"))).ConfigureAwait(false);
+            await _multiplayer.OuvrirAsync(cheminDuJeu, Glyphe(SlotValider), Glyphe(SlotAnnuler), ct, glypheX: Glyphe(SlotDeLIdentite("x")), glypheL: Glyphe(SlotDeLIdentite("l"))).ConfigureAwait(false);
             return;
         }
 

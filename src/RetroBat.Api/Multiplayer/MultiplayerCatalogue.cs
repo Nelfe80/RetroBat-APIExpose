@@ -473,6 +473,32 @@ public sealed record MultiplayerGame
     public bool EstNelfePlay => Level == MultiplayerLevels.NelfePlay && Start is not null;
 
     /// <summary>
+    /// LE MODE CLASSIC D'UN JEU DE NIVEAU NELFEPLAY (decision du user du 02/12, revise V24-24) : le jeu tel que la salle CLASSIC le
+    /// joue, par le chemin du niveau Classique : aucun depart pret (ni <see cref="Start"/>, ni <see cref="Starts"/>, ni
+    /// <see cref="CoreStart"/>), aucun choix de personnage ni pseudo ecrit, aucun roulement, aucune fin de rencontre lue (donc
+    /// aucun classement ELO). Reste ce que le niveau Classique garde : l'identite, le coeur, les places, les ecrans, les stats si
+    /// le .MEM les lit, la fin d'une coop (<see cref="MissionEnd"/>). Un jeu deja Classique rend le meme jeu.
+    /// </summary>
+    public MultiplayerGame EnClassic()
+        => Level == MultiplayerLevels.Classique && Start is null
+            ? this
+            : this with
+            {
+                Level = MultiplayerLevels.Classique,
+                Start = null,
+                Starts = null,
+                CoreStart = null,
+                Choices = null,
+                Names = null,
+                Rotation = null,
+                End = null,
+                MatchEnd = null,
+                RankingEnd = null,
+                RankingEnds = null,
+                RankingEndByContent = null,
+            };
+
+    /// <summary>
     /// Le depart pret d'une partie a <paramref name="joueurs"/> sur <paramref name="contenu"/> (le md5 de la gameroom) :
     /// celui de <see cref="Starts"/> a ce nombre, sinon <see cref="Start"/> quand il vaut pour tous les nombres ou pour
     /// celui-la. Un etat fait sur un contenu ne se charge jamais sur un autre. Null : la partie se joue en classique.
@@ -1745,6 +1771,33 @@ public static class MultiplayerLevels
 
     public const string Classique = "classique";
     public const string NelfePlay = "nelfeplay";
+}
+
+/// <summary>
+/// LE MODE DE LANCEMENT D'UNE SALLE (decision du user du 02/12) pour un jeu de niveau NelfePlay : <c>nelfeplay</c> (depart pret,
+/// succes RetroAchievements hors hardcore) ou <c>classic</c> (le jeu demarre comme une borne, succes en hardcore, sans ELO).
+/// Un champ <c>mode</c> absent d'un site plus ancien veut dire <c>nelfeplay</c>.
+/// </summary>
+public static class MultiplayerModes
+{
+    public const string NelfePlay = "nelfeplay";
+    public const string Classic = "classic";
+
+    /// <summary>La valeur reconnue (<c>nelfeplay</c> ou <c>classic</c>, casse ignoree), sinon <c>nelfeplay</c>.</summary>
+    public static string Normaliser(string? mode)
+        => string.Equals(mode?.Trim(), Classic, StringComparison.OrdinalIgnoreCase) ? Classic : NelfePlay;
+}
+
+/// <summary>
+/// L'ETAT DES SUCCES RETROACHIEVEMENTS D'UNE PARTIE MULTIPLAYER (decision du user du 02/12, revise V24-24). <see cref="Coupes"/> :
+/// <c>-retroachievements 0</c> (spectateur, Adventure : comme avant). <see cref="Hardcore"/> : jeu de niveau Classique ou salle
+/// CLASSIC, sans etat charge. <see cref="HorsHardcore"/> : le depart pret d'un jeu NelfePlay charge un etat, que le hardcore refuse.
+/// </summary>
+public enum MultiplayerSucces
+{
+    Coupes,
+    Hardcore,
+    HorsHardcore,
 }
 
 /// <summary>Lit le catalogue livre par le Data Pack, et le refuse s'il n'est pas sain.</summary>

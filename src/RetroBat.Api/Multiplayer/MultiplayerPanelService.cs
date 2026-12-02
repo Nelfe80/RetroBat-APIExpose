@@ -68,7 +68,32 @@ public sealed partial class MultiplayerPanelService
     private readonly Dictionary<string, MultiplayerRoom> _connues = new(StringComparer.Ordinal);
     private readonly HashSet<string> _invitationsVues = new(StringComparer.Ordinal);
     private Mode _mode = Mode.Ferme;
-    private MultiplayerInstalledGame? _jeu;
+    private MultiplayerInstalledGame? _jeuOuvert;
+
+    /// <summary>
+    /// Le jeu du panneau tel que SA SALLE le joue (02/12) : un jeu de niveau NelfePlay dont la salle est en mode CLASSIC prend le
+    /// chemin du niveau Classique (<see cref="MultiplayerSessionService.EnModeDeLaRoom"/>), partout dans le panneau (badge, choix de
+    /// personnage, roulement, ecran de lancement, resultat). Sans salle, ou en mode NELFEPLAY : le jeu ouvert.
+    /// </summary>
+    private MultiplayerInstalledGame? _jeu
+    {
+        get
+        {
+            var ouvert = _jeuOuvert;
+            if (ouvert is null)
+            {
+                return null;
+            }
+
+            lock (_verrou)
+            {
+                var salle = _mode == Mode.Resultat && _connues.TryGetValue(_roomDuResultat, out var connue)
+                    ? connue
+                    : _session.Etat.Rooms.FirstOrDefault(room => room.Game == ouvert.Game.Id && room.State != "finished");
+                return salle is null ? ouvert : MultiplayerSessionService.EnModeDeLaRoom(ouvert, salle);
+            }
+        }
+    }
     private readonly RetroBat.Api.Avatar.AvatarSheetStore? _planches;
     private readonly RetroBat.Api.Replay.Sharing.ReplayRelayService? _relaisDesPlanches;
     private readonly RetroAchievementsService? _retroAchievements;
@@ -108,6 +133,7 @@ public sealed partial class MultiplayerPanelService
     private string _glypheValider = "button_a";
     private string _glypheAnnuler = "button_b";
     private string _glypheX = "button_x";
+    private string _glypheL = "button_l";
     private string _langue = "";
 
     /// <summary>Un passage d'une gameroom a l'autre a la fois (FOR PLAYERS… et FOR FRIENDS, 28/10).</summary>
@@ -473,7 +499,7 @@ public sealed partial class MultiplayerPanelService
     /// Rend faux quand le jeu n'est pas MULTIPLAYER sur cette borne.
     /// </summary>
     public async Task<bool> OuvrirAsync(string cheminDuJeu, string glypheValider, string glypheAnnuler, CancellationToken ct, bool rejoindre = true,
-        string glypheX = "")
+        string glypheX = "", string glypheL = "")
     {
         var jeu = _session.JeuDe(cheminDuJeu);
         if (jeu is null)
@@ -494,12 +520,13 @@ public sealed partial class MultiplayerPanelService
 
         lock (_verrou)
         {
-            _jeu = jeu;
+            _jeuOuvert = jeu;
             _refus = null;
             _amis = [];
             _glypheValider = glypheValider.Length > 0 ? glypheValider : _glypheValider;
             _glypheAnnuler = glypheAnnuler.Length > 0 ? glypheAnnuler : _glypheAnnuler;
             _glypheX = glypheX.Length > 0 ? glypheX : _glypheX;
+            _glypheL = glypheL.Length > 0 ? glypheL : _glypheL;
             _langue = "";
             _mode = Mode.Panneau;
             _retour?.Cancel();
@@ -715,6 +742,54 @@ public sealed partial class MultiplayerPanelService
         {
             var refus = await _session.ReglerAsync(room.Room, suivante).ConfigureAwait(false);
             _journal.LogInformation("MULTIPLAYER : gameroom d'amis {Room}, {Joueurs} joueurs attendus ({Statut})", room.Room, suivante, refus ?? "ok");
+            lock (_verrou)
+            {
+                _refus = refus;
+            }
+
+            Rafraichir();
+        });
+    }
+
+    /// <summary>
+    /// LE MODE DE LA SALLE (decision du user du 02/12) : sur un jeu de niveau NelfePlay, la touche L fait passer NELFEPLAY a CLASSIC et
+    /// inversement. Le mode est celui de la salle a son ouverture : le joueur change donc de salle (il quitte la sienne et entre dans
+    /// une salle de l'autre mode, ou en ouvre une), tant que la sienne n'est pas lancee ni dans ses dernieres secondes (le site
+    /// refuse alors, <c>locked</c>). Rien pour un jeu de niveau Classique, qui a toujours ses succes en hardcore.
+    /// </summary>
+    public void ChangerLeMode()
+    {
+        MultiplayerInstalledGame? jeu;
+        string? sorte;
+        lock (_verrou)
+        {
+            if (_mode != Mode.Panneau || _modele.Etat != MultiplayerPanelModel.Foyer.Panneau
+                || _modele.OngletCourant is not (MultiplayerPanelModel.Onglet.WaitingForPlayers or MultiplayerPanelModel.Onglet.WaitingForFriends))
+            {
+                return;
+            }
+
+            jeu = _jeuOuvert;
+            var room = RoomDuJeu();
+            if (jeu is null || !_session.ProposeLesDeuxModes(jeu) || room is { State: not ("waiting" or "countdown") })
+            {
+                return;
+            }
+
+            sorte = _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForFriends ? MultiplayerSortes.Amis : MultiplayerSortes.Publique;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            var mode = _session.BasculerLeMode(jeu.Game.Id);
+            var refus = await _session.RejoindreAsync(jeu.Path, CancellationToken.None, sorte).ConfigureAwait(false);
+            _journal.LogInformation("MULTIPLAYER : {Jeu}, mode {Mode} voulu ({Statut})", jeu.Game.Id, mode, refus ?? "ok");
+            if (refus is not null)
+            {
+                // Le site a refuse le changement de salle (verrou des 5 dernieres secondes, selection pleine) : le mode voulu revient.
+                _session.BasculerLeMode(jeu.Game.Id);
+            }
+
             lock (_verrou)
             {
                 _refus = refus;
@@ -944,7 +1019,7 @@ public sealed partial class MultiplayerPanelService
             _tenirLeLancement |= tenir && deja;
             _mode = Mode.Presentation;
             _modele.Fermer();
-            _jeu = jeu ?? _jeu;
+            _jeuOuvert = jeu ?? _jeuOuvert;
             _retour?.Cancel();
             if (!deja)
             {
@@ -968,7 +1043,7 @@ public sealed partial class MultiplayerPanelService
             return;
         }
 
-        var classique = room.Level != MultiplayerLevels.NelfePlay;
+        var classique = room.NiveauEffectif != MultiplayerLevels.NelfePlay;
         // NIVEAU NELFEPLAY : les personnages dans l'ordre des places (00quater.10), a la place du message du Classique.
         var personnages = string.Join("  ·  ", room.Players
             .Where(joueur => joueur.Seat is not null)
@@ -1873,7 +1948,7 @@ public sealed partial class MultiplayerPanelService
         var surUneSalle = _modele.OngletCourant is MultiplayerPanelModel.Onglet.WaitingForPlayers or MultiplayerPanelModel.Onglet.WaitingForFriends;
         var room = RoomDuJeu() is { } salle && (!surUneSalle
             || salle.EntreAmis == (_modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForFriends)) ? salle : null;
-        var classique = (room?.Level ?? jeu?.Game.Level) != MultiplayerLevels.NelfePlay;
+        var classique = (room?.NiveauEffectif ?? jeu?.Game.Level) != MultiplayerLevels.NelfePlay;
         var classe = jeu?.Game.EstClasse == true;
         var max = room?.Max ?? jeu?.Game.Players ?? 2;
         var presents = room?.Players.Count(joueur => joueur.Present) ?? 0;
@@ -1921,7 +1996,7 @@ public sealed partial class MultiplayerPanelService
             nouvelle || estAventure ? string.Empty : classique ? T("multiplayer.badge.classic") : string.Empty,
             infoDeLaNouvelle ?? (estAventure ? InfoDuJeuAventure(
                 room is not null ? NomDuJeu(room.Game) : jeu!.Game.Name,
-                _aventures is { } vues && vues.Jeu == (room?.Game ?? jeu!.Game.Id) ? vues.Contenu.Version : null, Texte) : classique ? T(classe ? "multiplayer.info.classic_ranked" : "multiplayer.info.classic") : LeRoulement(jeu?.Game, DateTimeOffset.UtcNow, T)),
+                _aventures is { } vues && vues.Jeu == (room?.Game ?? jeu!.Game.Id) ? vues.Contenu.Version : null, Texte) : classique ? T(classe ? "multiplayer.info.classic_ranked" : room is { EstClassic: true } && _jeuOuvert is { } ouvertInfo && _session.ProposeLesDeuxModes(ouvertInfo) ? T("multiplayer.info.classic_mode") : T("multiplayer.info.classic")) : LeRoulement(jeu?.Game, DateTimeOffset.UtcNow, T)),
             nouvelle ? string.Empty : presents + "/" + max,
             room is { State: "countdown", CountdownMs: { } ms } ? DateTime.UtcNow.AddMilliseconds(ms) : null,
             lignes,
@@ -2098,7 +2173,7 @@ public sealed partial class MultiplayerPanelService
     {
         _connues.TryGetValue(_roomDuResultat, out var connue);
         var finie = _session.Etat.Rooms.FirstOrDefault(r => r.Room == _roomDuResultat) ?? connue;
-        var classique = (finie?.Level ?? _jeu?.Game.Level) != MultiplayerLevels.NelfePlay;
+        var classique = (finie?.NiveauEffectif ?? _jeu?.Game.Level) != MultiplayerLevels.NelfePlay;
         // Classee (23/10) : une rencontre versus a fin lue, quel que soit le niveau ; sa cote et son vainqueur s'affichent.
         // Annulee sur le bilan du wrapper (22/10) : ni vainqueur, ni cote, ni ecart.
         var annulee = finie?.Ended?.Result == "void";
@@ -2761,6 +2836,15 @@ public sealed partial class MultiplayerPanelService
             && RoomDuJeu() is { EntreAmis: true, Owner: true, GameMax: > 2, State: "waiting" or "countdown" })
         {
             aides.Add(new(_glypheX, Texte("multiplayer.help.players", "players")));
+        }
+
+        // L : le mode de la salle, pour un jeu de niveau NelfePlay (02/12). Le libelle dit ce que L va faire.
+        if (_modele.OngletCourant is MultiplayerPanelModel.Onglet.WaitingForPlayers or MultiplayerPanelModel.Onglet.WaitingForFriends
+            && _jeuOuvert is { } pourLeMode && _session.ProposeLesDeuxModes(pourLeMode)
+            && RoomDuJeu() is not { State: not ("waiting" or "countdown") })
+        {
+            var enClassic = RoomDuJeu() is { } sa ? sa.EstClassic : _session.ModeVoulu(pourLeMode.Game.Id) == MultiplayerModes.Classic;
+            aides.Add(new(_glypheL, Texte(enClassic ? "multiplayer.help.mode_nelfeplay" : "multiplayer.help.mode_classic", enClassic ? "NelfePlay mode" : "classic mode")));
         }
 
         aides.Add(new(_glypheAnnuler, T("multiplayer.help.back")));
