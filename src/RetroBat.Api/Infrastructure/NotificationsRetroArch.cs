@@ -83,6 +83,8 @@ public static partial class NotificationsRetroArch
     /// challenge du mode hardcore et la progression (retroarch.c : les widgets ne s'ouvrent que si video_font_enable est vrai).
     /// Pour une partie du World Scoring d'un joueur qui a RetroAchievements, video_font_enable garde la valeur du joueur et ce
     /// sont les reglages notification_show_* de RetroArch qui coupent le reste, un a un (configuration.c, 1.22.2).
+    /// Les classements de RetroAchievements (cheevos_visibility_lboard_*, quatre bandeaux) sont coupes avec le reste : seuls
+    /// les succes (deblocage, maitrise, compte, progression) restent.
     /// notification_show_when_menu_is_alive n'en est pas : vrai, il cache TOUT en jeu, succes compris (video_driver.c).
     /// La valeur 2 de notification_show_screenshot_flash est « OFF » (gfx_widgets.h).
     /// </summary>
@@ -102,6 +104,14 @@ public static partial class NotificationsRetroArch
         new("notification_show_screenshot_flash", "2"),
         new("notification_show_refresh_rate", "false"),
         new("notification_show_netplay_extra", "false"),
+        // LES CLASSEMENTS DE RETROACHIEVEMENTS (Neogeoff, Vulcan Venture, 30/11 : quatre bandeaux « tentative d'entree au tableau
+        // de classement demarree », envoi, annulation, indicateurs) n'ont rien a faire pendant une partie NelfePlay, qui a ses
+        // propres classements. Cles de RetroArch 1.22.2 (configuration.c, cheevos/cheevos.c) ; les succes eux-memes
+        // (cheevos_visibility_unlock, _mastery, _account, _progress_tracker) ne sont PAS touches.
+        new("cheevos_visibility_lboard_start", "false"),
+        new("cheevos_visibility_lboard_submit", "false"),
+        new("cheevos_visibility_lboard_cancel", "false"),
+        new("cheevos_visibility_lboard_trackers", "false"),
     ];
 
     /// <summary>
