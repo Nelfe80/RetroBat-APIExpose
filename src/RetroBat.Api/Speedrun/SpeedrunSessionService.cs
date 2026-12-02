@@ -1556,11 +1556,8 @@ public sealed class SpeedrunSessionService : IHostedService, IDisposable
                 if (!r.TryGetProperty("kind", out var k) || k.GetString() != "attempt" || !r.TryGetProperty("challengeId", out var c)) continue;
                 var id = c.GetString() ?? "";
                 var (tentatives, meilleur) = bilan.GetValueOrDefault(id);
-                if (r.TryGetProperty("state", out var s) && s.GetString() == SessionSpeedrun.Finished
-                    && r.TryGetProperty("officialFrames", out var f) && f.ValueKind == JsonValueKind.Number
-                    && !(r.TryGetProperty("gameTimeCheck", out var g) && g.GetString() == "ecart")
-                    && (meilleur is not { } m || f.GetInt64() < m))
-                    meilleur = f.GetInt64();
+                if (TempsClassable(r) is { } temps && (meilleur is not { } m || temps < m))
+                    meilleur = temps;
                 bilan[id] = (tentatives + 1, meilleur);
             }
         }
@@ -1569,6 +1566,42 @@ public sealed class SpeedrunSessionService : IHostedService, IDisposable
         }
 
         return bilan;
+    }
+
+    /// <summary>Le temps d'une ligne du journal quand la tentative est finie et classable (sans ecart du temps du jeu), en frames.</summary>
+    private static long? TempsClassable(JsonElement r)
+        => r.TryGetProperty("state", out var s) && s.GetString() == SessionSpeedrun.Finished
+            && r.TryGetProperty("officialFrames", out var f) && f.ValueKind == JsonValueKind.Number
+            && !(r.TryGetProperty("gameTimeCheck", out var g) && g.GetString() == "ecart")
+            ? f.GetInt64() : null;
+
+    /// <summary>
+    /// Le meilleur temps classable du journal local PAR VERSION du reglement (<c>rulesVersion</c>) : le panneau ne montre « TOI »
+    /// que pour les versions que le tableau ouvert reprend (<see cref="Reglement.VersionsReprises"/>), jamais un temps d'une
+    /// version que le site ne classe pas sous cette epreuve (support neogeoff du 01/12, cause B).
+    /// </summary>
+    public IReadOnlyDictionary<(string DefiId, int Version), long> MeilleursParVersion()
+    {
+        var meilleurs = new Dictionary<(string, int), long>();
+        try
+        {
+            if (!File.Exists(_fichierDesTentatives)) return meilleurs;
+            foreach (var ligne in File.ReadLines(_fichierDesTentatives))
+            {
+                if (ligne.Length == 0) continue;
+                using var doc = JsonDocument.Parse(ligne);
+                var r = doc.RootElement;
+                if (!r.TryGetProperty("kind", out var k) || k.GetString() != "attempt" || !r.TryGetProperty("challengeId", out var c)
+                    || !r.TryGetProperty("rulesVersion", out var v) || v.ValueKind != JsonValueKind.Number || TempsClassable(r) is not { } temps) continue;
+                var cle = ((c.GetString() ?? "").ToLowerInvariant(), v.GetInt32());
+                if (!meilleurs.TryGetValue(cle, out var m) || temps < m) meilleurs[cle] = temps;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or JsonException)
+        {
+        }
+
+        return meilleurs;
     }
 
     /// <summary>Le bilan d'une session du journal local, pour la page de fin ; null si elle n'y a rien ecrit.</summary>

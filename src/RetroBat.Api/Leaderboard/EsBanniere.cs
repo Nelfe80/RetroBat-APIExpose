@@ -41,6 +41,7 @@ internal sealed class EsBanniereForm : Form
     private bool _alerte;
     private float _hauteurEcran = 1080f;
     private int _pas;
+    private int _lignesTitre = 1;
 
     public EsBanniereForm()
     {
@@ -104,7 +105,16 @@ internal sealed class EsBanniereForm : Form
         _hauteurEcran = principal.Height;
         var ecran = zone is { Width: > 0, Height: > 0 } z ? new Rectangle(principal.Left + z.X, principal.Top + z.Y, z.Width, z.Height) : principal;
         var largeur = Largeur(principal.Width, zone?.Width);
-        var (hGroupe, hTitre, tPetit) = (Taille(_style.GroupFontSize) * 1.9f, TailleTitre() * 1.5f, Taille(_style.SmallFontSize));
+        // LE TITRE SUR DEUX LIGNES QUAND IL NE TIENT PAS (Neogeoff, 30/11 : « TENTATIVE ANNULEE : PAUSE. HOTKEY + GAUCHE : REL... »,
+        // un titre d'une ligne ellipse a la largeur du bandeau) : le sens du message reste entier.
+        _lignesTitre = 1;
+        using (var policeDuTitre = Police(_style.TitleFontPath, TailleTitre(), FontStyle.Bold))
+        using (var mesureTitre = CreateGraphics())
+        using (var format = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoWrap })
+        {
+            _lignesTitre = LignesDuTitre(mesureTitre.MeasureString(_titre, policeDuTitre, 100000, format).Width, largeur - Marge * 2);
+        }
+        var (hGroupe, hTitre, tPetit) = (Taille(_style.GroupFontSize) * 1.9f, HauteurDuTitre(TailleTitre(), _lignesTitre), Taille(_style.SmallFontSize));
         var lignesDetail = 0;
         if (_detail.Length > 0)
         {
@@ -137,6 +147,14 @@ internal sealed class EsBanniereForm : Form
         var largeur = (int) Math.Clamp(largeurEcran * 0.46f, 560f, 1100f);
         return largeurDuTrou is int t && t > 0 ? Math.Min(largeur, (int) (t * 0.94f)) : largeur;
     }
+
+    /// <summary>Le titre tient-il sur une ligne de <paramref name="disponible"/> pixels ? Sinon deux lignes (jamais plus : le reste s'ellipse). Pur.</summary>
+    internal static int LignesDuTitre(float largeurDuTexte, float disponible)
+        => disponible <= 0 || largeurDuTexte <= disponible ? 1 : 2;
+
+    /// <summary>La hauteur de la barre du titre : une ligne et demie de la police, puis 1,05 ligne par ligne de plus. Pur.</summary>
+    internal static float HauteurDuTitre(float tailleDuTitre, int lignes)
+        => tailleDuTitre * (1.5f + (Math.Max(1, lignes) - 1) * 1.05f);
 
     public void Masquer()
     {
@@ -200,7 +218,7 @@ internal sealed class EsBanniereForm : Form
 
         // Le titre sur la barre de selection d'ES : ce qu'on lit d'un coup d'oeil.
         var tTitre = TailleTitre();
-        var hTitre = tTitre * 1.5f;
+        var hTitre = HauteurDuTitre(tTitre, _lignesTitre);
         var bande = new RectangleF(0, hGroupe, Width, hTitre);
         using (var selection = new LinearGradientBrush(new RectangleF(0, hGroupe, Width + 1, hTitre),
                    _alerte ? OrangeDebut : Teinte(s.SelectorColor), _alerte ? OrangeFin : Teinte(s.SelectorColorEnd), LinearGradientMode.Horizontal))
@@ -210,7 +228,8 @@ internal sealed class EsBanniereForm : Form
         using (var policeTitre = Police(s.TitleFontPath, tTitre, FontStyle.Bold))
         using (var encre = new SolidBrush(_alerte ? Color.White : Teinte(s.SelectedTextColor)))
         using (var centre = new StringFormat(StringFormat.GenericTypographic)
-        { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+        { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = _lignesTitre > 1 ? StringTrimming.EllipsisWord : StringTrimming.EllipsisCharacter,
+          FormatFlags = _lignesTitre > 1 ? StringFormatFlags.LineLimit : StringFormatFlags.NoWrap })
         {
             g.DrawString(_titre, policeTitre, encre, new RectangleF(marge, bande.Top, Width - marge * 2, hTitre), centre);
         }

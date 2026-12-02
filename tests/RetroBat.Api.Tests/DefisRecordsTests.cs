@@ -66,7 +66,73 @@ public class DefisRecordsTests
 
         var ligne = Service().Composer([GreenHill1], bilan, "fr", Tableaux((GreenHill1, [("Tails", 2845)])), "nelfe")[DefisPanelModel.Onglet.Speedruns][1].Ligne;
 
-        Assert.Equal(Chronometrage.Afficher(3000, GreenHill1.Cadence), ligne.Colonne2);
+        Assert.Equal(Chronometrage.Afficher(3000, GreenHill1.Cadence) + " local", ligne.Colonne2);
+    }
+
+    /// <summary>Le meme defi a une autre version, avec ce que son <c>ranking.includes</c> reprend.</summary>
+    private static Reglement Version(int version, params string[] includes) => Reglement.Lire(Modele
+        .Replace("\"version\": 1,", $"\"version\": {version},")
+        .Replace("ch-sonic-green-hill-1-v1", "ch-sonic-green-hill-1-v" + version)
+        .Replace("\"ranking\": { \"metric\": \"frames\", \"direction\": \"lower_better\" }",
+            "\"ranking\": { \"metric\": \"frames\", \"direction\": \"lower_better\", \"includes\": ["
+            + string.Join(",", includes.Select(i => "\"" + i + "\"")) + "] }"));
+
+    private static Dictionary<(string, int), long> ParVersion(params (int Version, long Frames)[] temps)
+        => temps.ToDictionary(t => (GreenHill1.ChallengeId.ToLowerInvariant(), t.Version), t => t.Frames);
+
+    [Fact]
+    public void Les_versions_reprises_sont_la_sienne_et_celles_de_ranking_includes_sous_le_meme_nom()
+    {
+        var v9 = Version(9, "ch-sonic-green-hill-1-v6", "ch-sonic-green-hill-1-v7", "ch-autre-jeu-v3", "pas-une-version");
+
+        Assert.Equal(new[] { 6, 7, 9 }, v9.VersionsReprises().OrderBy(v => v));
+        Assert.Equal(new[] { 1 }, GreenHill1.VersionsReprises());
+        Assert.Equal(["ch-sonic-green-hill-1-v6", "ch-sonic-green-hill-1-v7", "ch-autre-jeu-v3", "pas-une-version"], v9.RangReprend);
+    }
+
+    [Fact]
+    public void TOI_ne_montre_pas_le_temps_d_une_version_que_le_tableau_ouvert_ne_reprend_pas()
+    {
+        // support neogeoff du 01/12 : TOI 3:32.94 (v7 non reprise par la v9) battait RECORD 3:41.44, sans etre classe
+        var v9 = Version(9, "ch-sonic-green-hill-1-v6");
+        var bilan = new Dictionary<string, (int, long?)> { [v9.ChallengeId] = (2, 12603) };
+
+        var toi = DefisPanelService.MonTemps(v9, bilan, Tableaux((v9, [("Ash", 13106)])), "nelfe", ParVersion((7, 12603)));
+
+        Assert.Equal("--:--.--", toi);
+    }
+
+    [Fact]
+    public void Un_temps_local_d_une_version_reprise_porte_le_mot_local()
+    {
+        var v9 = Version(9, "ch-sonic-green-hill-1-v6", "ch-sonic-green-hill-1-v7");
+
+        var toi = DefisPanelService.MonTemps(v9, SansBilan, Tableaux((v9, [("Ash", 13106)])), "nelfe", ParVersion((7, 12603), (6, 13000), (3, 100)), "local");
+
+        Assert.Equal(Chronometrage.Afficher(12603, v9.Cadence) + " local", toi);
+    }
+
+    [Fact]
+    public void Le_temps_publie_du_tableau_ouvert_prime_sans_mot_local()
+    {
+        var v9 = Version(9, "ch-sonic-green-hill-1-v7");
+
+        var toi = DefisPanelService.MonTemps(v9, SansBilan, Tableaux((v9, [("Nelfe", 13200), ("Ash", 13300)])), "NELFE", ParVersion((9, 12000)));
+
+        Assert.Equal(Chronometrage.Afficher(13200, v9.Cadence), toi);
+    }
+
+    [Fact]
+    public void La_liste_ne_marque_pas_reussi_un_defi_dont_seule_une_version_non_reprise_est_finie()
+    {
+        var v9 = Version(9, "ch-sonic-green-hill-1-v6");
+        var bilan = new Dictionary<string, (int, long?)> { [v9.ChallengeId] = (2, 12603) };
+
+        var ligne = Service().Composer([v9], bilan, "fr", Tableaux((v9, [("Ash", 13106)])), "nelfe", null, ParVersion((7, 12603)))[DefisPanelModel.Onglet.Speedruns][1].Ligne;
+
+        Assert.Equal(Chronometrage.Afficher(13106, v9.Cadence), ligne.Colonne1);
+        Assert.Equal("--:--.--", ligne.Colonne2);
+        Assert.NotEqual("reussi", ligne.Marque);
     }
 
     [Fact]

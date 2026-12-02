@@ -66,6 +66,9 @@ public sealed class NelfePlayScoringReporter : BackgroundService
     private DateTime? _prevolAt;
     /// <summary>Une session est-elle arrivee pour cette partie ?</summary>
     private bool _sessionRecue;
+    /// <summary>Le depart du lancement en cours (defi sans session) et le fait de l'avoir deja dit.</summary>
+    private DateTime? _departAt;
+    private bool _defiSansSessionDit;
     private readonly ILogger<NelfePlayScoringReporter>? _logger;
 
     private IDisposable? _subscription;
@@ -917,6 +920,8 @@ public sealed class NelfePlayScoringReporter : BackgroundService
                     _prevolCertifiable = false;
                     _prevolRefuse = false;
                     _sessionRecue = false;
+                    _departAt = DateTime.UtcNow;
+                    _defiSansSessionDit = false;
                     RepriseDeLAttestationEnAvance(ToJson(envelope.Payload));
                     break;
                 case "ui.game.ended":
@@ -946,9 +951,27 @@ public sealed class NelfePlayScoringReporter : BackgroundService
                             + "Le coeur employe n'expose probablement rien a lire.");
                     }
 
+                    // UN DEFI SANS SESSION (02/12, Super Metroid) : le lancement d'un defi se termine sans que le
+                    // wrapper ait emis sa session (.MEM sans categorie scoring, reglement sans verrous ni regles) :
+                    // la tentative n'a pas pu partir, et le joueur doit l'apprendre, une fois.
+                    if (DefiSansSession.Doit(_partie is { EstSpeedrun: true }, _sessionRecue,
+                            _departAt is { } depart ? DateTime.UtcNow - depart : null, _defiSansSessionDit))
+                    {
+                        _defiSansSessionDit = true;
+                        var langueDico = LangueDuDictionnaire();
+                        var titre = _textes?.Text(DefiSansSession.CleTitre, langueDico);
+                        if (string.IsNullOrWhiteSpace(titre) || titre == DefiSansSession.CleTitre) titre = DefiSansSession.TitreParDefaut;
+                        var detail = _textes?.Text(DefiSansSession.CleDetail, langueDico);
+                        if (string.IsNullOrWhiteSpace(detail) || detail == DefiSansSession.CleDetail) detail = DefiSansSession.DetailParDefaut;
+                        _overlay?.ShowTop("SCORING", titre, detail, 9000, alerte: true, auDeck: DefiSansSession.Plaque());
+                        Trace("fin de lancement : defi lance mais AUCUNE session recue, la tentative n'a pas pu partir (le .MEM n'a pas de categorie scoring et le reglement ni verrous ni regles ?)");
+                        _logger?.LogWarning("Scoring : defi termine sans aucune session recue du wrapper, la tentative n'est pas partie.");
+                    }
+
                     _prevolCertifiable = false;
                     _prevolRefuse = false;
                     _prevolAt = null;
+                    _departAt = null;
                     _sessionRecue = false;
                     lock (_sync) _attestationEnAvance = null;
                     break;
@@ -2798,11 +2821,12 @@ public sealed class NelfePlayScoringReporter : BackgroundService
     }
 
     /// <summary>Un bandeau d'information sans score : la partie continue, rien n'est refuse.</summary>
-    private void AnnoncerCredit(string cle, string trace)
+    private void AnnoncerCredit(string cle, string trace, bool toujours = false)
     {
         // Hors NelfePlay, et sous l'atelier de NelfeScoreLab, aucun bandeau : rien n'est mesure.
         if (!PartieNelfePlay()) return;
-        if (!PremierBandeauDeCoupe()) return;
+        // la triche ne se dit qu'une fois par partie : un continue montre 10 s plus tot ne doit pas l'etouffer
+        if (!toujours && !PremierBandeauDeCoupe()) return;
         var langue = Langue();
         _overlay?.ShowTop(
             "SCORING",
@@ -3097,6 +3121,8 @@ public sealed class NelfePlayScoringReporter : BackgroundService
         if (premiere)
         {
             Trace($"triche integree au jeu ({TricheDuJeu} = {valeur}) : la partie porte cheats = true");
+            // (02/12, support neogeoff : Battle Garegga) le joueur l'apprend tout de suite, une fois par partie, et non au refus final
+            AnnoncerCredit("scoring_cheat_active", "code de triche actif, partie non certifiable", toujours: true);
         }
     }
 

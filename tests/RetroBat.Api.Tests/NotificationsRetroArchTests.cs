@@ -199,7 +199,20 @@ public sealed class NotificationsRetroArchTests : IDisposable
         Assert.DoesNotContain("menu_enable_widgets", cles);
         // vrai, il cacherait TOUT en jeu, succes compris
         Assert.DoesNotContain("notification_show_when_menu_is_alive", cles);
-        Assert.DoesNotContain(cles, c => c.StartsWith("cheevos_", StringComparison.Ordinal));
+        // les succes restent : seuls les quatre bandeaux des CLASSEMENTS de RetroAchievements sont coupes (Neogeoff, 30/11)
+        Assert.Equal(
+            ["cheevos_visibility_lboard_cancel", "cheevos_visibility_lboard_start", "cheevos_visibility_lboard_submit", "cheevos_visibility_lboard_trackers"],
+            cles.Where(c => c.StartsWith("cheevos_", StringComparison.Ordinal)).OrderBy(c => c, StringComparer.Ordinal).ToList());
+        foreach (var succes in new[] { "cheevos_visibility_unlock", "cheevos_visibility_mastery", "cheevos_visibility_account", "cheevos_visibility_progress_tracker", "cheevos_enable" })
+        {
+            Assert.DoesNotContain(succes, cles);
+        }
+
+        // et le lanceur les recoit par « -retroarch.cle false »
+        var arguments = NotificationsRetroArch.ArgumentsSaufSucces.ToList();
+        var i = arguments.IndexOf("-retroarch.cheevos_visibility_lboard_start");
+        Assert.True(i >= 0);
+        Assert.Equal("false", arguments[i + 1]);
         Assert.Contains("notification_show_save_state", cles);
         Assert.Contains("notification_show_screenshot", cles);
         Assert.Contains("notification_show_fast_forward", cles);
@@ -235,7 +248,9 @@ public sealed class NotificationsRetroArchTests : IDisposable
         Assert.DoesNotContain("-OnScreenMsg", ligne);
         Assert.Contains("-bezel nelfeplay-deck -ratio custom -integerscale 0 -retroarch.notification_show_autoconfig false", ligne);
         // les fonctions qui font refuser un score restent coupees
-        Assert.Contains("-retroarch.notification_show_netplay_extra false -rewind 0 -runahead 0 -autosave 0", ligne);
+        Assert.Contains("-retroarch.notification_show_netplay_extra false -retroarch.cheevos_visibility_lboard_start false -retroarch.cheevos_visibility_lboard_submit false "
+            + "-retroarch.cheevos_visibility_lboard_cancel false -retroarch.cheevos_visibility_lboard_trackers false -rewind 0 -runahead 0 -autosave 0", ligne);
+        Assert.DoesNotContain("cheevos_visibility_unlock", ligne);
         Assert.True(NotificationsRetroArch.LigneGardeLesSucces(ligne));
 
         // sans RetroAchievements : comme avant, tout coupe

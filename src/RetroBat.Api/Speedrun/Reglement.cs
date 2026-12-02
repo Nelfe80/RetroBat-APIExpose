@@ -240,6 +240,39 @@ public sealed class Reglement
     public IReadOnlyList<CritereDeRang> Rang { get; private init; } = [new("frames", true)];
 
     /// <summary>
+    /// Les epreuves dont le site reprend les temps sous celle-ci (<c>ranking.includes</c>, identifiants d'epreuve comme
+    /// "ch-ms3-m1-knife-v6"). Seul le site classe ; la borne ne s'en sert que pour dire quels temps de son journal local
+    /// peuvent compter ici (<see cref="VersionsReprises"/>).
+    /// </summary>
+    public IReadOnlyList<string> RangReprend { get; private init; } = [];
+
+    /// <summary>
+    /// Les versions de ce defi dont un temps local peut etre classe sous cette epreuve : la sienne et celles que
+    /// <c>ranking.includes</c> reprend sous le meme nom ("ch-x-vN" : meme racine, N entier). Une version non reprise n'y est pas.
+    /// </summary>
+    public IReadOnlySet<int> VersionsReprises()
+    {
+        var versions = new HashSet<int> { Version };
+        var racine = RacineDeLEpreuve(Ruleset);
+        if (racine is null) return versions;
+        foreach (var inclus in RangReprend)
+            if (RacineDeLEpreuve(inclus) == racine && NumeroDeVersion(inclus) is { } n) versions.Add(n);
+        return versions;
+    }
+
+    private static string? RacineDeLEpreuve(string ruleset)
+    {
+        var i = ruleset.LastIndexOf("-v", StringComparison.Ordinal);
+        return i > 0 && NumeroDeVersion(ruleset) is not null ? ruleset[..i] : null;
+    }
+
+    private static int? NumeroDeVersion(string ruleset)
+    {
+        var i = ruleset.LastIndexOf("-v", StringComparison.Ordinal);
+        return i >= 0 && int.TryParse(ruleset.AsSpan(i + 2), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : null;
+    }
+
+    /// <summary>
     /// LA MESURE « score » (Metal Slug 3, decision du user du 15/11) : le score du joueur 1 tel que l'agregateur le lit au .MEM du
     /// jeu (score.live.changed), fige quand la tentative finit. Ni compteur ni valeur finale : un score BCD sur 32 bits ne se lit
     /// pas par « finish_values » (un octet).
@@ -396,6 +429,8 @@ public sealed class Reglement
                 Etapes = Liste(r, "milestones").Select(e => new Etape(
                     Adresse(e), Liste(e, "sequence").Select(s => (int)Nombre(s)).ToList())).ToList(),
                 Rang = LireRang(r),
+                RangReprend = r.TryGetProperty("ranking", out var rkInclus) && rkInclus.ValueKind == JsonValueKind.Object
+                    ? Liste(rkInclus, "includes").Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToList() : [],
                 Coeurs = Liste(r, "cores").Select(e => e.GetString() ?? "").ToList(),
                 Cadence = r.TryGetProperty("runtime", out var rt) && rt.TryGetProperty("frame_rate", out var fr) ? fr.GetDouble()
                     : r.TryGetProperty("runtime", out var rt2) && rt2.TryGetProperty("refresh_hz", out var hz) ? hz.GetDouble() : 60,

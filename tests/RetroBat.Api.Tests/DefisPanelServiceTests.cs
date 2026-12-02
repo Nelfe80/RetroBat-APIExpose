@@ -45,7 +45,7 @@ public class DefisPanelServiceTests
         var reussie = Service().Composer([GreenHill1], new Dictionary<string, (int, long?)> { [GreenHill1.ChallengeId] = (4, 2845) }, "en");
         var ligne = reussie[DefisPanelModel.Onglet.Speedruns][1].Ligne;
         Assert.Equal("reussi", ligne.Marque);
-        Assert.Equal("0:47.48", ligne.Colonne2);
+        Assert.Equal("0:47.48 local", ligne.Colonne2);
     }
 
     /// <summary>Metal Slug 3 (13/11) : les challenges d'abord, puis le Boss Rush dans son groupe, ses boss dans l'ordre du jeu.</summary>

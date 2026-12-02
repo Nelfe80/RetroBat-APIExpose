@@ -335,6 +335,33 @@ public sealed class MultiplayerAttenteDesInvites
     /// </summary>
     public static int NombreDeLignes(string journal) => Math.Max(0, LireLesLignes(journal).Count() - 1);
 
+    /// <summary>
+    /// CHEZ L'INVITE, cette borne a-t-elle rejoint la partie en ligne ? Le journal de RetroArch dit « Vous avez rejoint le jeu en
+    /// tant que joueur N (ping: N ms) » (ou « You have joined as player N ») au passage en joueur netplay : une ligne de
+    /// [Netplay] qui porte « (ping: N ms) » en dur, dans toutes les langues, ou l'un des messages connus du relais de la
+    /// manette. Pur. Le journal d'un invite ne dit que sa propre arrivee et celles des joueurs qui viennent apres elle.
+    /// </summary>
+    internal static bool ARejoint(IEnumerable<string> lignes)
+        => lignes.Any(ligne => ligne.Contains("[Netplay]", StringComparison.Ordinal)
+            && (MultiplayerRelaisDeLaManette.Lire(ligne) == MultiplayerReponseDuNetplay.Rejoint || AvecPing.IsMatch(ligne.TrimEnd('\r'))));
+
+    /// <summary>
+    /// Cette borne a-t-elle rejoint la partie en ligne depuis la ligne <paramref name="depuisLaLigne"/> du journal ? Un journal
+    /// recree plus court (nouveau lancement) se relit depuis son debut.
+    /// </summary>
+    public static bool ARejoint(string journal, int depuisLaLigne)
+    {
+        var lignes = LireLesLignes(journal).ToList();
+        return ARejoint(lignes.Skip(lignes.Count - 1 < depuisLaLigne ? 0 : Math.Max(0, depuisLaLigne)));
+    }
+
+    /// <summary>Le journal de RetroArch existe : le signal de l'arrivee d'un invite peut se lire.</summary>
+    public static bool LeJournalExiste(string journal)
+    {
+        try { return File.Exists(journal); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     /// <summary>Le journal en cours d'ecriture, lu sans gener RetroArch ; vide s'il n'existe pas encore.</summary>
     private static IEnumerable<string> LireLesLignes(string journal)
     {
