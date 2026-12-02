@@ -563,6 +563,10 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<RetroBat.Api.Infra
 // Les notifications de RetroArch d'une partie NelfePlay lancee par ES (11/11) : cle par jeu au crochet game-start, rendue aussitot
 builder.Services.AddSingleton<RetroBat.Api.Infrastructure.NotificationsDesLancementsEs>();
 builder.Services.AddSingleton<RetroBat.Api.Infrastructure.ControleBiosFbneo>();
+// Lot 2b (02/12) : toute partie World Scoring et tout defi en hote netplay, spectateurs autorises (option d'ES host_auto) ; cles
+// d'es_settings.cfg notees et rendues, y compris apres un arret brutal (le service les rend a son demarrage).
+builder.Services.AddSingleton<RetroBat.Api.Netplay.HebergementAutomatiqueService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<RetroBat.Api.Netplay.HebergementAutomatiqueService>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RetroBat.Api.Infrastructure.NotificationsDesLancementsEs>());
 // L'atelier de NelfeScoreLab, vu par ceux qui ne connaissent pas l'API : le hiscore local des consoles.
 builder.Services.AddSingleton<RetroBat.Domain.Interfaces.IAtelierDeLaPartie>(sp =>
@@ -830,6 +834,8 @@ if (selfTestRequested)
 builder.Services.ProtegerLesServicesHeberges();
 
 var app = builder.Build();
+// Lot 2b : les lancements directs (defi avec Deck, speedrun, commands/launch) passent par le meme hebergement automatique.
+RetroBat.Api.Infrastructure.LancementDirect.Hebergement = app.Services.GetRequiredService<RetroBat.Api.Netplay.HebergementAutomatiqueService>();
 RetroBat.Api.Infrastructure.OverlayUiGuard.Journal(
     app.Services.GetRequiredService<Microsoft.Extensions.Logging.ILoggerFactory>().CreateLogger("RetroBat.Api.Infrastructure.OverlayUiGuard"));
 // Le bus est cree avant le journal : ses pannes d'abonnes (un try par abonne, ROB-01) sont journalisees des maintenant.

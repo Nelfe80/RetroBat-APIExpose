@@ -48,6 +48,13 @@ public sealed class NelfePlayOptions
     /// <summary>Afficher la collection NELFEPLAY CHALLENGES &amp; SPEEDRUNS : les jeux de la borne qui ont un defi ouvert.</summary>
     public bool ShowChallengesCollection { get; set; } = true;
 
+    /// <summary>
+    /// LOT 2b (02/12/2026, decision du user) : toute partie World Scoring et tout defi se lancent en HOTE netplay avec
+    /// spectateurs autorises (cle d'ES <c>global.apiexpose.netplay.host_auto</c>, ALLUMEE D'OFFICE). Eteinte, plus aucun
+    /// hebergement automatique : les lancements redeviennent ceux d'avant. Ne touche ni « Diffuser en live » ni le defi LIVE.
+    /// </summary>
+    public bool HostAuto { get; set; } = true;
+
     /// <summary>Releve d'audience : ce qui est joue et combien de temps, jamais par qui.</summary>
     public bool PlayReportingEnabled { get; set; } = true;
 

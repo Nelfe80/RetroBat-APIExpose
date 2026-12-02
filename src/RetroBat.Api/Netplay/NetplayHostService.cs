@@ -148,17 +148,8 @@ public sealed class NetplayHostService
             return Echec.JamaisLance;
         }
 
-        var relais = await _relais.ChoisirAsync(ct).ConfigureAwait(false);
-        var jeton = Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant();
-        var mdpJoueur = Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant();
-        var mdpSpectateur = Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant();
-
-        var reglages = new NetplaySettings.Hebergement(
-            NetplaySettings.ComposerPseudo(pseudoJoueur, jeton),
-            mdpJoueur,
-            mdpSpectateur,
-            relais,
-            PortNetplay);
+        var preparation = await PreparerAsync(pseudoJoueur, ct).ConfigureAwait(false);
+        var reglages = preparation.Reglages;
 
         if (!NetplaySettings.Poser(reglages, _logger) || !NetplaySettings.PoserHebergement(_logger))
         {
@@ -170,12 +161,7 @@ public sealed class NetplayHostService
         // LE CANAL D'AFFICHAGE DU DECK A L'HOTE (1.9.211, wrapper 0.349) : un hebergement d'ici n'est jamais une partie MULTIPLAYER
         // a plusieurs (elle passe par MultiplayerLaunchService) ; c'est un defi diffuse en LIVE ou un direct par le site. Le canal y
         // vit comme hors netplay (cle canal.netplay=hote, posee seulement si un Deck demande le canal pour cette ROM).
-        Deck.Canal.CanalDuDeck.PermettreLHoteNetplay(Path.GetFileNameWithoutExtension(cheminRom));
-        if (Deck.Canal.CanalDuDeck.HoteNetplayAdmis(Path.GetFileNameWithoutExtension(cheminRom)))
-        {
-            try { CertifiedSettingsService.PoserLesVerrous(Path.GetFileNameWithoutExtension(cheminRom)); }
-            catch (Exception ex) { _logger.LogDebug(ex, "Netplay : cle du canal de l'hote non posee."); }
-        }
+        PreparerLeCanalDuDeck(cheminRom);
 
         NetplayLaunch.Resultat lancement;
         if (lancementDirect is not null)
@@ -203,27 +189,68 @@ public sealed class NetplayHostService
         // qu'un coeur charge sa ROM.
         _ = EmulatorForeground.FocusEmulatorWhenUpAsync();
 
-        // SECOND TEMPS, detache. On ne passe PAS le jeton d'annulation de la requete HTTP :
-        // elle sera terminee bien avant, et annuler ce travail avec elle laisserait une partie
-        // hebergee que personne ne pourrait rejoindre.
-        // On emporte le nom COURT du coeur et l'empreinte du contenu, calcules ICI. Le lobby
-        // publie, lui, le nom d'AFFICHAGE du coeur et son propre CRC : rapporter ces valeurs
-        // faisait comparer au client deux choses fabriquees differemment.
-        var coeurLocal = resolution.Coeur;
-        var empreinte = NetplayContent.Empreinte(cheminRom);
-
-        _ = Task.Run(
-            () => AttendreEtRapporterAsync(
-                jeton, mdpSpectateur, autoriserAJouer ? mdpJoueur : "", coeurLocal, empreinte),
-            CancellationToken.None);
-
-        // TROISIEME TEMPS : le direct doit CESSER quand la partie cesse. Sans lui, l'annonce
-        // vit jusqu'a sa peremption et la fiche du joueur continue d'inviter a rejoindre une
-        // partie fermee. Constate en test, et c'est pire qu'une absence d'annonce : ca envoie
-        // quelqu'un se brancher sur rien.
-        _ = Task.Run(RetirerQuandLaPartieFinitAsync, CancellationToken.None);
+        SuivreLaSession(preparation, cheminRom, resolution.Coeur, autoriserAJouer);
 
         return Echec.Aucun;
+    }
+
+    /// <summary>
+    /// LOT 2b : ce que la preparation d'un hebergement produit (relais mesure, jeton, deux mots de passe), separee de la pose
+    /// dans es_settings.cfg et du lancement pour que l'hebergement automatique la reutilise sans la dupliquer.
+    /// </summary>
+    public sealed record Preparation(NetplaySettings.Hebergement Reglages, string Jeton);
+
+    /// <summary>Relais le plus proche (mesure puis cache de 24 h : instantane apres le premier), jeton et mots de passe tires au hasard.</summary>
+    public async Task<Preparation> PreparerAsync(string pseudoJoueur, CancellationToken ct = default)
+    {
+        var relais = await _relais.ChoisirAsync(ct).ConfigureAwait(false);
+        var jeton = Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant();
+        var mdpJoueur = Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant();
+        var mdpSpectateur = Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant();
+        return new Preparation(
+            new NetplaySettings.Hebergement(NetplaySettings.ComposerPseudo(pseudoJoueur, jeton), mdpJoueur, mdpSpectateur, relais, PortNetplay),
+            jeton);
+    }
+
+    /// <summary>
+    /// LE CANAL D'AFFICHAGE DU DECK A L'HOTE (1.9.211, wrapper 0.349) : un hebergement d'ici n'est jamais une partie MULTIPLAYER
+    /// a plusieurs (elle passe par MultiplayerLaunchService). Le canal y vit comme hors netplay (cle canal.netplay=hote, posee
+    /// seulement si un Deck demande le canal pour cette ROM).
+    /// </summary>
+    public void PreparerLeCanalDuDeck(string cheminRom)
+    {
+        var rom = Path.GetFileNameWithoutExtension(cheminRom);
+        Deck.Canal.CanalDuDeck.PermettreLHoteNetplay(rom);
+        if (Deck.Canal.CanalDuDeck.HoteNetplayAdmis(rom))
+        {
+            try { CertifiedSettingsService.PoserLesVerrous(rom); }
+            catch (Exception ex) { _logger.LogDebug(ex, "Netplay : cle du canal de l'hote non posee."); }
+        }
+    }
+
+    /// <summary>
+    /// SECOND ET TROISIEME TEMPS, detaches (voir <see cref="HebergerAsync"/>) : rapporter la session des qu'elle parait au lobby,
+    /// la retirer quand la partie finit. <paramref name="encoreLaDerniere"/> (lot 2b) : faux, le retrait est laisse a l'hebergement
+    /// plus recent (deux parties qui s'enchainent : la fin de la premiere ne retire pas l'annonce de la seconde).
+    /// </summary>
+    public void SuivreLaSession(Preparation preparation, string cheminRom, string coeurLocal, bool autoriserAJouer, Func<bool>? encoreLaDerniere = null)
+    {
+        // On emporte le nom COURT du coeur et l'empreinte du contenu, calcules ICI. Le lobby publie, lui, le nom d'AFFICHAGE
+        // du coeur et son propre CRC : rapporter ces valeurs faisait comparer au client deux choses fabriquees differemment.
+        var empreinte = NetplayContent.Empreinte(cheminRom);
+        var jeton = preparation.Jeton;
+        var mdpJoueur = preparation.Reglages.MotDePasseJoueur;
+        var mdpSpectateur = preparation.Reglages.MotDePasseSpectateur;
+
+        // On ne passe PAS le jeton d'annulation de la requete HTTP : elle sera terminee bien avant, et annuler ce travail avec elle
+        // laisserait une partie hebergee que personne ne pourrait rejoindre.
+        _ = Task.Run(
+            () => AttendreEtRapporterAsync(jeton, mdpSpectateur, autoriserAJouer ? mdpJoueur : "", coeurLocal, empreinte),
+            CancellationToken.None);
+
+        // Le direct doit CESSER quand la partie cesse : sans lui, l'annonce vit jusqu'a sa peremption et la fiche du joueur continue
+        // d'inviter a rejoindre une partie fermee.
+        _ = Task.Run(() => RetirerQuandLaPartieFinitAsync(encoreLaDerniere), CancellationToken.None);
     }
 
     /// <summary>
@@ -296,7 +323,7 @@ public sealed class NetplayHostService
     /// On attend d'abord que l'emulateur PARAISSE. Il vient d'etre lance et peut ne pas encore
     /// avoir de processus : conclure « deja fini » retirerait l'annonce dans la seconde.
     /// </summary>
-    private async Task RetirerQuandLaPartieFinitAsync()
+    private async Task RetirerQuandLaPartieFinitAsync(Func<bool>? encoreLaDerniere = null)
     {
         try
         {
@@ -324,6 +351,11 @@ public sealed class NetplayHostService
                 await Task.Delay(TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
             }
 
+            if (encoreLaDerniere is not null && !encoreLaDerniere())
+            {
+                _logger.LogInformation("Netplay : une partie plus recente a repris l'annonce, la fin de celle-ci ne la retire pas.");
+                return;
+            }
             await RetirerAsync(CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)

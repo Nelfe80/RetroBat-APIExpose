@@ -32,7 +32,9 @@ public sealed class NetplayLobbyClient
     private const string ListeUrl = "http://lobby.libretro.com/list/";
 
     /// <summary>Le lobby met quelques secondes a enregistrer une annonce ; on ne le harcele pas.</summary>
-    private static readonly TimeSpan Intervalle = TimeSpan.FromSeconds(2);
+    // Lot 2b (02/12) : 4 s et non 2 s. Chaque partie de chaque joueur interroge desormais le lobby public de RetroArch (service tiers) jusqu'a
+    // l'apparition de son entree (une quarantaine de secondes) : on adoucit la charge, la session n'a pas besoin d'etre vue a la seconde.
+    private static readonly TimeSpan Intervalle = TimeSpan.FromSeconds(4);
 
     private readonly IHttpClientFactory _httpFactory;
     private readonly ILogger<NetplayLobbyClient> _logger;
