@@ -11,7 +11,9 @@ namespace RetroBat.Api.Multiplayer;
 /// <item>du decompte a l'arrivee du jeu, tout le monde charge ;</item>
 /// <item>le jeu la, l'hote est pret et ses invites se synchronisent ; chez un invite, l'hote est pret et lui se synchronise ;</item>
 /// <item>chez l'hote d'un depart pret, l'ecran reste devant le jeu tant que la boucle du depart le tient (rien ne bouge
-/// dessous), et le depart se donne quand le premier invite arrive ; chez un invite, il reste 3 s, le temps de sa connexion ;
+/// dessous), et le depart se donne quand le premier invite arrive ; chez un invite, il reste jusqu'a son passage en joueur
+/// netplay (« Vous avez rejoint le jeu en tant que joueur N » dans le journal de RetroArch) plus une seconde, 3 s au moins et
+/// 20 s au plus, ou 3 s quand ce journal n'existe pas ;
 /// sans boucle, il s'efface a l'arrivee du jeu, comme avant (il ne cacherait que du jeu) ;</item>
 /// <item>« A VOUS DE JOUER ! » 1,3 s, puis l'ecran s'efface en 0,35 s ;</item>
 /// <item>QUITTER (B maintenu) ferme la partie jusqu'au depart ; au-dela d'une minute d'attente, REESSAYER (A) relance l'attente.</item>
@@ -21,7 +23,15 @@ public sealed partial class MultiplayerPanelService
 {
     private static readonly TimeSpan AttenteTropLongue = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan TenueMax = TimeSpan.FromSeconds(150);
-    private static readonly TimeSpan TenueDeLInvite = TimeSpan.FromSeconds(3);
+    /// <summary>Le plancher de la tenue de l'invite, et sa tenue entiere quand le journal de RetroArch ne se lit pas.</summary>
+    internal static readonly TimeSpan TenueDeLInvite = TimeSpan.FromSeconds(3);
+    /// <summary>
+    /// La borne haute de la tenue de l'invite : sa connexion en prend jusqu'a 11 s (mot de passe tape quatre fois, Snapouille,
+    /// 01/12). Au-dela, la partie en ligne a echoue ou ne se dit pas : l'ecran s'efface comme avant.
+    /// </summary>
+    internal static readonly TimeSpan BorneHauteDeLInvite = TimeSpan.FromSeconds(20);
+    /// <summary>Le temps laisse a l'etat de l'hote pour se charger apres le passage en joueur.</summary>
+    internal static readonly TimeSpan ApresLaJonction = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan InvitePretApres = TimeSpan.FromSeconds(2.2);
     private static readonly TimeSpan DureeDuDepart = TimeSpan.FromMilliseconds(1300);
     private static readonly TimeSpan DureeDeLEffacement = TimeSpan.FromMilliseconds(350);
@@ -33,6 +43,7 @@ public sealed partial class MultiplayerPanelService
     private DateTime _jeuArriveA;
     private DateTime _attenteRelanceeA;
     private DateTime? _departDuLancement;
+    private int _ligneDuJournalAuLancement;
     private CancellationTokenSource? _suiteDuLancement;
     private ProgressionDuLancement? _progression;
     private string? _salleDeLaProgression;
@@ -81,6 +92,10 @@ public sealed partial class MultiplayerPanelService
     /// <summary>Le lancement commence : chaque place charge. <paramref name="tenir"/> : l'ecran restera devant le jeu.</summary>
     private void PreparerLeLancement(MultiplayerRoom room, bool tenir)
     {
+        // La marque du journal de RetroArch : les lignes d'avant ce lancement ne disent rien de son arrivee.
+        var ligneDuJournal = 0;
+        try { ligneDuJournal = MultiplayerAttenteDesInvites.NombreDeLignes(MultiplayerAttenteDesInvites.CheminDuJournal); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { }
         lock (_verrou)
         {
             _suiteDuLancement?.Cancel();
@@ -89,6 +104,7 @@ public sealed partial class MultiplayerPanelService
             _tenirLeLancement = tenir;
             _jeuArrive = false;
             _departDuLancement = null;
+            _ligneDuJournalAuLancement = ligneDuJournal;
             _etatsAuLancement.Clear();
             foreach (var joueur in room.Players.Where(j => j.Seat is not null))
             {
@@ -159,18 +175,33 @@ public sealed partial class MultiplayerPanelService
     }
 
     /// <summary>
-    /// Le suivi pendant la tenue : l'invite se dit pret puis part au bout de 3 s ; l'hote attend le depart que donne la fin
+    /// L'invite doit-il partir (l'ecran s'efface sur « A VOUS DE JOUER ! ») ? <paramref name="depuis"/> : le temps depuis l'arrivee
+    /// du jeu ; <paramref name="journalLisible"/> : le journal de RetroArch existe ; <paramref name="rejointA"/> : le temps ecoule
+    /// quand son passage en joueur netplay s'y est lu. Sans journal, 3 s comme avant. Avec, jamais avant 3 s, une seconde apres
+    /// le passage en joueur, ou a la borne haute. Pur.
+    /// </summary>
+    internal static bool LInviteDoitPartir(TimeSpan depuis, bool journalLisible, TimeSpan? rejointA)
+    {
+        if (depuis < TenueDeLInvite) return false;
+        if (!journalLisible) return true;
+        return depuis >= BorneHauteDeLInvite || (rejointA is { } r && depuis - r >= ApresLaJonction);
+    }
+
+    /// <summary>
+    /// Le suivi pendant la tenue : l'invite se dit pret puis part quand il a rejoint la partie en ligne (<see cref="LInviteDoitPartir"/>) ; l'hote attend le depart que donne la fin
     /// de la boucle (<see cref="DonnerLeDepart"/>), 150 s au plus. Chaque seconde, l'ecran repasse devant et se recompose
     /// (l'attente trop longue).
     /// </summary>
     private async Task SuivreLeLancementAsync(bool hote, CancellationToken jeton)
     {
+        TimeSpan? rejointA = null;
         try
         {
             while (!jeton.IsCancellationRequested)
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(500), jeton).ConfigureAwait(false);
                 TimeSpan depuis;
+                int ligneDuJournal;
                 lock (_verrou)
                 {
                     if (_departDuLancement is not null || _mode != Mode.Presentation)
@@ -178,17 +209,40 @@ public sealed partial class MultiplayerPanelService
                         return;
                     }
 
+                    ligneDuJournal = _ligneDuJournalAuLancement;
                     depuis = DateTime.UtcNow - _jeuArriveA;
-                    if (!hote && depuis >= InvitePretApres && _roomDuLancement?.Players.FirstOrDefault(j => j.You)?.Seat is { } maPlace)
-                    {
-                        Noter(maPlace, Etat.Pret);
-                    }
                 }
 
-                if (!hote && depuis >= TenueDeLInvite)
+                if (!hote)
                 {
-                    DonnerLeDepart();
-                    return;
+                    // Le journal de RetroArch dit quand cette borne devient joueur netplay ; sans lui, la tenue reste de 3 s.
+                    var journal = MultiplayerAttenteDesInvites.CheminDuJournal;
+                    var lisible = MultiplayerAttenteDesInvites.LeJournalExiste(journal);
+                    if (rejointA is null && lisible && MultiplayerAttenteDesInvites.ARejoint(journal, ligneDuJournal))
+                    {
+                        rejointA = depuis;
+                        _journal.LogInformation("MULTIPLAYER : l'invite a rejoint la partie en ligne {Secondes:F1} s apres l'arrivee du jeu", depuis.TotalSeconds);
+                    }
+
+                    // « Pret » quand il a rejoint la partie (ou, sans journal a lire, au bout du temps habituel), pas avant.
+                    if (depuis >= InvitePretApres && (rejointA is not null || !lisible))
+                    {
+                        lock (_verrou)
+                        {
+                            if (_roomDuLancement?.Players.FirstOrDefault(j => j.You)?.Seat is { } maPlace) Noter(maPlace, Etat.Pret);
+                        }
+                    }
+
+                    if (LInviteDoitPartir(depuis, lisible, rejointA))
+                    {
+                        if (lisible && rejointA is null)
+                        {
+                            _journal.LogWarning("MULTIPLAYER : l'invite n'a pas rejoint la partie en ligne apres {Secondes:F0} s, le depart se donne", depuis.TotalSeconds);
+                        }
+
+                        DonnerLeDepart();
+                        return;
+                    }
                 }
 
                 if (hote && depuis >= TenueMax)
