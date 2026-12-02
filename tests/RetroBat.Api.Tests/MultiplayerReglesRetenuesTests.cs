@@ -34,10 +34,14 @@ public class MultiplayerReglesRetenuesTests : IDisposable
     {
         public readonly Dictionary<long, int> Octets = new();
 
+        /// <summary>Appele avant chaque lecture, avec son adresse : la memoire peut changer entre deux images.</summary>
+        public Action<long>? AvantLecture;
+
         public Task<string?> DemanderAsync(string commande, CancellationToken ct, int delaiMs = 500)
         {
             var m = commande.Split(' ');
             var adresse = Convert.ToInt64(m[1], 16);
+            AvantLecture?.Invoke(adresse);
             var n = int.Parse(m[2]);
             var lus = Enumerable.Range(0, n).Select(i => Octets.TryGetValue(adresse + i, out var o) ? o.ToString("x2") : "00");
             return Task.FromResult<string?>(m[0] + " " + m[1] + " " + string.Join(' ', lus));
@@ -69,6 +73,10 @@ public class MultiplayerReglesRetenuesTests : IDisposable
     [InlineData("""{ "option": "o", "core_ram": "0x10", "bytes": 5 }""")]
     [InlineData("""{ "option": "o", "core_ram": "0x10", "min": 9, "max": 3 }""")]
     [InlineData("""{ "option": "o", "core_ram": "0x10", "guard": { "core_ram": "nope", "value": 1 } }""")]
+    [InlineData("""{ "option": "o\"x", "core_ram": "0x10" }""")]
+    [InlineData("""{ "option": "o#x", "core_ram": "0x10" }""")]
+    [InlineData("""{ "option": "o", "core_ram": "0x10", "default": "no\"ne" }""")]
+    [InlineData("""{ "option": "o", "core_ram": "0x10", "default": "" }""")]
     public void Une_entree_illisible_ecarte_le_bloc_jamais_le_jeu(string entree)
     {
         var jeu = Dune(entree);
@@ -87,18 +95,58 @@ public class MultiplayerReglesRetenuesTests : IDisposable
     }
 
     [Theory]
-    [InlineData(1, 79, true, 79)]       // garde tenue, valeur dans les bornes
-    [InlineData(0, 79, true, null)]     // garde non tenue (titre, menu) : rien
-    [InlineData(1, 128, true, null)]    // hors des bornes
-    [InlineData(1, 0, true, 0)]         // 0 = aucune regle, une valeur valide
-    [InlineData(1, 79, false, null)]    // garde non lue
-    public void Une_lecture_ne_vaut_que_sous_la_garde_et_dans_les_bornes(int garde, int octet, bool gardeLue, int? attendu)
+    [InlineData(1, 79, true, 1, 79)]       // garde tenue avant et apres, valeur dans les bornes
+    [InlineData(0, 79, true, 1, null)]     // garde non tenue (titre, menu) : rien
+    [InlineData(1, 128, true, 1, null)]    // hors des bornes
+    [InlineData(1, 0, true, 1, 0)]         // 0 = aucune regle, une valeur valide
+    [InlineData(1, 79, false, 1, null)]    // garde non lue
+    [InlineData(1, 0, true, 0, null)]      // le bloc s'est vide pendant la lecture (retour au menu) : rien
+    [InlineData(1, 79, true, null, null)]  // garde non relue apres la valeur : rien
+    public void Une_lecture_ne_vaut_que_sous_la_garde_et_dans_les_bornes(int garde, int octet, bool gardeLue, int? gardeApres, int? attendu)
     {
         var regle = MultiplayerReglesRetenues.Valides(Dune(), out _)[0];
-        var valeur = MultiplayerReglesRetenues.ValeurARetenir(regle, gardeLue ? garde : null, [octet]);
+        var valeur = MultiplayerReglesRetenues.ValeurARetenir(regle, gardeLue ? garde : null, [octet], gardeApres);
         Assert.Equal(attendu, valeur);
-        Assert.Null(MultiplayerReglesRetenues.ValeurARetenir(regle, 1, null));
-        Assert.Null(MultiplayerReglesRetenues.ValeurARetenir(regle, 1, [1, 2]));
+        Assert.Null(MultiplayerReglesRetenues.ValeurARetenir(regle, 1, null, 1));
+        Assert.Null(MultiplayerReglesRetenues.ValeurARetenir(regle, 1, [1, 2], 1));
+    }
+
+    [Fact]
+    public void Sans_garde_la_valeur_seule_compte()
+    {
+        var regle = MultiplayerReglesRetenues.Valides(Dune("""{ "option": "o", "core_ram": "0x10", "max": 9 }"""), out _)[0];
+        Assert.Equal(7, MultiplayerReglesRetenues.ValeurARetenir(regle, null, [7], null));
+        Assert.Null(MultiplayerReglesRetenues.ValeurARetenir(regle, null, [10], null));
+    }
+
+    [Fact]
+    public async Task Un_bloc_qui_se_vide_entre_la_garde_et_la_valeur_ne_retient_rien()
+    {
+        // Relecture 1.9.233 : garde lue a 1, puis le bloc se vide (retour au menu apres la fin) juste avant la lecture de
+        // l'octet des regles, qui vaut alors 0. Sans la garde relue apres, 0 remplacait les vraies regles.
+        var memoire = new Memoire();
+        memoire.Octets[0x208F84] = 1;
+        memoire.Octets[0x208FD7] = 79;
+        var vide = false;
+        memoire.AvantLecture = adresse =>
+        {
+            if (adresse == 0x208FD7 && !vide)
+            {
+                vide = true;
+                memoire.Octets[0x208F84] = 0;
+                memoire.Octets[0x208FD7] = 0;
+            }
+        };
+        var fin = new MultiplayerFinDeRencontre(memoire, TimeSpan.FromMilliseconds(20));
+        var regle = MultiplayerReglesRetenues.Valides(Dune(), out _)[0];
+        var vues = new List<long>();
+        using var arret = new CancellationTokenSource();
+        var guet = fin.SuivreLesOptionsAsync([regle], (_, v) => vues.Add(v), arret.Token);
+        await Task.Delay(150);
+        arret.Cancel();
+        await guet;
+        Assert.True(vide);
+        Assert.Empty(vues);
     }
 
     [Fact]
@@ -166,9 +214,9 @@ public class MultiplayerReglesRetenuesTests : IDisposable
         await Task.Delay(120);
         Assert.Empty(vues);
 
-        // La partie : garde a 1, regles 79.
-        memoire.Octets[0x208F84] = 1;
+        // La partie : regles 79, puis garde a 1 (le bloc est complet quand la garde passe a 1).
         memoire.Octets[0x208FD7] = 79;
+        memoire.Octets[0x208F84] = 1;
         await Task.Delay(120);
         // Une revanche aux regles changees : la derniere gagne.
         memoire.Octets[0x208FD7] = 12;

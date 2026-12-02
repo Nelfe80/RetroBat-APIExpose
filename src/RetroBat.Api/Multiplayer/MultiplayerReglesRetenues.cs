@@ -58,7 +58,10 @@ public sealed record MultiplayerRemember
     /// <summary>Pourquoi cette entree est illisible, ou null si elle est saine. Pur.</summary>
     public string? Valider()
     {
-        if (string.IsNullOrWhiteSpace(Option) || Option.Any(c => char.IsWhiteSpace(c) || c == '=') || Option == MultiplayerOptionsRetenues.CleDeLaDate)
+        // La cle et la valeur partent telles quelles dans retroarch-core-options.cfg (cle = "valeur") : une cle d'option de
+        // coeur (lettres, chiffres, _ - .) et une valeur sans guillemet ni caractere de controle, sinon la ligne casserait.
+        if (string.IsNullOrWhiteSpace(Option) || !Option.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.')
+            || Option == MultiplayerOptionsRetenues.CleDeLaDate)
         {
             return "option sans nom lisible";
         }
@@ -88,7 +91,9 @@ public sealed record MultiplayerRemember
             return "bornes incoherentes";
         }
 
-        return string.IsNullOrWhiteSpace(Default) || Default.Any(char.IsWhiteSpace) ? "valeur par defaut vide" : null;
+        return string.IsNullOrWhiteSpace(Default) || Default.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c == '"')
+            ? "valeur par defaut vide ou illisible"
+            : null;
     }
 }
 
@@ -124,12 +129,14 @@ public static class MultiplayerReglesRetenues
     }
 
     /// <summary>
-    /// Ce que vaut une lecture : la valeur des octets si la garde (lue, null = pas lue) la permet et si elle est dans les
-    /// bornes, sinon null (rien n'est retenu).
+    /// Ce que vaut une lecture : la valeur des octets si la garde (lue, null = pas lue) la permet AVANT ET APRES la lecture de
+    /// la valeur, et si elle est dans les bornes, sinon null (rien n'est retenu). Les trois lectures sont trois commandes de
+    /// RetroArch, donc trois images differentes : une garde relue seulement avant laisserait passer l'image ou le bloc se vide
+    /// (retour au menu apres la fin, 0 a l'octet des regles) et retiendrait 0 a la place des vraies regles (relecture 1.9.233).
     /// </summary>
-    public static long? ValeurARetenir(MultiplayerRemember regle, long? garde, IReadOnlyList<int>? octets)
+    public static long? ValeurARetenir(MultiplayerRemember regle, long? garde, IReadOnlyList<int>? octets, long? gardeApres)
     {
-        if (regle.Guard is { } g && (garde is not { } lue || !g.Vaut(lue)))
+        if (regle.Guard is { } g && (garde is not { } lue || !g.Vaut(lue) || gardeApres is not { } relue || !g.Vaut(relue)))
         {
             return null;
         }

@@ -746,8 +746,8 @@ public sealed class MultiplayerFinDeRencontre
     }
 
     /// <summary>
-    /// LES OPTIONS A RETENIR (01/12) : toute la rencontre, la garde puis la valeur de chaque entree <c>remember</c> du jeu, au
-    /// rythme du guet (500 ms). <paramref name="retenir"/> recoit chaque valeur valide (garde tenue, bornes respectees) ; la
+    /// LES OPTIONS A RETENIR (01/12) : toute la rencontre, la garde, la valeur puis la garde encore de chaque entree
+    /// <c>remember</c> du jeu, au rythme du guet (500 ms). <paramref name="retenir"/> recoit chaque valeur valide (garde tenue, bornes respectees) ; la
     /// derniere gagne (une revanche aux regles changees donne une nouvelle valeur). Rien n'est retenu hors de la garde.
     /// </summary>
     public async Task SuivreLesOptionsAsync(IReadOnlyList<MultiplayerRemember> regles, Action<MultiplayerRemember, long> retenir, CancellationToken ct)
@@ -760,14 +760,17 @@ public sealed class MultiplayerFinDeRencontre
                 foreach (var regle in regles)
                 {
                     var carte = regle.ParLaCarteDuCoeur;
+                    // La garde, puis la valeur, puis la garde encore (trois images) : la valeur ne compte que si le bloc est
+                    // reste valable autour d'elle. Hors de la garde (titre, menu), la valeur n'est pas lue.
                     long? garde = regle.Guard is { } g ? await LireLeSignalAsync(g, ct, carte).ConfigureAwait(false) : null;
-                    if (regle.Guard is not null && garde is null)
+                    if (regle.Guard is { } tenue && (garde is not { } lue || !tenue.Vaut(lue)))
                     {
                         continue;
                     }
 
                     var octets = regle.Decalage is { } adresse ? await LireLesOctetsAsync(adresse, regle.Bytes, ct, carte).ConfigureAwait(false) : null;
-                    if (MultiplayerReglesRetenues.ValeurARetenir(regle, garde, octets) is { } valeur
+                    long? gardeApres = regle.Guard is { } g2 && octets is not null ? await LireLeSignalAsync(g2, ct, carte).ConfigureAwait(false) : null;
+                    if (MultiplayerReglesRetenues.ValeurARetenir(regle, garde, octets, gardeApres) is { } valeur
                         && !(dernieres.TryGetValue(regle.Option, out var avant) && avant == valeur))
                     {
                         dernieres[regle.Option] = valeur;
