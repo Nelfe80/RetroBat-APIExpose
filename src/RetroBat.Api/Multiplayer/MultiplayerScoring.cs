@@ -62,11 +62,77 @@ public static class MultiplayerScoring
         => score.Score.ToString("#,0", new System.Globalization.NumberFormatInfo { NumberGroupSeparator = " ", NumberGroupSizes = [3] })
            + " · #" + score.Rank.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
+    /// <summary>La taille au-dela de laquelle le wrapper ne mesure plus le md5 d'un fichier (wrapper.cpp, 256 Mo).</summary>
+    private const long TailleMaxMd5 = 256L * 1024 * 1024;
+
+    /// <summary>
+    /// LE JEU CHARGE EST-IL CELUI DE LA SALLE ? (02/12, defaut de Bubble Bobble). L'ancien controle comparait le champ
+    /// <c>Rom</c> de l'attestation au NOM DE FICHIER de la salle : or <c>Rom</c> est le nom du groupe apres alias
+    /// (« bubble-bobble » pour bublbobl.zip), sans extension, donc jamais egal a « bublbobl.zip » : toute partie etait oubliee.
+    /// On compare le meme CONTENU : le fichier lance (<c>ContentPath</c>, chemin complet) est celui de la salle, ou, a defaut,
+    /// le md5 que le wrapper a mesure est celui du fichier de la salle. Sans l'un ni l'autre, on ne sait pas : faux, jamais
+    /// de porte ouverte a un autre jeu.
+    /// </summary>
+    /// <param name="chemin">Le fichier du jeu de la salle (<see cref="PartieMultiplayerCertifiee.Chemin"/>).</param>
+    /// <param name="cheminLance">Le fichier lance d'apres l'attestation, ou null.</param>
+    /// <param name="md5DuWrapper">Le md5 du contenu mesure par le wrapper, ou null.</param>
+    /// <param name="md5DuFichier">Le md5 d'un fichier (null si illisible) ; injecte pour les tests.</param>
+    public static bool MemeJeuQueLaSalle(string chemin, string? cheminLance, string? md5DuWrapper, Func<string, string?>? md5DuFichier = null)
+    {
+        if (string.IsNullOrWhiteSpace(chemin)) return false;
+        if (!string.IsNullOrWhiteSpace(cheminLance) && MemeChemin(chemin, cheminLance)) return true;
+        if (string.IsNullOrWhiteSpace(md5DuWrapper)) return false;
+        var md5 = (md5DuFichier ?? Md5DuFichier)(chemin);
+        return md5 is not null && string.Equals(md5, md5DuWrapper.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool MemeChemin(string a, string b)
+    {
+        try
+        {
+            return string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    private static string? Md5DuFichier(string chemin)
+    {
+        try
+        {
+            var info = new FileInfo(chemin);
+            if (!info.Exists || info.Length == 0 || info.Length > TailleMaxMd5) return null;
+            using var flux = new FileStream(chemin, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return Convert.ToHexString(System.Security.Cryptography.MD5.HashData(flux)).ToLowerInvariant();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     public static void Poser(PartieMultiplayerCertifiee partie, DateTime maintenant)
     {
         lock (Verrou)
         {
             _posee = (partie, maintenant);
+            _derniereMiseEnPlace = maintenant;
+        }
+    }
+
+    private static DateTime? _derniereMiseEnPlace;
+
+    /// <summary>
+    /// Ce moment (l'arrivee d'une attestation du wrapper) est-il apres la derniere pose de partie, donc d'apres le lancement
+    /// de la salle ? Une attestation d'avant la pose est celle d'un autre jeu.
+    /// </summary>
+    public static bool PoseeAvant(DateTime moment)
+    {
+        lock (Verrou)
+        {
+            return _derniereMiseEnPlace is { } pose && moment >= pose;
         }
     }
 

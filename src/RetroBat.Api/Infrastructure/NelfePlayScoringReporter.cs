@@ -180,7 +180,7 @@ public sealed class NelfePlayScoringReporter : BackgroundService
     /// </summary>
     private RetroBat.Api.Multiplayer.PartieMultiplayerCertifiee? _multiplayer;
 
-    private RetroBat.Api.Multiplayer.PartieMultiplayerCertifiee? MultiplayerDeLaPartie()
+    internal RetroBat.Api.Multiplayer.PartieMultiplayerCertifiee? MultiplayerDeLaPartie()
     {
         lock (_sync) return _multiplayer;
     }
@@ -917,6 +917,7 @@ public sealed class NelfePlayScoringReporter : BackgroundService
                     _prevolCertifiable = false;
                     _prevolRefuse = false;
                     _sessionRecue = false;
+                    RepriseDeLAttestationEnAvance(ToJson(envelope.Payload));
                     break;
                 case "ui.game.ended":
                     // RIEN N'EST REMONTE, ET LE JOUEUR DOIT L'APPRENDRE.
@@ -949,6 +950,7 @@ public sealed class NelfePlayScoringReporter : BackgroundService
                     _prevolRefuse = false;
                     _prevolAt = null;
                     _sessionRecue = false;
+                    lock (_sync) _attestationEnAvance = null;
                     break;
                 case "scoring.listener.attestation":
                     CaptureAttestation(ToJson(envelope.Payload));
@@ -1270,16 +1272,66 @@ public sealed class NelfePlayScoringReporter : BackgroundService
     private bool SousAtelier()
         => _partie?.SousAtelier ?? RetroBat.Api.Scoring.ScoreLabAtelier.IsActive(DateTime.UtcNow, out _);
 
-    private void CaptureAttestation(JsonElement root)
+    /// <summary>
+    /// L'ATTESTATION ARRIVEE AVANT <c>ui.game.started</c> (02/12, defaut de Bubble Bobble). Le lancement MULTIPLAYER n'a pas
+    /// d'EmulationStation pour annoncer le debut : l'API le publie quand elle VOIT l'emulateur (sondage d'une seconde), et le
+    /// wrapper peut avoir attestee avant. <c>ui.game.started</c> remet alors la session a zero et efface l'attestation : plus
+    /// de <c>listenerSha</c>, donc « 1CC MULTI : STOP, pas d'attestation ». On la garde ici pour la rejouer apres la remise a zero.
+    /// </summary>
+    private (string Json, DateTime Quand)? _attestationEnAvance;
+
+    /// <summary>
+    /// Rejoue l'attestation recue avant le debut de CETTE partie MULTIPLAYER (posee apres la pose de la partie, donc d'apres le
+    /// lancement), sur le fichier que l'annonce nomme : le contexte (jeu en cours ou selectionne) n'etait pas encore celui de la
+    /// salle quand elle est arrivee, ses champs ContentPath et ContentSet ne valent donc rien. Rien sans partie MULTIPLAYER prise.
+    /// </summary>
+    private void RepriseDeLAttestationEnAvance(JsonElement payloadDuDebut)
+    {
+        (string Json, DateTime Quand)? avance;
+        lock (_sync)
+        {
+            avance = _attestationEnAvance;
+            _attestationEnAvance = null;
+            if (_multiplayer is null) return;
+        }
+        if (avance is not { } a || !RetroBat.Api.Multiplayer.MultiplayerScoring.PoseeAvant(a.Quand)) return;
+        try
+        {
+            if (System.Text.Json.Nodes.JsonNode.Parse(a.Json) is not System.Text.Json.Nodes.JsonObject attestation) return;
+            var chemin = GetString(payloadDuDebut, "GamePath");
+            if (!string.IsNullOrWhiteSpace(chemin))
+            {
+                attestation["ContentPath"] = Path.GetFullPath(chemin);
+                attestation["ContentSet"] = Path.GetFileNameWithoutExtension(chemin);
+            }
+            using var rejouee = JsonDocument.Parse(attestation.ToJsonString());
+            Trace("partie MULTIPLAYER : l'attestation du wrapper etait arrivee avant le debut de la partie, reprise");
+            CaptureAttestation(rejouee.RootElement, rejouee: true);
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            Trace("partie MULTIPLAYER : attestation en avance illisible, ignoree");
+        }
+    }
+
+    /// <summary>L'empreinte du wrapper de la derniere attestation retenue (essais).</summary>
+    internal string? ListenerShaVu() { lock (_sync) return _listenerSha256; }
+
+    private void CaptureAttestation(JsonElement root, bool rejouee = false)
     {
         // Hors verrou : une lecture de fichier (en cache tant qu'il ne change pas ; aucune pour un systeme sans regle).
         string? md5DuWrapper = GetString(root, "ContentMd5");
         string? sansEnTete = null;
         try { sansEnTete = SansEnTeteMesure(GetString(root, "ContentPath"), GetString(root, "SystemId"), md5DuWrapper); }
         catch (Exception ex) when (ContenuDUneRom.EstUneLectureRatee(ex)) { }
+        // Le meme contenu que la salle, juge hors verrou (un md5 de fichier au pire) : voir MultiplayerScoring.MemeJeuQueLaSalle.
+        var salle = MultiplayerDeLaPartie();
+        var memeJeuQueLaSalle = salle is null
+            || RetroBat.Api.Multiplayer.MultiplayerScoring.MemeJeuQueLaSalle(salle.Chemin, GetString(root, "ContentPath"), md5DuWrapper);
         lock (_sync)
         {
             if (sansEnTete is not null && md5DuWrapper is not null) _sansEnTeteDuContenu = (md5DuWrapper.Trim(), sansEnTete);
+            if (!rejouee) _attestationEnAvance = (root.GetRawText(), DateTime.UtcNow);
             _listenerSha256 = GetString(root, "ListenerSha256");
             _coreSha256 = GetString(root, "CoreSha256");
             _memSha256 = GetString(root, "MemSha256");
@@ -1292,10 +1344,11 @@ public sealed class NelfePlayScoringReporter : BackgroundService
             _coreVersion = GetString(root, "CoreVersion");
             _systemeDuJeu = GetString(root, "SystemId") ?? "";
             if (_multiplayer is { } multiplayer && GetString(root, "Rom") is { Length: > 0 } rom
-                && !string.Equals(Path.GetFileName(rom), Path.GetFileName(multiplayer.Chemin), StringComparison.OrdinalIgnoreCase))
+                && !memeJeuQueLaSalle)
             {
                 _multiplayer = null;
-                Trace($"partie MULTIPLAYER oubliee : le jeu charge ({Path.GetFileName(rom)}) n'est pas celui de la gameroom");
+                var lance = GetString(root, "ContentPath");
+                Trace($"partie MULTIPLAYER oubliee : le jeu charge ({(string.IsNullOrWhiteSpace(lance) ? rom : Path.GetFileName(lance))}) n'est pas celui de la gameroom");
             }
         }
         _ = PreflightAsync(root, CancellationToken.None);
@@ -4018,6 +4071,10 @@ public sealed class NelfePlayScoringReporter : BackgroundService
         return session.ToJsonString();
     }
 
+    /// <summary>Le wrapper detaille-t-il les ports (0.340 : tableau <c>ports</c>, avec toujours le port 0) ?</summary>
+    internal static bool PortsDetailles(string sessionJson)
+        => JsonNode.Parse(sessionJson)?.AsObject()["ports"] is JsonArray { Count: > 0 };
+
     /// <summary>Les joueurs qui ont appuye pendant la partie, d'apres le wrapper (0.340) ; 0 s'il ne le dit pas.</summary>
     internal static int JoueursActifs(string sessionJson)
     {
@@ -4174,7 +4231,9 @@ public sealed class NelfePlayScoringReporter : BackgroundService
         var joueurs = JoueursActifs(sessionJson);
         if (joueurs < 2)
         {
-            Trace($"1CC MULTI : STOP, {(joueurs == 0 ? "le wrapper ne detaille pas les ports (avant 0.340)" : "un seul joueur a appuye")}");
+            // Trois cas distincts (02/12) : pas de tableau `ports` (wrapper d'avant 0.340), tableau sans aucun appui (personne
+            // n'a touche une manette vue par ce wrapper : un ecran noir chez l'invite, un port jamais relie), un seul port actif.
+            Trace($"1CC MULTI : STOP, {(!PortsDetailles(sessionJson) ? "le wrapper ne detaille pas les ports (avant 0.340)" : joueurs == 0 ? "aucun appui vu sur les ports du wrapper" : "un seul joueur a appuye")}");
             return;
         }
         var sessionDuJoueur = SessionDuPort(sessionJson, port);
