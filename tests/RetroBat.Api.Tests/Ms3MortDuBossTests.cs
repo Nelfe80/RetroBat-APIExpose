@@ -159,4 +159,30 @@ public class Ms3MortDuBossTests
         Assert.Equal(EtatTentative.Finie, ev.Etat);
         Assert.Equal(14265 * 17L, ev.HorlogeDArriveeOfficielle);
     }
+
+    /// <summary>
+    /// 02/12 (support neogeoff, point 2) : de bout en bout par la SESSION, c'est l'horloge de la mort du boss qui part comme
+    /// <c>clock_ms</c> (arrivee - depart du passeport), pas celle de la sortie de mission 15 a 29 s plus tard.
+    /// </summary>
+    [Fact]
+    public void La_session_garde_comme_horloge_du_defi_celle_de_la_mort_du_boss()
+    {
+        var r = Brouillon("metal-slug-3.mission-1-pistol.v2");
+        var t = TraceDeReplay.Lire(File.ReadAllLines(Fichier("ms3-r2-mission-1.trace")));
+        var sim = new WrapperSimule(LignesDuMem.Lire(System.Text.Encoding.UTF8.GetString(Mem)));
+        var session = new SessionSpeedrun(r.ChallengeId, r, () => "id1");
+        foreach (var image in t.Lectures.GroupBy(l => l.Frame))
+        {
+            var signaux = image.SelectMany(l => sim.Lire(l.Frame, l.Adresse, l.Type, l.Valeur)).Select(s => s with { HorlogeMs = s.Frame * 17 }).ToList();
+            foreach (var a in session.AdressesInconnues)
+                if (sim.Valeur(a) is { } v) session.Relever(a, v);
+            if (signaux.Count > 0) session.RecevoirImage(signaux);
+            if (session.Etat == SessionSpeedrun.Finished) break;
+        }
+
+        var meilleure = session.PrendreLaMeilleure();
+        Assert.NotNull(meilleure);
+        Assert.Equal(12526 * 17L, meilleure!.ArriveeMs);
+        Assert.NotEqual(14265 * 17L, meilleure.ArriveeMs);
+    }
 }
