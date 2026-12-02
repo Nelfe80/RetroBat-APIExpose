@@ -908,7 +908,9 @@ public class EmulationStationWatcherProvider : IProvider
             {
                 ParseGameStart(args[0], out string path, out string longName, out string shortName);
                 
-                var sysId = _context.Ui.SelectedSystem?.Name ?? "unknown";
+                // Le systeme du LANCEMENT (dossier de la ROM, puis -system) passe avant la derniere selection d'ES :
+                // Chase H.Q. de la collection etait vu sous gb parce que Tetris venait d'etre survole (Speedbull, 01/12).
+                var sysId = SystemeDuLancement.Resoudre(_context.Ui.SelectedSystem?.Name, null, path, RetroBatPaths.RomsRoot);
                 _context.Ui.Running = new GameReference
                 {
                     SystemId = sysId,
@@ -916,10 +918,7 @@ public class EmulationStationWatcherProvider : IProvider
                     GameName = shortName
                 };
                 var launch = await TryReadLaunchDetailsAsync(path);
-                if (string.Equals(sysId, "unknown", StringComparison.OrdinalIgnoreCase))
-                {
-                    sysId = InferSystemIdFromLaunchOrPath(launch, path);
-                }
+                sysId = SystemeDuLancement.Resoudre(_context.Ui.SelectedSystem?.Name, launch, path, RetroBatPaths.RomsRoot);
 
                 var gameDetails = await FetchGameDetailsAsync(sysId, path);
                 var gameId = gameDetails?.Id ?? gameDetails?.Md5 ?? "";
@@ -2362,36 +2361,6 @@ public class EmulationStationWatcherProvider : IProvider
             .Replace('\\', '/')
             .Trim()
             .ToLowerInvariant();
-    }
-
-    private static string InferSystemIdFromLaunchOrPath(LaunchDetails? launch, string romPath)
-    {
-        if (!string.IsNullOrWhiteSpace(launch?.System))
-        {
-            return launch.System.Trim();
-        }
-
-        try
-        {
-            var romsRoot = Path.GetFullPath(RetroBatPaths.RomsRoot)
-                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            var fullGamePath = Path.GetFullPath(romPath);
-            if (fullGamePath.StartsWith(romsRoot, StringComparison.OrdinalIgnoreCase))
-            {
-                var relative = fullGamePath[romsRoot.Length..];
-                var parts = relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                if (parts.Length > 1)
-                {
-                    return parts[0];
-                }
-            }
-        }
-        catch
-        {
-            // Ignore inference failure and fall back to unknown.
-        }
-
-        return "unknown";
     }
 
     public object GetCacheSnapshot()
