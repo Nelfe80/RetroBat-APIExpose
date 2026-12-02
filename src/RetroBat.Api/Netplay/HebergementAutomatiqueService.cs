@@ -50,7 +50,14 @@ public sealed class HebergementAutomatiqueService : IHostedService
     private long _generation;
 
     // Le reglage « qui peut regarder » du site, appris de la reponse de l'annonce (le site applique de toute facon).
+    // Un « personne » n'est cru que 10 minutes : sans annonce on n'apprendrait jamais que le joueur a rouvert ses parties.
     private DecisionHebergement.Spectateurs _spectateurs = DecisionHebergement.Spectateurs.Tous;
+    private DateTime _spectateursLusLe = DateTime.MinValue;
+    internal static readonly TimeSpan ValiditeDuReglage = TimeSpan.FromMinutes(10);
+
+    /// <summary>Le reglage des spectateurs a retenir pour la decision : celui appris, tant qu'il est recent, sinon tout le monde. Pur.</summary>
+    internal static DecisionHebergement.Spectateurs ReglageValide(DecisionHebergement.Spectateurs lu, DateTime luLe, DateTime maintenant)
+        => maintenant - luLe <= ValiditeDuReglage ? lu : DecisionHebergement.Spectateurs.Tous;
 
     public HebergementAutomatiqueService(
         NetplayHostService hote,
@@ -212,6 +219,11 @@ public sealed class HebergementAutomatiqueService : IHostedService
 
     // ─────────────────────────────── le coeur commun ───────────────────────────────
 
+    private DecisionHebergement.Spectateurs ReglageDesSpectateurs()
+    {
+        lock (_verrou) return ReglageValide(_spectateurs, _spectateursLusLe, DateTime.UtcNow);
+    }
+
     private bool OptionAllumee() => _options.CurrentValue.NelfePlay.HostAuto;
 
     /// <summary>Decision, preparation, cles d'ES notees puis posees, canal du Deck. Null : lancement d'avant.</summary>
@@ -220,7 +232,7 @@ public sealed class HebergementAutomatiqueService : IHostedService
     {
         var raison = DecisionHebergement.Decider(new DecisionHebergement.Entree(
             OptionAllumee(), origine, emulateur, coeur, netplayDejaDemande,
-            MachineAppairee: !string.IsNullOrEmpty(_machine.GetCredential()), Spectateurs: _spectateurs));
+            MachineAppairee: !string.IsNullOrEmpty(_machine.GetCredential()), Spectateurs: ReglageDesSpectateurs()));
         if (raison != DecisionHebergement.Raison.Oui)
         {
             // Une partie du joueur ou une option eteinte sont le cas courant : pas de bruit.
@@ -311,7 +323,11 @@ public sealed class HebergementAutomatiqueService : IHostedService
                 if (doc.RootElement.ValueKind == JsonValueKind.Object
                     && doc.RootElement.TryGetProperty("spectators", out var s) && s.ValueKind == JsonValueKind.String)
                 {
-                    lock (_verrou) _spectateurs = DecisionHebergement.LireSpectateurs(s.GetString());
+                    lock (_verrou)
+                    {
+                        _spectateurs = DecisionHebergement.LireSpectateurs(s.GetString());
+                        _spectateursLusLe = DateTime.UtcNow;
+                    }
                 }
             }
             catch (JsonException)

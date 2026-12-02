@@ -104,6 +104,15 @@ public sealed class HebergementAutomatiqueTests
     }
 
     [Fact]
+    public void Un_personne_appris_n_est_cru_que_dix_minutes()
+    {
+        var lu = new DateTime(2026, 12, 2, 20, 0, 0, DateTimeKind.Utc);
+        Assert.Equal(Spectateurs.Personne, HebergementAutomatiqueService.ReglageValide(Spectateurs.Personne, lu, lu.AddMinutes(9)));
+        Assert.Equal(Spectateurs.Tous, HebergementAutomatiqueService.ReglageValide(Spectateurs.Personne, lu, lu.AddMinutes(11)));
+        Assert.Equal(Spectateurs.Suivis, HebergementAutomatiqueService.ReglageValide(Spectateurs.Suivis, lu, lu.AddMinutes(1)));
+    }
+
+    [Fact]
     public void La_ligne_d_un_lancement_direct_donne_emulateur_coeur_et_netplay_deja_demande()
     {
         var (emu, coeur, netplay) = LireLesArguments("-p1index 0 -system fbneo -emulator libretro -core fbneo -rom \"E:\\roms\\fbneo\\19xx.zip\"");
