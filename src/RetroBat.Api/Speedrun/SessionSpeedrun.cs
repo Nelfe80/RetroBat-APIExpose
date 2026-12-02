@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Serialization;
 
 namespace RetroBat.Api.Speedrun;
@@ -635,7 +636,7 @@ public sealed class SessionSpeedrun
         else if (Close && EstClassable(res) && res.FramesOfficielles is { } fini2)
             _messages.Add(new MessageJoueur("speedrun.msg.challenge_complete", "Challenge complete in {time}: the game stops, your time is being sent.",
                 ("time", Chronometrage.Afficher(fini2, res.Cadence))));
-        else if ((_r.EstUnEntrainement ? MessageDEntrainement(res) : MessageDeFin(res, precedent)) is { } message) _messages.Add(message);
+        else if ((_r.EstUnEntrainement ? MessageDEntrainement(res) : MessageDeFin(res, precedent)) is { } message) _messages.Add(Regrouper(message));
         if (AvertissementDeRalenti(_r, res, _horlogeDuDepart, _courante.HorlogeDArriveeOfficielle ?? _horlogeDArrivee ?? _horlogeDeLImage) is { } lent) _messages.Add(lent);
         Publier("speedrun.attempt.ended", new
         {
@@ -696,6 +697,64 @@ public sealed class SessionSpeedrun
             return new MessageJoueur("speedrun.msg.finish", "Finish {time} (best {best}). Ranking when you quit the game.",
                 temps, ("best", Chronometrage.Afficher(pb, r.Cadence)));
         return new MessageJoueur("speedrun.msg.finish_best", "Finish {time}: new best time. Ranking when you quit the game.", temps);
+    }
+
+    /// <summary>
+    /// Au-dela, une annulation de meme cause n'est plus la suite de la precedente : son bandeau est complet. 2 min : le cas du
+    /// support neogeoff (Mega Man X, 4 faux PAUSE_ON en 4 minutes, un bandeau chacun) s'espaçait d'environ 80 s.
+    /// </summary>
+    public const long FenetreDesAnnulationsRepetees = 120_000;
+
+    /// <summary>La cause de la derniere annulation annoncee (cle du message) et l'horloge de la borne a cet instant.</summary>
+    private (string Cle, long Ms)? _derniereAnnulation;
+
+    /// <summary>Combien d'annulations de suite de cette meme cause (1 = la premiere, annoncee en entier).</summary>
+    private int _serieDAnnulations;
+
+    /// <summary>
+    /// ANNULATIONS REPETEES REGROUPEES (support neogeoff du 01/12, demande du 02/12). Pendant une meme session, une annulation de
+    /// MEME cause qui suit la precedente de moins de <see cref="FenetreDesAnnulationsRepetees"/> n'a plus le bandeau complet
+    /// mais un bandeau court avec un compteur (« Annulee encore : pause (x3) »). La PREMIERE annulation garde toujours son
+    /// bandeau complet, une autre cause (ou un temps plus long) le retrouve ; le mode debug, qui renvoie au titre, n'est
+    /// jamais regroupe. Sans horloge de la borne, rien n'est regroupe.
+    /// </summary>
+    private MessageJoueur Regrouper(MessageJoueur message)
+    {
+        if (!EstUneAnnulationRegroupable(message.Cle)) return message;
+        var maintenant = _horlogeDeLImage;
+        var precedente = _derniereAnnulation;
+        if (maintenant is not { } ms)
+        {
+            _derniereAnnulation = null;
+            _serieDAnnulations = 1;
+            return message;
+        }
+
+        _derniereAnnulation = (message.Cle, ms);
+        if (precedente is { } p && p.Cle == message.Cle && ms - p.Ms is >= 0 and < FenetreDesAnnulationsRepetees)
+        {
+            _serieDAnnulations++;
+            return AnnulationRepetee(message.Cle, _serieDAnnulations);
+        }
+
+        _serieDAnnulations = 1;
+        return message;
+    }
+
+    private static bool EstUneAnnulationRegroupable(string cle)
+        => cle is "speedrun.msg.voided_pause" or "speedrun.msg.voided_fast_forward" or "speedrun.msg.voided_slowdown" or "speedrun.msg.voided";
+
+    /// <summary>Le bandeau court d'une annulation qui se repete : la cle porte la cause, <c>{count}</c> la place dans la serie. Pur.</summary>
+    public static MessageJoueur AnnulationRepetee(string cleDeLAnnulation, int rang)
+    {
+        var n = ("count", rang.ToString(CultureInfo.InvariantCulture));
+        return cleDeLAnnulation switch
+        {
+            "speedrun.msg.voided_pause" => new MessageJoueur("speedrun.msg.voided_again_pause", "Voided again: pause (x{count}).", n),
+            "speedrun.msg.voided_fast_forward" => new MessageJoueur("speedrun.msg.voided_again_fast_forward", "Voided again: fast forward (x{count}).", n),
+            "speedrun.msg.voided_slowdown" => new MessageJoueur("speedrun.msg.voided_again_slowdown", "Voided again: game slowed down (x{count}).", n),
+            _ => new MessageJoueur("speedrun.msg.voided_again", "Voided again (x{count}).", n),
+        };
     }
 
     /// <summary>

@@ -67,6 +67,11 @@ public static class DeckNotices
             "speedrun.msg.voided_slowdown" => new DeckNotice(m.Cle, DeckSeverity.Alert, "VOIDED", "GAME SLOWED DOWN", null, Moyen),
             "speedrun.msg.voided_debug" => new DeckNotice(m.Cle, DeckSeverity.Alert, "VOIDED", "DEBUG MODE", null, Moyen),
             "speedrun.msg.voided" => new DeckNotice(m.Cle, DeckSeverity.Alert, "VOIDED", "HOTKEY+LEFT: RESTART", null, Moyen),
+            // (02/12) annulations repetees de meme cause : plaque courte avec le compteur, la premiere reste complete
+            "speedrun.msg.voided_again_pause" => new DeckNotice(m.Cle, DeckSeverity.Alert, "VOIDED X" + V("count"), "PAUSE", null, Court),
+            "speedrun.msg.voided_again_fast_forward" => new DeckNotice(m.Cle, DeckSeverity.Alert, "VOIDED X" + V("count"), "FAST FORWARD", null, Court),
+            "speedrun.msg.voided_again_slowdown" => new DeckNotice(m.Cle, DeckSeverity.Alert, "VOIDED X" + V("count"), "GAME SLOWED DOWN", null, Court),
+            "speedrun.msg.voided_again" => new DeckNotice(m.Cle, DeckSeverity.Alert, "VOIDED X" + V("count"), "HOTKEY+LEFT: RESTART", null, Court),
             "speedrun.msg.finish" => new DeckNotice(m.Cle, DeckSeverity.Good, "FINISH", V("best") is { Length: > 0 } b ? "BEST " + b : "", V("time"), Long),
             "speedrun.msg.finish_best" => new DeckNotice(m.Cle, DeckSeverity.Record, "NEW BEST", "RANKED WHEN YOU QUIT", V("time"), Long),
             "speedrun.msg.finish_unranked" => new DeckNotice(m.Cle, DeckSeverity.Warn, "NOT RANKED", "GAME TIMER DISAGREES", V("time"), Long),
