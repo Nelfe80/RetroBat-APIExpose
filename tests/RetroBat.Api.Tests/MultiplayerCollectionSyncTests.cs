@@ -564,6 +564,13 @@ public class MultiplayerCollectionSyncTests : IDisposable
         Assert.Equal(brut!.Games.Count, catalogue!.Games.Count);
         Assert.All(catalogue!.Games, jeu => Assert.NotNull(catalogue.CoreOf(jeu)));
 
+        // Chaque bloc remember (regles retenues, 1.9.233) est sain : sinon la borne l'ecarterait en ne le disant qu'au journal.
+        Assert.All(catalogue.Games, jeu =>
+        {
+            MultiplayerReglesRetenues.Valides(jeu, out var raison);
+            Assert.True(raison is null, jeu.Id + " : " + raison);
+        });
+
         // Chaque image citee est un chemin admis, et le fichier est dans le depot : une image oubliee laisserait la borne
         // au badge de secours sans que personne le voie.
         var dossier = Path.GetDirectoryName(depot)!;
