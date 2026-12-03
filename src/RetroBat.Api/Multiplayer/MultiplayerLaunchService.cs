@@ -419,7 +419,7 @@ public sealed class MultiplayerLaunchService : IHostedService
                 SpectatePassword = spectateurReel is { Length: > 0 } ? spectateurReel : motSpectateur,
                 Core = jeu.Core?.Core ?? string.Empty,
                 CoreVersion = session.VersionCoeur,
-                Crc = NetplayContent.Empreinte(jeu.Path),
+                Crc = NetplayContent.Empreinte(jeu.Fichier),
             };
             // LE SPECTATEUR AVANT LES INVITES (D-M9, 08/11) : sur des consoles reliees, le spectateur cache rejoint la session
             // et la capture prend son film AVANT que la session parte a la gameroom. Les invites ne la recoivent qu'ensuite :
@@ -1207,7 +1207,8 @@ public sealed class MultiplayerLaunchService : IHostedService
             using var image = RetroBat.Api.Leaderboard.PanneauxEnJeu.Dessiner(ecran.Width, ecran.Height, bandes, type, fanart, fiches, mots,
                 jeu.Game.Ecran?.Police, jeu.Game.Ecran?.RegardeAGauche == true,
                 fichierDuLogo: Aventure is { } enAventure && enAventure.EstUneAventure(room) ? RetroBat.Api.Adventure.AdventureCollection.Logo : null);
-            if (!MultiplayerDecor.Ecrire(systeme, jeu.Path, image, bandes))
+            // Le decor porte le nom de ce que le lanceur charge (-rom) : pour un dossier « .game », le fichier qu'il contient.
+            if (!MultiplayerDecor.Ecrire(systeme, jeu.Fichier, image, bandes))
             {
                 return null;
             }
@@ -1287,10 +1288,22 @@ public sealed class MultiplayerLaunchService : IHostedService
         var reglagesDuLanceur = Aventure is { } pourLeLanceur && pourLeLanceur.EstUneAventure(room)
             ? pourLeLanceur.ReglagesDuLanceur(room, lancement.Role == "host")
             : null;
+        // L'IDENTITE DU JOUEUR (Diablo, 03/12) : player.ini ecrit avant CHAQUE lancement, hote comme invite, dans le dossier de sauvegardes de
+        // la partie (celui de l'aventure, ou le dossier propre du jeu en partie libre). Sans lui le coeur prend le nom d'utilisateur de RetroArch.
+        if (jeu.Game.IdentityFile is { Length: > 0 })
+        {
+            reglagesDuLanceur ??= MultiplayerIdentiteDuJoueur.ReglagesDuLanceur(jeu.Game);
+            if (reglagesDuLanceur is not null && reglagesDuLanceur.TryGetValue("retroarch.savefile_directory", out var dossierDesSauvegardes))
+            {
+                var ecrit = MultiplayerIdentiteDuJoueur.Poser(jeu.Game, room, dossierDesSauvegardes);
+                _journal.LogInformation("MULTIPLAYER : {Jeu}, identite du joueur {Etat} ({Room})", jeu.Game.Id, ecrit is null ? "NON ecrite (le coeur prendra le nom d'utilisateur de RetroArch)" : "ecrite", room.Room);
+            }
+        }
+
         // LES SUCCES (02/12, revise V24-24) : hardcore quand aucun etat n'est charge, hors hardcore avec un depart pret, coupes en aventure.
         var succes = MultiplayerLaunchPlan.SuccesDeLaPartie(Aventure is { } pourLesSucces && pourLesSucces.EstUneAventure(room), DepartDeLaRoom(room, jeu) is not null);
         _journal.LogInformation("MULTIPLAYER : {Jeu}, succes RetroAchievements {Succes} ({Room})", jeu.Game.Id, succes, room.Room);
-        var arguments = MultiplayerLaunchPlan.Arguments(manettes, systeme, coeur, jeu.Path, jeuLance, lancement.Seat, netplay, joueurs, decor, reglagesDuLanceur, succes);
+        var arguments = MultiplayerLaunchPlan.Arguments(manettes, systeme, coeur, jeu.Fichier, jeuLance, lancement.Seat, netplay, joueurs, decor, reglagesDuLanceur, succes);
         if (arguments is null)
         {
             progression?.Echouer(ProgressionDuLancement.Lanceur);
@@ -1623,7 +1636,7 @@ public sealed class MultiplayerLaunchService : IHostedService
             {
                 var joueurs = Math.Max(2, room.Players.Count(j => j.Seat is not null));
                 var options = MultiplayerSpectateur.OptionsDuSpectateur(coeur, vue, joueurs);
-                connecte = await MultiplayerSpectateur.LancerAsync(session, coeur.Core, jeu.Path, options, _journal, delai.Token)
+                connecte = await MultiplayerSpectateur.LancerAsync(session, coeur.Core, jeu.Fichier, options, _journal, delai.Token)
                     .ConfigureAwait(false);
             }
             // Connecte : la capture prend son film 3 s plus tard ; une capture coupee (reglage, borne modeste) ne fait pas
@@ -1832,7 +1845,7 @@ public sealed class MultiplayerLaunchService : IHostedService
             if (!MultiplayerSpectateur.Prevu) return;
             await Task.Delay(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
             var options = MultiplayerSpectateur.OptionsDuSpectateur(coeur, vue, joueurs);
-            await MultiplayerSpectateur.LancerAsync(session, coeur.Core, jeu.Path, options, _journal, CancellationToken.None).ConfigureAwait(false);
+            await MultiplayerSpectateur.LancerAsync(session, coeur.Core, jeu.Fichier, options, _journal, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

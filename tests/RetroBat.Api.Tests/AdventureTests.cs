@@ -1815,4 +1815,215 @@ public class AdventureTests : IDisposable
         gz.CopyTo(relu);
         Assert.Equal(octets, relu.ToArray());
     }
+
+    // ── Diablo : la sauvegarde de groupe portee par le coeur (03/12, nelfeplay.5) ──────────────────
+
+    private static byte[] FichierDeGroupe(string charge) => Encoding.ASCII.GetBytes("NPAZ" + new string('.', 60) + charge);
+
+    private (AdventureSeanceService Service, FauxSite Site, AdventureStockage Stockage, MultiplayerInstalledGame Jeu, string Dossier) SeanceDeGroupe(Func<DateTime>? heure = null)
+    {
+        var catalogue = new AdventureCatalogueStore(path: Catalogue([new
+        {
+            id = "devilutionx/diablo", system = "devilutionx", name = "Diablo", family = "coop", players = new { min = 2, max = 4 }, core = "devilutionx_nelfeplay",
+            content = new { md5 = new[] { "md5diablo" } },
+            identity_file = "devilutionx-nelfeplay/diablo/adventure/player.ini",
+            adventure = new { group_save = new { kind = "core_bundle", end_wait_s = 6 } },
+        }]));
+        var stockage = Stockage();
+        var site = new FauxSite { Aventure = new AdventureInfo { Id = "av-1", Game = "devilutionx/diablo", Content = "md5diablo", Seats = 4 } };
+        var service = new AdventureSeanceService(site, stockage, new AdventureFileDEnvoi(stockage), () => new FauxRetroArch("e", "c"), _ => "coeur-sha", heure ?? (() => _heure), catalogue: catalogue);
+        var jeu = new MultiplayerInstalledGame(Assert.Single(catalogue.Entrees(out _)).Jeu, Path.Combine(_racine, "roms", "devilutionx", "diablo.game"), new MultiplayerCore { Core = "devilutionx_nelfeplay" }, "md5diablo");
+        var dossier = Path.Combine(stockage.DossierDesSauvegardes("av-1"), "devilutionx-nelfeplay", "diablo", "adventure");
+        return (service, site, stockage, jeu, dossier);
+    }
+
+    private static MultiplayerRoom SalleDiablo(int joueurs)
+    {
+        var salle = Salle(joueurs);
+        return salle with { Game = "devilutionx/diablo", Content = "md5diablo" };
+    }
+
+    [Fact]
+    public void Le_catalogue_designe_une_sauvegarde_de_groupe_et_les_autres_jeux_gardent_la_cartouche()
+    {
+        var (_, _, _, jeu, _) = SeanceDeGroupe();
+        var catalogue = new AdventureCatalogueStore(path: Catalogue([Kirby(), new
+        {
+            id = "devilutionx/diablo", system = "devilutionx", name = "Diablo", family = "coop", players = new { min = 2, max = 4 }, core = "devilutionx_nelfeplay",
+            content = new { md5 = new[] { "md5diablo" } },
+            adventure = new { group_save = new { } },
+        }]));
+        var entrees = catalogue.Entrees(out _);
+
+        Assert.Null(entrees.Single(e => e.Jeu.Id == "gba/kirby-amazing-mirror").Spec.GroupSave);
+        var groupe = entrees.Single(e => e.Jeu.Id == "devilutionx/diablo").Spec.GroupSave!;
+        Assert.Equal("devilutionx-nelfeplay/diablo/adventure", groupe.Dir);
+        Assert.Equal("group.npa", groupe.File);
+        Assert.Equal("save.request", groupe.Request);
+        Assert.Equal(30, groupe.EndWaitS);
+        Assert.Equal("devilutionx-nelfeplay/diablo/adventure/player.ini", jeu.Game.IdentityFile);
+    }
+
+    [Fact]
+    public async Task Un_groupe_se_pose_tel_quel_quel_que_soit_le_nombre_de_joueurs_et_sans_etat_ni_depart()
+    {
+        var (service, site, stockage, jeu, dossier) = SeanceDeGroupe();
+        var octets = FichierDeGroupe("trois joueurs");
+        site.Objets[AdventureStockage.Empreinte(octets)] = octets;
+        site.Aventure = site.Aventure! with { Latest = new AdventureVersion { Id = "v1", Adventure = "av-1", Players = 3, Seq = 4, CreatedUtc = _heure.AddHours(-1), StateSha256 = AdventureStockage.Empreinte(octets) } };
+        var salle = SalleDiablo(2);   // un AUTRE nombre de joueurs : le coeur decide, l'API pose quand meme le fichier
+
+        Assert.True(await service.PreparerAsync(salle, jeu, CancellationToken.None));
+
+        Assert.Equal(octets, File.ReadAllBytes(Path.Combine(dossier, "group.npa")));
+        var seance = service.De("r1")!;
+        Assert.Equal(ModeDeReprise.Groupe, seance.Decision.Mode);
+        Assert.Null(service.DepartDe(salle));
+        Assert.NotNull(seance.Groupe);
+        Assert.Equal(AdventureStockage.Empreinte(octets), seance.Groupe!.EmpreinteVue);
+        Assert.False(Directory.Exists(stockage.DossierDesEtats("av-1")) && Directory.EnumerateFiles(stockage.DossierDesEtats("av-1")).Any());
+    }
+
+    [Fact]
+    public async Task Sans_version_un_fichier_d_une_aventure_d_avant_est_retire_et_les_temoins_aussi()
+    {
+        var (service, _, _, jeu, dossier) = SeanceDeGroupe();
+        Directory.CreateDirectory(dossier);
+        File.WriteAllBytes(Path.Combine(dossier, "group.npa"), FichierDeGroupe("ancien"));
+        File.WriteAllText(Path.Combine(dossier, "save.request"), "end");
+        File.WriteAllText(Path.Combine(dossier, "status.json"), "{\"request\":\"done\"}");
+
+        Assert.True(await service.PreparerAsync(SalleDiablo(2), jeu, CancellationToken.None));
+
+        Assert.False(File.Exists(Path.Combine(dossier, "group.npa")));
+        Assert.False(File.Exists(Path.Combine(dossier, "save.request")));
+        Assert.False(File.Exists(Path.Combine(dossier, "status.json")));
+        Assert.Null(service.De("r1")!.Groupe!.EmpreinteVue);
+    }
+
+    [Fact]
+    public async Task Un_fichier_de_groupe_introuvable_ou_qui_n_est_pas_un_groupe_ne_lance_pas_la_reprise()
+    {
+        var (service, site, _, jeu, _) = SeanceDeGroupe();
+        site.Aventure = site.Aventure! with { Latest = new AdventureVersion { Id = "v1", Adventure = "av-1", Players = 3, CreatedUtc = _heure.AddHours(-1), StateSha256 = new string('a', 64) } };
+        Assert.False(await service.PreparerAsync(SalleDiablo(3), jeu, CancellationToken.None));
+
+        var pas = Encoding.ASCII.GetBytes("pas un fichier du coeur, mais assez long pour passer la taille minimale du test....");
+        site.Objets[AdventureStockage.Empreinte(pas)] = pas;
+        site.Aventure = site.Aventure with { Latest = site.Aventure.Latest! with { StateSha256 = AdventureStockage.Empreinte(pas) } };
+        Assert.False(await service.PreparerAsync(SalleDiablo(3), jeu, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Le_fichier_pose_au_depart_n_est_pas_une_version_mais_un_fichier_neuf_l_est_apres_deux_vues_identiques()
+    {
+        var (service, site, stockage, jeu, dossier) = SeanceDeGroupe();
+        var depart = FichierDeGroupe("depart");
+        site.Objets[AdventureStockage.Empreinte(depart)] = depart;
+        site.Aventure = site.Aventure! with { Latest = new AdventureVersion { Id = "v1", Adventure = "av-1", Players = 3, CreatedUtc = _heure.AddHours(-1), StateSha256 = AdventureStockage.Empreinte(depart) } };
+        var salle = SalleDiablo(3);
+        Assert.True(await service.PreparerAsync(salle, jeu, CancellationToken.None));
+        var seance = service.De("r1")!;
+
+        Assert.Null(service.UnTourDuGroupe(seance, "regular"));                    // le fichier pose n'est pas une version
+        var neuf = FichierDeGroupe("5 minutes plus tard");
+        File.WriteAllBytes(Path.Combine(dossier, "group.npa"), neuf);
+        Assert.Null(service.UnTourDuGroupe(seance, "regular"));                    // vu une fois : candidat
+        var version = service.UnTourDuGroupe(seance, "regular")!;                  // vu deux fois identique : version
+
+        Assert.Equal(AdventureStockage.Empreinte(neuf), version.StateSha256);
+        Assert.Null(version.SaveSha256);
+        Assert.Null(version.CaptureSha256);
+        Assert.Equal(3, version.Players);
+        Assert.Equal("regular", version.Reason);
+        Assert.Equal(neuf, stockage.LireObjet(version.StateSha256));
+        Assert.Null(service.UnTourDuGroupe(seance, "regular"));                    // rien de plus tant que le fichier ne change pas
+        // Un fichier qui change entre deux vues ne part pas : il faut le revoir identique.
+        File.WriteAllBytes(Path.Combine(dossier, "group.npa"), FichierDeGroupe("a"));
+        Assert.Null(service.UnTourDuGroupe(seance, "regular"));
+        File.WriteAllBytes(Path.Combine(dossier, "group.npa"), FichierDeGroupe("b"));
+        Assert.Null(service.UnTourDuGroupe(seance, "regular"));
+        Assert.NotNull(service.UnTourDuGroupe(seance, "regular"));
+    }
+
+    [Fact]
+    public async Task La_fin_de_seance_demande_la_sauvegarde_attend_le_nouveau_fichier_et_le_depose_avec_la_raison_end()
+    {
+        var (service, _, _, jeu, dossier) = SeanceDeGroupe();
+        Assert.True(await service.PreparerAsync(SalleDiablo(2), jeu, CancellationToken.None));
+        var seance = service.De("r1")!;
+        var demande = Path.Combine(dossier, "save.request");
+        var fin = FichierDeGroupe("fin de seance");
+        // Le « coeur » : il prend la demande, puis ecrit le groupe.
+        var coeur = Task.Run(async () =>
+        {
+            for (var i = 0; i < 100 && !File.Exists(demande); i++) await Task.Delay(50);
+            Assert.Equal("end", File.ReadAllText(demande));
+            File.Delete(demande);
+            await Task.Delay(300);
+            File.WriteAllBytes(Path.Combine(dossier, "group.npa"), fin);
+        });
+
+        using var limite = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var prise = await service.FinDuGroupeAsync(seance, limite.Token);
+        await coeur;
+
+        Assert.True(prise);
+        var file = Assert.Single(Stockage().Versions("av-1"));
+        Assert.Equal("end", file.Reason);
+        Assert.Equal(AdventureStockage.Empreinte(fin), file.StateSha256);
+    }
+
+    [Fact]
+    public async Task Une_fin_de_seance_sans_reponse_du_coeur_ne_bloque_pas_plus_que_le_delai_du_catalogue()
+    {
+        var horloge = _heure;
+        var (service, _, _, jeu, _) = SeanceDeGroupe(() => horloge = horloge.AddSeconds(2));   // 6 s de catalogue : quelques tours
+        Assert.True(await service.PreparerAsync(SalleDiablo(2), jeu, CancellationToken.None));
+        var seance = service.De("r1")!;
+
+        using var limite = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var prise = await service.FinDuGroupeAsync(seance, limite.Token);
+
+        Assert.False(prise);                                  // aucun fichier : rien a deposer, la derniere sauvegarde automatique fait foi
+        Assert.False(limite.IsCancellationRequested);
+        Assert.Empty(Stockage().Versions("av-1"));
+    }
+
+    [Fact]
+    public async Task Le_joueur_qui_ferme_retroarch_lui_meme_laisse_le_dernier_fichier_du_coeur_en_version_de_sortie()
+    {
+        var (service, site, _, jeu, dossier) = SeanceDeGroupe();
+        Assert.True(await service.PreparerAsync(SalleDiablo(2), jeu, CancellationToken.None));
+        var sortie = FichierDeGroupe("derniere sauvegarde automatique");
+        File.WriteAllBytes(Path.Combine(dossier, "group.npa"), sortie);
+
+        await service.TermineeAsync(SalleDiablo(2));
+
+        var version = Assert.Single(Stockage().Versions("av-1"));
+        Assert.Equal("end", version.Reason);
+        Assert.Equal(AdventureStockage.Empreinte(sortie), version.StateSha256);
+        Assert.True(site.SeanceFermee);
+        Assert.Null(service.De("r1"));
+    }
+
+    [Fact]
+    public async Task Les_reglages_du_lanceur_d_un_groupe_n_ont_aucun_etat_retroarch_et_ceux_des_autres_jeux_restent_les_memes()
+    {
+        var (service, _, stockage, jeu, _) = SeanceDeGroupe();
+        Assert.True(await service.PreparerAsync(SalleDiablo(2), jeu, CancellationToken.None));
+        var hote = service.ReglagesDuLanceur(SalleDiablo(2), hote: true);
+        var invite = service.ReglagesDuLanceur(SalleDiablo(2), hote: false);
+
+        Assert.Equal(stockage.DossierDesSauvegardes("av-1"), hote["retroarch.savefile_directory"]);
+        Assert.Equal("false", hote["retroarch.sort_savefiles_enable"]);
+        Assert.False(hote.ContainsKey("retroarch.savestate_directory"));
+        Assert.False(hote.ContainsKey("retroarch.savestate_auto_save"));
+        Assert.Equal(invite["retroarch.savefile_directory"], hote["retroarch.savefile_directory"]);
+
+        var (kirby, siteKirby, stockageKirby, _) = UneSeance();
+        PoserUneVersion(siteKirby, stockageKirby, 2);
+        await kirby.PreparerAsync(Salle(2), Jeu(Path.Combine(_racine, "kirby.gba")), CancellationToken.None);
+        Assert.True(kirby.ReglagesDuLanceur(Salle(2), hote: true).ContainsKey("retroarch.savestate_directory"));
+    }
 }

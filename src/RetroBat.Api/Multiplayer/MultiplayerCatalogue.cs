@@ -160,6 +160,14 @@ public sealed record MultiplayerGame
     [JsonPropertyName("core")]
     public string? Core { get; init; }
 
+    /// <summary>
+    /// LE FICHIER D'IDENTITE DU JOUEUR (Diablo, 03/12) : le chemin, relatif au dossier de sauvegardes de la partie, du fichier que l'API
+    /// ecrit avant chaque lancement sur chaque borne (<c>id=</c> la poignee du compte, <c>name=</c> le pseudo) pour un coeur qui garde les
+    /// heros de chaque joueur (<see cref="MultiplayerIdentiteDuJoueur"/>). Absent : rien n'est ecrit (tous les autres jeux).
+    /// </summary>
+    [JsonPropertyName("identity_file")]
+    public string? IdentityFile { get; init; }
+
     /// <summary>Options du coeur propres a ce jeu (un reglage DIP d'arcade), les memes sur toutes les bornes.</summary>
     [JsonPropertyName("options")]
     public IReadOnlyDictionary<string, string>? Options { get; init; }

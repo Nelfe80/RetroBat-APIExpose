@@ -14,13 +14,21 @@ namespace RetroBat.Api.Multiplayer;
 /// (la premiere est le coeur, les suivantes vont a cote d'elle) et sa fiche <c>.info</c>.
 /// </summary>
 public sealed record MultiplayerCoeurLivre(string Systeme, string Nom, IReadOnlyList<string> Bibliotheques, string Fiche, string Ajout,
-    IReadOnlyList<string>? AutresSystemes = null)
+    IReadOnlyList<string>? AutresSystemes = null, IReadOnlyList<string>? Annexes = null, bool AjouterLibretro = false,
+    string? ArchiveDAssets = null, string? DossierDesAssets = null)
 {
     /// <summary>Ou outils.json depose chaque fichier, relatif au dossier d'APIExpose.</summary>
-    public IEnumerable<string> CheminsDesOutils => Bibliotheques.Append(Fiche).Select(fichier => "tools/cores/" + fichier);
+    public IEnumerable<string> CheminsDesOutils => Bibliotheques.Append(Fiche).Concat(Annexes ?? []).Select(fichier => "tools/cores/" + fichier);
 
     /// <summary>Les systemes d'EmulationStation qui recoivent ce coeur (TGBDual Multi : gb2players et gbc2players).</summary>
     public IEnumerable<string> SesSystemes => (AutresSystemes ?? []).Prepend(Systeme);
+
+    /// <summary>
+    /// Le dossier des assets du coeur chez RetroBat (<c>bios/devilutionx/assets</c>), ou null : un coeur sans assets. Il se remplit
+    /// depuis <see cref="ArchiveDAssets"/>, livree par le meme outils.json que le coeur (la meme compilation, jamais un decalage).
+    /// </summary>
+    public string? DossierDesAssetsChezRetroBat
+        => DossierDesAssets is { Length: > 0 } dossier ? Path.Combine(RetroBatPaths.RetroBatRoot, dossier.Replace('/', Path.DirectorySeparatorChar)) : null;
 }
 
 /// <summary>
@@ -97,7 +105,25 @@ public sealed class MultiplayerCoeursService : BackgroundService
         new("megadrive", "genesis_plus_gx_nelfelink", ["genesis_plus_gx_nelfelink_libretro.dll"], "genesis_plus_gx_nelfelink_libretro.info",
             "le coeur libretro genesis_plus_gx_nelfelink (plusieurs Mega Drive reliees dans un seul coeur, pour les ROMs derivees "
             + "de l'Extend Mode), en dernier : genesis_plus_gx reste le coeur des parties solo"),
+        // DEVILUTIONX NELFEPLAY (03/12, Diablo a 2 a 4 bornes, MULTIPLAYER et ADVENTURE) : le fork du user de DevilutionX en coeur libretro
+        // (nelfeplay.5). Licence Sustainable Use : livre GRATUITEMENT, jamais dans une offre payante ; le texte de licence, l'avis de
+        // modification et les notices tierces sont dans le fichier a cote de la dll, les sources sont jointes a la release. Les
+        // 155 assets (11 Mo) viennent dans la meme release et se posent sous bios/devilutionx/assets (MultiplayerAssetsDuCoeur) : un
+        // coeur sans ses assets de la meme compilation ne demarre pas, il n'est donc « pose » qu'avec eux. Le systeme d'ES
+        // `devilutionx` n'a que l'exe autonome de RetroBat : on lui AJOUTE l'emulateur libretro, en dernier (l'exe reste le
+        // choix par defaut du joueur hors NelfePlay). Le jeu du joueur n'est jamais livre (DIABDAT.MPQ).
+        new("devilutionx", "devilutionx_nelfeplay", ["devilutionx_nelfeplay_libretro.dll", "devilutionx_nelfeplay_license.txt"],
+            "devilutionx_nelfeplay_libretro.info",
+            "le coeur libretro devilutionx_nelfeplay (Diablo a 2 a 4 bornes par le netplay de RetroArch, pour MULTIPLAYER et ADVENTURE), "
+            + "en dernier : l'exe autonome devilutionx de RetroBat reste le choix par defaut hors NelfePlay",
+            Annexes: [DevilutionxAssets], AjouterLibretro: true, ArchiveDAssets: DevilutionxAssets, DossierDesAssets: "bios/devilutionx/assets"),
     ];
+
+    /// <summary>L'archive des assets du coeur Diablo (zip, avec son manifeste SHA256SUMS), livree par outils.json avec la dll.</summary>
+    public const string DevilutionxAssets = "devilutionx_nelfeplay_assets.zip";
+
+    /// <summary>Le coeur Diablo : le seul dont le jeu se range en dossier « .game » et qui garde l'identite du joueur (player.ini).</summary>
+    public const string DevilutionxNelfePlay = "devilutionx_nelfeplay";
 
     public const string FichierEs = "es_systems_nelfeplay.cfg";
 
@@ -216,6 +242,25 @@ public sealed class MultiplayerCoeursService : BackgroundService
                         unCoeurAChange = true;
                     }
                 }
+
+                // LES ASSETS DU COEUR (Diablo, 03/12) : l'archive livree avec lui se pose sous bios, verifiee fichier par fichier ;
+                // une autre version (autre empreinte d'archive) refait le dossier en entier, sans reste de l'ancienne.
+                if (coeur.ArchiveDAssets is { Length: > 0 } archive && coeur.DossierDesAssetsChezRetroBat is { } dossierDesAssets)
+                {
+                    try
+                    {
+                        var resultat = MultiplayerAssetsDuCoeur.Poser(SourceDansLesOutils("tools/cores/" + archive), dossierDesAssets);
+                        if (resultat.Pose)
+                        {
+                            _logger?.LogInformation("MULTIPLAYER : assets du coeur {Coeur} poses ({Fichiers} fichiers, {Dossier})", coeur.Nom, resultat.Fichiers, dossierDesAssets);
+                        }
+                    }
+                    catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+                    {
+                        // Archive refusee ou dossier tenu : l'ancien dossier reste, le coeur n'est pas dit pose, la passe suivante reessaie.
+                        _logger?.LogWarning(ex, "MULTIPLAYER : assets du coeur {Coeur} non poses", coeur.Nom);
+                    }
+                }
             }
 
             if (unCoeurAChange)
@@ -279,7 +324,9 @@ public sealed class MultiplayerCoeursService : BackgroundService
         }
 
         var deploiement = options.RetroArchWrapperDeployment;
-        return File.Exists(OuEstLeVraiCoeur(CheminDeLaBorne(deploiement.CoresPath), CheminDeLaBorne(deploiement.RealCoresPath), livre.Bibliotheques[0]));
+        return File.Exists(OuEstLeVraiCoeur(CheminDeLaBorne(deploiement.CoresPath), CheminDeLaBorne(deploiement.RealCoresPath), livre.Bibliotheques[0]))
+               // Un coeur a assets (Diablo) n'est pose qu'avec eux : sans, il ne demarre pas.
+               && (livre.DossierDesAssetsChezRetroBat is not { } assets || MultiplayerAssetsDuCoeur.EstPose(assets));
     }
 
     private static string CheminDeLaBorne(string configure)
@@ -344,6 +391,14 @@ public sealed class MultiplayerCoeursService : BackgroundService
             var dejaFait = systemes.FirstOrDefault(s => string.Equals((string?) s.Element("name"), nom, StringComparison.OrdinalIgnoreCase));
             var copie = dejaFait?.Element("emulators") ?? new XElement(emulateurs);
             var libretro = copie.Elements("emulator").FirstOrDefault(e => string.Equals((string?) e.Attribute("name"), "libretro", StringComparison.OrdinalIgnoreCase));
+            if (libretro is null && coeur.AjouterLibretro)
+            {
+                // Un systeme sans libretro (devilutionx : l'exe autonome seul) : l'emulateur libretro s'ajoute APRES les siens, que
+                // le joueur garde (l'exe reste le premier, donc le choix par defaut). Jamais ajoute a un systeme qui l'a deja.
+                libretro = new XElement("emulator", new XAttribute("name", "libretro"), new XElement("cores"));
+                copie.Add(libretro);
+            }
+
             if (libretro is null)
             {
                 continue;

@@ -243,7 +243,7 @@ public sealed class MultiplayerCollectionSyncService : BackgroundService
             foreach (var trace in System.Text.Json.JsonSerializer.Deserialize<List<JeuDeLaTrace>>(File.ReadAllText(FichierDesJeux)) ?? [])
             {
                 var jeu = catalogue.Games.FirstOrDefault(entree => entree.Id == trace.Id);
-                if (jeu is null || !File.Exists(trace.Chemin))
+                if (jeu is null || !(File.Exists(trace.Chemin) || RetroBat.Api.Media.ContenuDuDossierGame.Fichier(trace.Chemin) is not null))
                 {
                     continue;
                 }
@@ -705,7 +705,9 @@ public sealed class MultiplayerCollectionSyncService : BackgroundService
                 continue;
             }
 
-            if (PassePrefiltre(installe.AbsolutePath, contenu) && _md5DuContenu(installe.AbsolutePath) is { } mesure && md5.Contains(mesure))
+            // Un dossier « .game » (Diablo) : le contenu est le fichier qu'il contient, le jeu reste le dossier.
+            var aMesurer = RetroBat.Api.Media.ContenuDuDossierGame.Contenu(installe.AbsolutePath);
+            if (PassePrefiltre(aMesurer, contenu) && _md5DuContenu(aMesurer) is { } mesure && md5.Contains(mesure))
             {
                 trouves.TryAdd(mesure, installe.AbsolutePath);
             }
@@ -780,6 +782,13 @@ public sealed class MultiplayerCollectionSyncService : BackgroundService
 /// </summary>
 public sealed record MultiplayerInstalledGame(MultiplayerGame Game, string Path, MultiplayerCore? Core, string ContentKey)
 {
+    /// <summary>
+    /// Le FICHIER du jeu : celui que le lanceur charge (<c>-rom</c>), que le netplay empreinte et que le coeur lit. C'est
+    /// <see cref="Path"/> pour une ROM ordinaire ; pour un jeu en dossier « .game » (Diablo), le fichier de contenu du dossier
+    /// (<c>DIABDAT.MPQ</c>), alors que <see cref="Path"/> reste le dossier qu'EmulationStation connait (collection, gamelist).
+    /// </summary>
+    public string Fichier => RetroBat.Api.Media.ContenuDuDossierGame.Contenu(Path);
+
     /// <summary>Le panneau propose les choix du niveau NelfePlay quand un depart pret existe pour ce contenu.</summary>
     public bool ChoixOuverts => Game.EstNelfePlay && Game.Choices is { Count: > 0 } && Game.ADesDepartsPour(ContentKey, EmpreinteDuCoeur());
 

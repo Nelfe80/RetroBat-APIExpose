@@ -22,6 +22,14 @@ public sealed record AdventureSpec
     [JsonPropertyName("cartridge_save")]
     public AdventureCartridge? Cartridge { get; init; }
 
+    /// <summary>
+    /// UN JEU A SAUVEGARDE DE GROUPE PORTEE PAR LE COEUR (Diablo, 03/12) : la sauvegarde de l'aventure est un fichier que le coeur de
+    /// l'hote ecrit et relit lui-meme (<see cref="AdventureGroupSave"/>). Absent : le chemin ordinaire (etat RetroArch et sauvegarde de la
+    /// cartouche), inchange pour tous les autres jeux.
+    /// </summary>
+    [JsonPropertyName("group_save")]
+    public AdventureGroupSave? GroupSave { get; init; }
+
     /// <summary>Un mot pour le panneau : comment la partie neuve demarre (ex. « choisir MULTI PLAYER, GAME PAK SELECTION : P1 »).</summary>
     [JsonPropertyName("fresh_hint")]
     public string? FreshHint { get; init; }

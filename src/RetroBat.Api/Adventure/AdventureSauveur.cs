@@ -182,6 +182,12 @@ public sealed class AdventureSauveur
         }
     }
 
+    /// <summary>
+    /// UNE VERSION DE GROUPE (Diablo) : le fichier du coeur est l'objet <c>state</c> de la version, sans sauvegarde de cartouche ni
+    /// capture. Garde, met en file, comme toute version ; l'envoi est celui de <see cref="AdventureFileDEnvoi"/>.
+    /// </summary>
+    public AdventureVersion GarderUnGroupe(string raison, byte[] groupe) => Garder(raison, groupe, null, null);
+
     private AdventureVersion Garder(string raison, byte[] etat, byte[]? cartouche, byte[]? capture)
     {
         var maintenant = _maintenant();

@@ -89,6 +89,12 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
         public required DecisionDeReprise Decision { get; init; }
         public MultiplayerStart? Depart { get; init; }
 
+        /// <summary>
+        /// La sauvegarde de groupe portee par le coeur (Diablo) : non null, la seance ne passe ni par les etats de RetroArch ni par la
+        /// sauvegarde d'une cartouche. Le suivi et la fin de seance lisent et demandent ce fichier.
+        /// </summary>
+        public AdventureSuiviDuGroupe? Groupe { get; init; }
+
         /// <summary>La langue du depart choisi (« fr »), ou null : depart a froid ou version sans langue nommee.</summary>
         public string? Langue { get; init; }
         public required string DossierDesSauvegardes { get; init; }
@@ -178,6 +184,12 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
         var nomDeLaRom = Path.GetFileNameWithoutExtension(jeu.Path);
         var dossier = _stockage.DossierDesSauvegardes(id);
         var specification = Specification(jeu);
+        // UN JEU A SAUVEGARDE DE GROUPE PORTEE PAR LE COEUR (Diablo) : son propre chemin, le reste d'Adventure est inchange.
+        if (specification.GroupSave is { } sauvegardeDeGroupe)
+        {
+            return await PreparerLeGroupeAsync(room, id, joueurs, aventure, version, coeur, nomDeLaRom, dossier, sauvegardeDeGroupe, ct).ConfigureAwait(false);
+        }
+
         // La langue de l'aventure : celle que le site garde, sinon celle que cette borne a gardee a la premiere seance.
         var langueDeLAventure = aventure.Language ?? _stockage.Langue(id);
         string? langueDuDepart = null;
@@ -272,6 +284,67 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
             Decision = decision,
             Depart = depart,
             Langue = langueDuDepart ?? langueDeLAventure,
+            DossierDesSauvegardes = dossier,
+            NomDeLaRom = nomDeLaRom,
+            Ouverte = _maintenant(),
+        };
+        _journal?.LogInformation("ADVENTURE : seance de {Aventure} sur {Room} : {Raison}", id, room.Room, decision.Raison);
+        return true;
+    }
+
+    /// <summary>
+    /// LA PREPARATION D'UNE AVENTURE A SAUVEGARDE DE GROUPE (Diablo, CONTRAT_COEUR_API.md §4.1) : le fichier de la derniere version est
+    /// pose tel quel chez l'hote, SANS regle de reprise de l'API (le coeur decide : meme groupe = monde exact, sinon heros seuls) ; sans
+    /// version, un fichier d'une aventure d'avant est retire. Pas d'etat RetroArch, pas de depart pret, pas de sauvegarde de cartouche.
+    /// Faux : le fichier de la version n'a pas pu etre retrouve (la reprise ne repart pas d'une partie neuve en faisant croire qu'elle reprend).
+    /// </summary>
+    private async Task<bool> PreparerLeGroupeAsync(MultiplayerRoom room, string id, int joueurs, AdventureInfo aventure, AdventureVersion? version,
+        string? coeur, string nomDeLaRom, string dossier, AdventureGroupSave spec, CancellationToken ct)
+    {
+        var chemins = AdventureGroupe.Chemins(dossier, spec);
+        if (chemins is null)
+        {
+            _journal?.LogWarning("ADVENTURE : sauvegarde de groupe de {Aventure} refusee (chemins du catalogue)", id);
+            return false;
+        }
+
+        Directory.CreateDirectory(dossier);
+        byte[]? octets = null;
+        if (version is not null && !string.IsNullOrEmpty(version.StateSha256))
+        {
+            octets = await ObjetAsync(id, version.StateSha256, ct).ConfigureAwait(false);
+            if (octets is null || !AdventureGroupe.EstUnGroupe(octets))
+            {
+                _journal?.LogWarning("ADVENTURE : le fichier de groupe de la version {Version} n'a pas pu etre retrouve", version.Id);
+                return false;
+            }
+        }
+
+        var suivi = new AdventureSuiviDuGroupe(chemins, AdventureGroupe.AttenteDeLaFin(spec), null);
+        suivi.EffacerLesTemoins();
+        try
+        {
+            suivi.EmpreinteVue = suivi.Poser(octets);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _journal?.LogWarning(ex, "ADVENTURE : fichier de groupe de {Aventure} non pose", id);
+            return false;
+        }
+
+        var decision = new DecisionDeReprise(ModeDeReprise.Groupe,
+            octets is null ? "aucune version : partie neuve, le coeur cree le groupe" : $"version {version!.Seq} posee telle quelle : le coeur decide (monde exact ou heros seuls)");
+        var sauveur = new AdventureSauveur(_commandes(), _stockage, _file,
+            new AdventureSauvegarde(id, nomDeLaRom, string.Empty, joueurs, AdventureReprise.CoeurDuDepot(aventure.CoreSha256, coeur), version?.DurationS ?? 0, () => PlacesDe(room), version?.Seq, room.Adventure?.Session),
+            _maintenant);
+        _seances[room.Room] = new Seance
+        {
+            Aventure = aventure,
+            Sauveur = sauveur,
+            Decision = decision,
+            Depart = null,
+            Groupe = suivi,
+            Langue = aventure.Language ?? _stockage.Langue(id),
             DossierDesSauvegardes = dossier,
             NomDeLaRom = nomDeLaRom,
             Ouverte = _maintenant(),
@@ -468,7 +541,8 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
             ["retroarch.sort_savefiles_enable"] = "false",
             ["retroarch.sort_savefiles_by_content_enable"] = "false",
         };
-        if (hote)
+        // Un groupe porte par le coeur (Diablo) n'a aucun etat RetroArch : SAVE_STATE et LOAD_STATE sont refuses par le coeur en multijoueur.
+        if (hote && De(room.Room)?.Groupe is null)
         {
             // SAVE_STATE ecrit <rom>.state dans le dossier des etats de l'AVENTURE : l'emplacement courant est le 0 et ne s'indexe pas (le lanceur
             // allume l'auto-index : RetroArch irait au plus haut emplacement existant).
@@ -519,7 +593,7 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
         seance.Suivi?.Cancel();
         seance.Suivi = new CancellationTokenSource();
         var jeton = seance.Suivi.Token;
-        _ = Task.Run(() => SuivreAsync(seance, jeton), jeton);
+        _ = seance.Groupe is not null ? Task.Run(() => SuivreLeGroupeAsync(seance, jeton), jeton) : Task.Run(() => SuivreAsync(seance, jeton), jeton);
 
         // ACTIVATION (27/11) : une aventure n'existe pour le joueur qu'une fois lancee avec les autres (deux joueurs au moins) ; le site la rend
         // alors active et lui donne son nom. Lancee seul, le brouillon reste un brouillon.
@@ -590,6 +664,112 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
         }
     }
 
+    /// <summary>
+    /// LE SUIVI D'UN GROUPE PORTE PAR LE COEUR (Diablo) : toutes les 10 s, le fichier de groupe a-t-il change ? La cadence (au depart, toutes
+    /// les 5 minutes, apres un changement de niveau) est tenue par le COEUR, qui sauve seul ; l'API depose ce qu'il ecrit. Pas de delai de
+    /// chargement : le premier fichier d'une aventure neuve est une version.
+    /// </summary>
+    private async Task SuivreLeGroupeAsync(Seance seance, CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(PasDuSuivi, ct).ConfigureAwait(false);
+                UnTourDuGroupe(seance, AdventureGroupe.Raison(seance.Groupe?.Statut()?.Raison, finDeSeance: false));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _journal?.LogWarning(ex, "ADVENTURE : suivi du groupe de {Aventure} interrompu", seance.Aventure.Id);
+        }
+    }
+
+    /// <summary>
+    /// Un pas du suivi d'un groupe : un fichier different de celui connu, vu DEUX FOIS de suite identique (l'API ne depose jamais un
+    /// fichier en cours d'ecriture), devient une version. Rend la version deposee en file, ou null. <paramref name="immediat"/> : pas de
+    /// seconde lecture (la fin de seance a deja attendu le coeur).
+    /// </summary>
+    internal AdventureVersion? UnTourDuGroupe(Seance seance, string raison, bool immediat = false)
+    {
+        if (seance.Groupe is not { } groupe)
+        {
+            return null;
+        }
+
+        var octets = groupe.Lire();
+        if (octets is null || !AdventureGroupe.EstUnGroupe(octets))
+        {
+            return null;
+        }
+
+        var empreinte = AdventureGroupe.Empreinte(octets);
+        if (!AdventureGroupe.ADeposer(groupe.EmpreinteVue, empreinte, octets.Length))
+        {
+            groupe.Candidate = null;
+            return null;
+        }
+
+        if (!immediat && !string.Equals(groupe.Candidate, empreinte, StringComparison.OrdinalIgnoreCase))
+        {
+            groupe.Candidate = empreinte;
+            return null;
+        }
+
+        var version = seance.Sauveur.GarderUnGroupe(raison, octets);
+        groupe.EmpreinteVue = empreinte;
+        groupe.Candidate = null;
+        _journal?.LogInformation("ADVENTURE : sauvegarde de groupe {Version} de {Aventure} ({Taille} octets, {Raison})", version.Id, seance.Aventure.Id, octets.Length, raison);
+        return version;
+    }
+
+    /// <summary>
+    /// LA FIN DE SEANCE D'UN GROUPE (CONTRAT_COEUR_API.md §4.2) : <c>save.request</c>, puis attente bornee que le fichier change (ou que
+    /// <c>status.json</c> dise « done ») ; la version part avec la raison <c>end</c>. Delai depasse : la derniere sauvegarde automatique
+    /// (5 minutes au plus) fait foi, et c'est dit au journal. Vrai quand une version de fin est en file.
+    /// </summary>
+    internal async Task<bool> FinDuGroupeAsync(Seance seance, CancellationToken ct)
+    {
+        if (seance.Groupe is not { } groupe)
+        {
+            return false;
+        }
+
+        var avant = groupe.Lire() is { } o ? AdventureGroupe.Empreinte(o) : null;
+        var generationAvant = groupe.Statut()?.Generation ?? 0;
+        if (!groupe.DemanderLaSauvegarde())
+        {
+            _journal?.LogWarning("ADVENTURE : save.request de {Aventure} impossible a ecrire", seance.Aventure.Id);
+            return UnTourDuGroupe(seance, AdventureRaisons.Fin, immediat: true) is not null;
+        }
+
+        var limite = _maintenant() + groupe.AttenteDeLaFin;
+        string? maintenant = avant;
+        while (_maintenant() < limite && !ct.IsCancellationRequested)
+        {
+            maintenant = groupe.Lire() is { } lu ? AdventureGroupe.Empreinte(lu) : null;
+            if (AdventureGroupe.FinPrete(avant, maintenant, groupe.Statut(), generationAvant))
+            {
+                break;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(500), ct).ConfigureAwait(false);
+        }
+
+        if (AdventureGroupe.FinPrete(avant, maintenant, groupe.Statut(), generationAvant) is false)
+        {
+            _journal?.LogWarning("ADVENTURE : la sauvegarde de fin de {Aventure} n'est pas arrivee en {Secondes} s : la derniere sauvegarde automatique fait foi",
+                seance.Aventure.Id, (int) groupe.AttenteDeLaFin.TotalSeconds);
+        }
+
+        // Une derniere lecture (le fichier remplace atomiquement) : ce qui est la est la fin de la seance.
+        var deposee = UnTourDuGroupe(seance, AdventureRaisons.Fin, immediat: true) is not null;
+        return deposee || (maintenant is not null && string.Equals(groupe.EmpreinteVue, maintenant, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>Un pas du suivi : le jeu a-t-il sauve (une ecriture, puis un court silence) ? la periode reguliere est-elle echue ?</summary>
     internal async Task UnTourAsync(Seance seance, DateTime? ecritureVue, CancellationToken ct, Action<DateTime?> noter)
     {
@@ -630,6 +810,21 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
         }
 
         seance.Suivi?.Cancel();
+        if (seance.Groupe is not null)
+        {
+            try
+            {
+                using var attente = new CancellationTokenSource(seance.Groupe.AttenteDeLaFin + TimeSpan.FromSeconds(10));
+                seance.Fermee = await FinDuGroupeAsync(seance, attente.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException or UnauthorizedAccessException)
+            {
+                _journal?.LogWarning(ex, "ADVENTURE : fin de seance du groupe de {Aventure} : sauvegarde non prise", seance.Aventure.Id);
+            }
+
+            return;
+        }
+
         try
         {
             using var limite = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -657,7 +852,15 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
         }
 
         seance.Suivi?.Cancel();
-        if (!seance.Fermee && seance.Sauveur.DepuisLEtatDeSortie(_stockage.DossierDesEtats(seance.Aventure.Id)) is { } sortie)
+        if (seance.Groupe is not null)
+        {
+            // Le joueur a ferme RetroArch lui-meme : ce que le coeur a ecrit en dernier (5 minutes au plus de retard) devient la fin.
+            if (!seance.Fermee && UnTourDuGroupe(seance, AdventureRaisons.Fin, immediat: true) is { } sortieDuGroupe)
+            {
+                _journal?.LogInformation("ADVENTURE : version de sortie {Version} de {Aventure}", sortieDuGroupe.Id, seance.Aventure.Id);
+            }
+        }
+        else if (!seance.Fermee && seance.Sauveur.DepuisLEtatDeSortie(_stockage.DossierDesEtats(seance.Aventure.Id)) is { } sortie)
         {
             _journal?.LogInformation("ADVENTURE : version de sortie {Version} de {Aventure}", sortie.Id, seance.Aventure.Id);
         }
