@@ -33,7 +33,7 @@ public sealed class AdventureStockageService : BackgroundService
     private readonly ConcurrentDictionary<string, string> _signatures = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _enCours = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _inventaire = new(1, 1);
-    private readonly ConcurrentDictionary<string, string> _derniereRaisonDePrise = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _pris = new(StringComparer.Ordinal);
 
     public AdventureStockageService(IAdventureSite site, AdventureStockage stockage, AdventureFileDEnvoi file, AdventureCatalogueStore? catalogue = null,
         Func<string?, string?>? empreinteDuCoeur = null, Func<DateTime>? maintenant = null, ILogger<AdventureStockageService>? journal = null)
@@ -391,6 +391,12 @@ public sealed class AdventureStockageService : BackgroundService
         foreach (var version in objets.Where(o => AdventureStockage.NomSur(o.Adventure) && o.Sha256.Length == 64).GroupBy(o => (o.Adventure, o.Version)))
         {
             var (aventure, reference) = version.Key;
+            // Deja pris par ce processus : le site n'a pas encore retire l'entree de la vue de salle (sondage de 2 s), pas de seconde prise ni de second inventaire.
+            if (version.All(o => _pris.ContainsKey(aventure + "|" + o.Sha256.ToLowerInvariant()) && _stockage.ADejaObjet(o.Sha256)))
+            {
+                continue;
+            }
+
             var parGenre = new Dictionary<string, string>(StringComparer.Ordinal);
             var pris = new List<AdventureObjetAuRelais>();
             foreach (var objet in version)
@@ -422,7 +428,10 @@ public sealed class AdventureStockageService : BackgroundService
             await FusionnerLaVersionAsync(aventure, reference, parGenre, plan, ct).ConfigureAwait(false);
             foreach (var objet in pris)
             {
-                await _site.RelaisPrisAsync(aventure, reference, objet.Sha256.ToLowerInvariant(), ct).ConfigureAwait(false);
+                if (await _site.RelaisPrisAsync(aventure, reference, objet.Sha256.ToLowerInvariant(), ct).ConfigureAwait(false))
+                {
+                    _pris[aventure + "|" + objet.Sha256.ToLowerInvariant()] = 0;
+                }
             }
 
             _journal?.LogInformation("ADVENTURE : {Aventure}, version {Version} recue par le relais ({Objets} objet(s))", aventure, reference, pris.Count);
