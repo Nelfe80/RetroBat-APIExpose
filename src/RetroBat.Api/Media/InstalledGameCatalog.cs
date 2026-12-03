@@ -367,6 +367,26 @@ public sealed class InstalledGameCatalog
                 yield return fichier;
             }
         }
+
+        // UN JEU EN DOSSIER « .game » (Diablo, 03/12) : seulement s'il contient un fichier de contenu connu, jamais un dossier
+        // quelconque ; son chemin est le dossier (c'est le jeu d'EmulationStation), son contenu se mesure dans le dossier.
+        IEnumerable<string> dossiers;
+        try
+        {
+            dossiers = Directory.EnumerateDirectories(systemRoot, "*" + ContenuDuDossierGame.Extension, SearchOption.TopDirectoryOnly).ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            yield break;
+        }
+
+        foreach (var dossier in dossiers.OrderBy(chemin => chemin, StringComparer.OrdinalIgnoreCase))
+        {
+            if (ContenuDuDossierGame.Fichier(dossier) is not null)
+            {
+                yield return dossier;
+            }
+        }
     }
 
     private static bool Exists(string path)

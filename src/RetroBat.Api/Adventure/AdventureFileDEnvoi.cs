@@ -35,6 +35,18 @@ public sealed class AdventureFileDEnvoi
         _entrees = Lire();
     }
 
+    /// <summary>
+    /// STOCKAGE 2 (v2.1) : appele apres chaque depot reussi d'une version LOCALE, avec ce que le site a rendu (detenteurs, partage ouvert). C'est la
+    /// que se font le partage par le relais (version de fin) et l'inventaire. Jamais bloquant : une erreur est ignoree, la file continue.
+    /// </summary>
+    public Func<AdventureVersion, AdventureDepot, Task>? ApresLeDepot { get; set; }
+
+    /// <summary>Les empreintes que la file d'envoi garde encore en reference (la rotation locale n'efface pas ces objets).</summary>
+    public IReadOnlyCollection<string> ObjetsEnAttente
+    {
+        get { lock (_verrou) { return _entrees.SelectMany(e => e.Version.Objets()).ToList(); } }
+    }
+
     /// <summary>Les versions que le site a refusees pour toujours depuis ce demarrage : (version, raison).</summary>
     public List<(string Version, string Raison)> Abandonnees { get; } = [];
 
@@ -81,6 +93,17 @@ public sealed class AdventureFileDEnvoi
                 {
                     envoyees++;
                     Retirer(entree.Version.Id);
+                    if (entree.Version.EstLocal && ApresLeDepot is { } suite)
+                    {
+                        try
+                        {
+                            await suite(entree.Version, depot).ConfigureAwait(false);
+                        }
+                        catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
+                        {
+                            // Le partage et l'inventaire se rattrapent a la demande du site : la file n'en depend pas.
+                        }
+                    }
                 }
                 else if (depot.Definitif)
                 {
@@ -106,6 +129,12 @@ public sealed class AdventureFileDEnvoi
 
     private async Task<AdventureDepot> EnvoyerUneAsync(IAdventureSite site, AdventureVersion version, CancellationToken ct)
     {
+        // STOCKAGE 2 : les fichiers restent chez les bornes, le depot ne porte que la version et ses empreintes (aucun objet au site).
+        if (version.EstLocal)
+        {
+            return await site.DeposerVersionAsync(version, ct).ConfigureAwait(false);
+        }
+
         var objets = version.ObjetsParGenre().DistinctBy(o => o.Sha, StringComparer.OrdinalIgnoreCase).ToList();
         var manquants = await site.ObjetsManquantsAsync(objets.Select(o => o.Sha).ToList(), ct).ConfigureAwait(false);
         if (manquants is null)
@@ -123,7 +152,11 @@ public sealed class AdventureFileDEnvoi
             }
         }
 
-        return await site.DeposerVersionAsync(version, ct).ConfigureAwait(false);
+        var depot = await site.DeposerVersionAsync(version, ct).ConfigureAwait(false);
+        // L'aventure est passee en stockage 2 depuis la prise de cette version (le site refuse l'ancien depot) : elle repart en copie locale.
+        return depot.Raison == "storage_v2" && !depot.Ok
+            ? await site.DeposerVersionAsync(version with { Copy = "local" }, ct).ConfigureAwait(false)
+            : depot;
     }
 
     private void Retirer(string id)

@@ -166,7 +166,9 @@ public class MultiplayerCoeursTests : IDisposable
             "tools/cores/snes9x_ghosts_libretro.dll", "tools/cores/snes9x_ghosts_libretro.info",
             "tools/cores/genesis_plus_gx_ghosts_libretro.dll", "tools/cores/genesis_plus_gx_ghosts_libretro.info",
             "tools/cores/fbneo_ghosts_libretro.dll", "tools/cores/fbneo_ghosts_libretro.info",
-            "tools/cores/genesis_plus_gx_nelfelink_libretro.dll", "tools/cores/genesis_plus_gx_nelfelink_libretro.info"], livres);
+            "tools/cores/genesis_plus_gx_nelfelink_libretro.dll", "tools/cores/genesis_plus_gx_nelfelink_libretro.info",
+            "tools/cores/devilutionx_nelfeplay_libretro.dll", "tools/cores/devilutionx_nelfeplay_license.txt",
+            "tools/cores/devilutionx_nelfeplay_libretro.info", "tools/cores/devilutionx_nelfeplay_assets.zip"], livres);
         var json = "{\"outils\":[" + string.Join(",", livres.Append("tools/cores/fbneo_libretro.dll").Select(Outil)) + "]}";
         var retenus = SelfUpdateService.LireOutils(json, "Nelfe80/RetroBat-APIExpose").Select(o => o.Fichier).ToArray();
         Assert.Equal(livres, retenus);

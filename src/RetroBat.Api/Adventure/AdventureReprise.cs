@@ -11,6 +11,12 @@ public enum ModeDeReprise
 
     /// <summary>Un autre nombre de joueurs : partie neuve, la sauvegarde de la cartouche de l'aventure posee en console 1.</summary>
     NeufAvecSauvegarde,
+
+    /// <summary>
+    /// Un jeu a sauvegarde de groupe portee par le coeur (Diablo, <see cref="AdventureGroupSave"/>) : le fichier de l'aventure est pose tel quel,
+    /// le COEUR decide seul de la reprise (monde exact, ou heros seuls dans une partie neuve) ; ni etat RetroArch ni sauvegarde de cartouche.
+    /// </summary>
+    Groupe,
 }
 
 public sealed record DecisionDeReprise(ModeDeReprise Mode, string Raison);

@@ -522,7 +522,7 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
                 }
                 else if (appuye && slot is not null && slot == SlotDeLIdentite("x"))
                 {
-                    // FOR FRIENDS : X regle le nombre de joueurs attendus (28/10).
+                    // FOR FRIENDS : X regle le nombre de joueurs attendus (28/10) ; sur une ligne de la LISTE d'aventures, X la DUPLIQUE (v2.2).
                     panneau.Joueurs();
                 }
                 else if (appuye && slot is not null && slot == SlotDeLIdentite("l"))

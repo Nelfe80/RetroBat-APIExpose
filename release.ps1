@@ -288,6 +288,11 @@ $outilsHorsArchive = @('RetroBat.Api.Diagnostic.exe', 'NelfePlay.LiveStreaming.e
     'tools/cores/genesis_plus_gx_ghosts_libretro.dll', 'tools/cores/genesis_plus_gx_ghosts_libretro.info',
     'tools/cores/fbneo_ghosts_libretro.dll', 'tools/cores/fbneo_ghosts_libretro.info',
     'tools/cores/genesis_plus_gx_nelfelink_libretro.dll', 'tools/cores/genesis_plus_gx_nelfelink_libretro.info',
+    # DEVILUTIONX NELFEPLAY (1.9.238, Diablo en MULTIPLAYER et ADVENTURE) : la dll, sa fiche, le texte de licence (Sustainable Use : gratuit,
+    # non commercial ; avis de modification et notices tierces) et l'archive des 155 assets de la MEME compilation (extraite par l'API sous
+    # bios/devilutionx/assets). Les sources (archive du commit du fork) se joignent a la release a la main, comme celles de nelfelink.
+    'tools/cores/devilutionx_nelfeplay_libretro.dll', 'tools/cores/devilutionx_nelfeplay_license.txt',
+    'tools/cores/devilutionx_nelfeplay_libretro.info', 'tools/cores/devilutionx_nelfeplay_assets.zip',
     # RETROARCH NELFEPLAY (1.9.216, lot 1) : le SEUL exe, sans version de fichier (repris sur son empreinte), avec le lien de ses sources (GPLv3).
     $exeRetroArchNelfePlay)
 # LE PLAYERDECK (1.9.163) : chaque fichier recopie plus haut (exe, ini, Decks, polices, licences). SelfUpdateService les

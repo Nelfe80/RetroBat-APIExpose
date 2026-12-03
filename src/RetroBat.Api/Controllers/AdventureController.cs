@@ -16,9 +16,11 @@ public sealed class AdventureController : ControllerBase
     private readonly IAdventureSite _site;
     private readonly AdventureStockage _stockage;
     private readonly AdventureFileDEnvoi _file;
+    private readonly AdventureStockageService? _service;
 
-    public AdventureController(AdventureCollection collection, IAdventureSite site, AdventureStockage stockage, AdventureFileDEnvoi file)
+    public AdventureController(AdventureCollection collection, IAdventureSite site, AdventureStockage stockage, AdventureFileDEnvoi file, AdventureStockageService? service = null)
     {
+        _service = service;
         _collection = collection;
         _site = site;
         _stockage = stockage;
@@ -93,8 +95,32 @@ public sealed class AdventureController : ControllerBase
 
         var seance = await _site.OuvrirSeanceAsync(demande.Adventure, Math.Max(2, demande.Players), ct);
         return seance is null ? StatusCode(502, new { ok = false, reason = "offline" })
-            : Ok(new { ok = seance.Ok, reason = seance.Reason, attached = seance.Attached, room = seance.Room, resume = seance.Resume, voice = seance.VoiceSupported });
+            : Ok(new { ok = seance.Ok, reason = seance.Reason, attached = seance.Attached, room = seance.Room, resume = seance.Resume, voice = seance.VoiceSupported,
+                storage = seance.Storage, plan = seance.Plan, prep = seance.Prep });
     }
+
+    public sealed record DupliquerDemande(string? Title);
+
+    /// <summary>
+    /// DUPLIQUER (v2.2) : une nouvelle aventure partie de la derniere sauvegarde de celle-ci, qui ne bouge pas (tout participant de l'originale). Le site
+    /// la titre « Nom (n) » ; la copie reste un brouillon jusqu'a son premier lancement a deux joueurs au moins.
+    /// </summary>
+    [HttpPost("{adventure}/duplicate")]
+    public async Task<IActionResult> Dupliquer(string adventure, [FromBody] DupliquerDemande? demande, CancellationToken ct)
+    {
+        if (!AdventureStockage.NomSur(adventure))
+        {
+            return BadRequest(new { ok = false, reason = "bad_id" });
+        }
+
+        var (copie, raison) = await _site.DupliquerAsync(adventure, demande?.Title, ct);
+        return copie is null ? StatusCode(raison == "offline" ? 502 : 409, new { ok = false, reason = raison }) : Ok(new { ok = true, adventure = copie });
+    }
+
+    /// <summary>Prend ce qui attend cette borne au relais (une sauvegarde laissee par une autre borne) : le nombre d'objets pris.</summary>
+    [HttpPost("relay/take")]
+    public async Task<IActionResult> PrendreLeRelais(CancellationToken ct)
+        => _service is null ? StatusCode(501, new { ok = false, reason = "unavailable" }) : Ok(new { ok = true, taken = await _service.PrendreCeQuiAttendAsync(ct) });
 
     public sealed record InviterDemande(string Adventure, string Handle);
 

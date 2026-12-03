@@ -229,6 +229,12 @@ public class MultiplayerCollectionSyncTests : IDisposable
         {
             ["arcade"] = new { core = "fbneo" },
             ["gbc2players"] = new { core = "tgbdual" },
+            ["devilutionx"] = new
+            {
+                core = "devilutionx_nelfeplay",
+                options = new Dictionary<string, string> { ["devilutionx_nelfeplay_party"] = "auto", ["devilutionx_nelfeplay_players"] = "{players}" },
+                seat_options = new Dictionary<string, string> { ["devilutionx_nelfeplay_seat"] = "{seat}" },
+            },
             ["gba"] = new
             {
                 core = "mgba_splitscreen",
@@ -630,6 +636,55 @@ public class MultiplayerCollectionSyncTests : IDisposable
     private sealed class SansDefinition : IScoreSlugResolver
     {
         public string? ResolveScoreSlug(string systemId, string? romFileName, string? md5, string? cheevosHash) => null;
+    }
+
+    [Fact]
+    public async Task Un_jeu_en_dossier_game_entre_par_le_md5_de_son_mpq_et_la_collection_garde_le_dossier()
+    {
+        // 03/12 : Diablo est range a la mode de RetroBat, roms/devilutionx/diablo.game/DIABDAT.MPQ. Le jeu d'ES est le dossier ; son contenu, le fichier.
+        var dossier = Path.Combine(Roms, "devilutionx", "diablo.game");
+        Directory.CreateDirectory(dossier);
+        var octets = Encoding.UTF8.GetBytes("faux DIABDAT");
+        File.WriteAllBytes(Path.Combine(dossier, "DIABDAT.MPQ"), octets);
+        var md5 = Convert.ToHexString(MD5.HashData(octets)).ToLowerInvariant();
+        PoserCatalogue(Catalogue(new
+        {
+            id = "devilutionx/diablo", system = "devilutionx", name = "Diablo", family = "coop", players = 4, level = "classique",
+            content = new { md5 = new[] { md5 }, size = new[] { (long) octets.Length } },
+        }));
+
+        var service = Service();
+        var statut = await service.SynchroniserAsync("test", CancellationToken.None);
+
+        Assert.Empty(statut.Missing);
+        var jeu = service.Games.Single();
+        Assert.Equal("devilutionx/diablo", jeu.Game.Id);
+        Assert.Equal(dossier, jeu.Path, ignoreCase: true);
+        Assert.Equal(Path.Combine(dossier, "DIABDAT.MPQ"), jeu.Fichier, ignoreCase: true);
+        Assert.Equal(md5, jeu.ContentKey);
+        Assert.Equal("devilutionx_nelfeplay", jeu.Core?.Core);
+        Assert.Equal("{seat}", jeu.Core?.SeatOptions?["devilutionx_nelfeplay_seat"]);
+        Assert.Contains(dossier, Collection());
+    }
+
+    [Fact]
+    public async Task Un_dossier_game_au_mauvais_contenu_ou_sans_mpq_n_entre_pas()
+    {
+        var mauvais = Path.Combine(Roms, "devilutionx", "autre.game");
+        Directory.CreateDirectory(mauvais);
+        File.WriteAllText(Path.Combine(mauvais, "DIABDAT.MPQ"), "un autre contenu");
+        Directory.CreateDirectory(Path.Combine(Roms, "devilutionx", "vide.game"));
+        PoserCatalogue(Catalogue(new
+        {
+            id = "devilutionx/diablo", system = "devilutionx", name = "Diablo", family = "coop", players = 4, level = "classique",
+            content = new { md5 = new[] { new string('1', 32) } },
+        }));
+
+        var service = Service();
+        var statut = await service.SynchroniserAsync("test", CancellationToken.None);
+
+        Assert.Equal(["devilutionx/diablo"], statut.Missing);
+        Assert.Empty(service.Games);
     }
 
     private sealed class FauxOptions(ApiExposeOptions valeur) : IOptionsMonitor<ApiExposeOptions>

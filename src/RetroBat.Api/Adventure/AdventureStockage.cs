@@ -149,6 +149,203 @@ public sealed class AdventureStockage
     public AdventureVersion? Derniere(string aventure) => Versions(aventure).FirstOrDefault();
 
     /// <summary>
+    /// UNE COPIE D'AVENTURE reprend le meme <c>version_ref</c> que l'originale (v2.2) : la version locale de l'originale est rangee aussi dans le dossier de la
+    /// copie (<c>Adventure</c> = la copie), sans copier un seul objet (ils sont par empreinte). Rend vrai si la copie a maintenant cette version.
+    /// </summary>
+    public bool AdopterDeLaParente(string copie, string? parente, string? versionRef)
+    {
+        if (!NomSur(copie) || !NomSur(parente) || !NomSur(versionRef) || copie == parente)
+        {
+            return false;
+        }
+
+        if (Versions(copie).Any(v => v.Id == versionRef && v.Source != "twin"))
+        {
+            return true;
+        }
+
+        var origine = Versions(parente!).FirstOrDefault(v => v.Id == versionRef && v.Source != "twin");
+        if (origine is null)
+        {
+            return false;
+        }
+
+        GarderVersion(origine with { Adventure = copie });
+        return true;
+    }
+
+    // ── STOCKAGE LOCAL ET PARTAGE (v2.1, lot C) : registre des copies, rotation, objets partages ────────────────────────────
+
+    private static readonly HashSet<string> DossiersReserves = new(StringComparer.OrdinalIgnoreCase) { "objects", "saves", "states", "departs" };
+
+    /// <summary>Les aventures dont cette borne garde au moins un dossier de versions.</summary>
+    public IReadOnlyList<string> Aventures()
+    {
+        try
+        {
+            return Directory.Exists(Racine)
+                ? Directory.EnumerateDirectories(Racine).Select(Path.GetFileName).OfType<string>().Where(n => !DossiersReserves.Contains(n) && NomSur(n)).ToList()
+                : [];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>Le dossier ou RetroArch range le <c>.srm</c> d'un CLIENT netplay : <c>&lt;savefile_directory&gt;\.netplay\&lt;contenu&gt;.srm</c> (<c>runloop.c</c>, prouve au banc du lot H).</summary>
+    public string DossierNetplayDesSauvegardes(string aventure) => Path.Combine(DossierDesSauvegardes(aventure), ".netplay");
+
+    /// <summary>Les empreintes des trois objets d'une version sont-elles sur le disque (etat obligatoire) ?</summary>
+    public bool ALesObjets(AdventureVersion v)
+        => ADejaObjet(v.StateSha256) && (string.IsNullOrEmpty(v.SaveSha256) || ADejaObjet(v.SaveSha256));
+
+    /// <summary>La taille, sur le disque, des objets d'une version (une taille connue par objet, jamais lue deux fois).</summary>
+    public long TailleDeLaVersion(AdventureVersion v)
+    {
+        long total = 0;
+        foreach (var sha in v.Objets().Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var chemin = Path.Combine(DossierDesObjets, sha.ToLowerInvariant());
+                total += File.Exists(chemin) ? new FileInfo(chemin).Length : 0;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Un objet qui ne se mesure pas ne compte pas.
+            }
+        }
+
+        return total;
+    }
+
+    public void SupprimerVersion(string aventure, string id)
+    {
+        if (!NomSur(aventure) || !NomSur(id))
+        {
+            return;
+        }
+
+        try
+        {
+            lock (_verrou)
+            {
+                File.Delete(Path.Combine(Racine, aventure, id + ".json"));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Une version qui ne s'efface pas sera reprise a la prochaine rotation.
+        }
+    }
+
+    /// <summary>Les versions a garder que le site a rendues (<c>pins</c> de l'inventaire), gardees chez la borne : la rotation ne les efface pas, meme hors ligne.</summary>
+    public IReadOnlySet<string> Pins(string aventure)
+    {
+        try
+        {
+            var chemin = Path.Combine(Racine, aventure, "pins.txt");
+            return NomSur(aventure) && File.Exists(chemin)
+                ? File.ReadAllLines(chemin).Select(l => l.Trim()).Where(NomSur).ToHashSet(StringComparer.Ordinal)
+                : new HashSet<string>(StringComparer.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+    }
+
+    public void PoserLesPins(string aventure, IEnumerable<string> pins)
+    {
+        if (!NomSur(aventure))
+        {
+            return;
+        }
+
+        try
+        {
+            lock (_verrou)
+            {
+                Directory.CreateDirectory(Path.Combine(Racine, aventure));
+                File.WriteAllLines(Path.Combine(Racine, aventure, "pins.txt"), pins.Where(NomSur));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Les pins se redemanderont a l'inventaire suivant.
+        }
+    }
+
+    /// <summary>
+    /// LA ROTATION (v2.1 §V6) d'une aventure : applique <see cref="AdventureRotation"/> aux versions gardees, supprime ce qu'elle designe, puis
+    /// retire les objets que plus aucune version de TOUTES les aventures ne reference (comptes par references : un objet partage par empreinte reste
+    /// sous la version qui le garde). Rend le nombre de versions supprimees.
+    /// </summary>
+    public int Tourner(string aventure, DateTime maintenantUtc, IReadOnlyCollection<string>? enFile = null)
+    {
+        var versions = Versions(aventure);
+        var aEffacer = AdventureRotation.AEffacer(versions, Pins(aventure), maintenantUtc, TailleDeLaVersion);
+        foreach (var id in aEffacer)
+        {
+            SupprimerVersion(aventure, id);
+        }
+
+        if (aEffacer.Count > 0)
+        {
+            PurgerLesObjets(maintenantUtc, enFile);
+        }
+
+        return aEffacer.Count;
+    }
+
+    /// <summary>
+    /// Efface les objets de <c>objects\</c> qu'aucune version (de toutes les aventures de la borne) ni aucune entree de la file d'envoi ne nomme, et qui
+    /// ont plus d'une heure (un objet pose juste avant sa version n'est jamais retire). Rend le nombre d'objets effaces.
+    /// </summary>
+    public int PurgerLesObjets(DateTime maintenantUtc, IReadOnlyCollection<string>? enFile = null)
+    {
+        var references = new HashSet<string>(enFile ?? [], StringComparer.OrdinalIgnoreCase);
+        foreach (var aventure in Aventures())
+        {
+            foreach (var v in Versions(aventure))
+            {
+                foreach (var sha in v.Objets())
+                {
+                    references.Add(sha);
+                }
+            }
+        }
+
+        var effaces = 0;
+        try
+        {
+            if (!Directory.Exists(DossierDesObjets))
+            {
+                return 0;
+            }
+
+            foreach (var chemin in Directory.EnumerateFiles(DossierDesObjets))
+            {
+                var nom = Path.GetFileName(chemin);
+                if (nom.EndsWith(".tmp", StringComparison.Ordinal) || references.Contains(nom) || maintenantUtc - File.GetLastWriteTimeUtc(chemin) < TimeSpan.FromHours(1))
+                {
+                    continue;
+                }
+
+                File.Delete(chemin);
+                effaces++;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // La purge reprend au tour suivant.
+        }
+
+        return effaces;
+    }
+
+    /// <summary>
     /// LA LANGUE DE L'AVENTURE gardee chez l'hote (<c>adventure\&lt;aventure&gt;\langue.txt</c>, un code de langue) : le site peut ne pas la garder.
     /// Null : jamais fixee (ou illisible).
     /// </summary>

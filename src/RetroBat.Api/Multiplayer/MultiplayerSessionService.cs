@@ -439,6 +439,9 @@ public sealed class MultiplayerSessionService : BackgroundService
     /// <summary>ADVENTURE (28/11) : la touche X d'une salle d'aventure passe par le site d'Adventure (la seance ET la salle) ; rend (ok, raison).</summary>
     public Func<string, int, CancellationToken, Task<(bool Ok, string? Raison)>>? ReglerUneSeance { get; set; }
 
+    /// <summary>ADVENTURE v2.2 : DUPLIQUER une aventure de la liste (le site cree la copie) ; rend (nom de la copie, raison du refus).</summary>
+    public Func<string, CancellationToken, Task<(string? Nom, string? Raison)>>? DupliquerUneAventure { get; set; }
+
     private MultiplayerRoom? RoomParId(string room) => Etat.Rooms.FirstOrDefault(r => r.Room == room);
 
     /// <summary>FOR FRIENDS, touche X (28/10) : le nombre de joueurs que l'ouvreur attend. Rend la raison d'un refus, ou null.</summary>

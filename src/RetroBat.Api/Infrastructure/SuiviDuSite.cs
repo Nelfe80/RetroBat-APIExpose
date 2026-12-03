@@ -20,13 +20,19 @@ public sealed class SuiviDuSite
     public const string Reconstruction = "recovery";
     public const string BoiteDuRelais = "relay_inbox";
 
+    /// <summary>
+    /// ADVENTURE v2.1 (03/12) : le champ <c>adventure</c> du quoi de neuf porte <c>wishes</c> (demandes d'envoi a la borne d'un absent, V7). Aucun appel de
+    /// plus : la cadence de 300 s est inchangee. Champ absent quand vide.
+    /// </summary>
+    public const string Aventure = "adventure";
+
     /// <summary>Les revisions d'<c>agent/whats-new</c>.</summary>
     public const string Travail = "work";
     public const string JeuxOuverts = "open_games";
     public const string DefisOuverts = "challenges_open";
 
     /// <summary>Les champs que le site joint au releve, dans l'ordre de leur traitement.</summary>
-    public static readonly IReadOnlyList<string> ChampsJoints = [DirectsSuivis, AvatarsEnAttente, Reconstruction, BoiteDuRelais];
+    public static readonly IReadOnlyList<string> ChampsJoints = [DirectsSuivis, AvatarsEnAttente, Reconstruction, BoiteDuRelais, Aventure];
 
     /// <summary>
     /// Combien de temps un champ recu couvre son minuteur, pour une cadence de releve donnee : deux releves et demi. Un releve

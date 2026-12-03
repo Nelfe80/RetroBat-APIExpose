@@ -22,6 +22,29 @@ public sealed record AdventureSpec
     [JsonPropertyName("cartridge_save")]
     public AdventureCartridge? Cartridge { get; init; }
 
+    /// <summary>
+    /// UN JEU A SAUVEGARDE DE GROUPE PORTEE PAR LE COEUR (Diablo, 03/12) : la sauvegarde de l'aventure est un fichier que le coeur de
+    /// l'hote ecrit et relit lui-meme (<see cref="AdventureGroupSave"/>). Absent : le chemin ordinaire (etat RetroArch et sauvegarde de la
+    /// cartouche), inchange pour tous les autres jeux.
+    /// </summary>
+    [JsonPropertyName("group_save")]
+    public AdventureGroupSave? GroupSave { get; init; }
+
+    /// <summary>
+    /// v2.1 (lot D) : le jeu garde des HEROS par joueur (Diablo). Sert a la place stable et au remplacement d'un absent (<c>takes_over</c>) ; absent = jeu sans heros.
+    /// </summary>
+    [JsonPropertyName("heroes")]
+    public bool Heroes { get; init; }
+
+    /// <summary>
+    /// v2.1 (lot D, banc du lot H) : <c>proven</c> = l'etat PROPRE d'un invite netplay se recharge pour reprendre (jumelle, V8.a). Absent ou autre
+    /// chose : les jumelles sont ignorees pour reprendre ; chaque borne garde tout de meme sa copie locale.
+    /// </summary>
+    [JsonPropertyName("twin_states")]
+    public string? TwinStates { get; init; }
+
+    public bool JumellesAdmises => string.Equals(TwinStates, "proven", StringComparison.Ordinal);
+
     /// <summary>Un mot pour le panneau : comment la partie neuve demarre (ex. « choisir MULTI PLAYER, GAME PAK SELECTION : P1 »).</summary>
     [JsonPropertyName("fresh_hint")]
     public string? FreshHint { get; init; }
@@ -226,6 +249,24 @@ public sealed class AdventureCatalogueStore
 
     /// <summary>Le catalogue courant (jeux valides), ou null avec la raison.</summary>
     public MultiplayerCatalogue? Lire(out string? erreur) => Interne.Lire(out erreur);
+
+    /// <summary>
+    /// Les adresses de relais de SECOURS du Data Pack (<c>relay_fallbacks</c>, cle de tete du catalogue Adventure, ignoree par la validation du site) :
+    /// la configuration de l'API (<c>Adventure:RelaisDeSecours</c>) prime. Liste vide par defaut.
+    /// </summary>
+    public IReadOnlyList<string> RelaisDeSecours()
+    {
+        try
+        {
+            return File.Exists(Path) && JsonNode.Parse(File.ReadAllText(Path)) is JsonObject racine && racine["relay_fallbacks"] is JsonArray liste
+                ? liste.Select(n => n is JsonValue v && v.TryGetValue<string>(out var t) ? t : null).OfType<string>().ToList()
+                : [];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return [];
+        }
+    }
 
     /// <summary>Les entrees avec leur part d'Adventure (une entree sans la cle <c>adventure</c> prend les valeurs par defaut).</summary>
     public IReadOnlyList<AdventureEntree> Entrees(out string? erreur)

@@ -89,6 +89,9 @@ public sealed record AdventureInfo
     [JsonPropertyName("latest")]
     public AdventureVersion? Latest { get; init; }
 
+    /// <summary>v2.2 : l'aventure d'origine quand celle-ci est une COPIE (pour « copie de X »), null sinon.</summary>
+    public AdventureParente? Parent { get; init; }
+
     /// <summary>
     /// LA LANGUE DE L'AVENTURE (1.9.223) : celle de son depart a sa creation (« fr »), gardee a chaque reprise (une partie neuve a un
     /// autre nombre de joueurs repart dans la meme langue). Le site la rend s'il la garde (cle <c>language</c>) ; sinon la borne de
@@ -124,6 +127,13 @@ public sealed record AdventurePlace
     /// <summary>Le joueur qui tenait la place : sa poignee (celle de la gameroom), jamais un identifiant de compte ni un nom saisi.</summary>
     [JsonPropertyName("handle")]
     public string? Handle { get; init; }
+
+    /// <summary>
+    /// v2.1 (heros) : la poignee du joueur dont ce joueur joue le heros (un remplacant dans une nouvelle branche) ; null : le sien. Sans effet pour un
+    /// jeu sans heros.
+    /// </summary>
+    [JsonPropertyName("takes_over")]
+    public string? TakesOver { get; init; }
 }
 
 /// <summary>
@@ -185,6 +195,33 @@ public sealed record AdventureVersion
     [JsonPropertyName("created_utc")]
     public DateTime CreatedUtc { get; init; }
 
+    /// <summary>
+    /// STOCKAGE LOCAL ET PARTAGE (v2.1/v2.2, 03/12) : la version dont celle-ci part (<c>version_ref</c> du site). Une COPIE d'aventure reprend le meme
+    /// <c>version_ref</c> que l'originale (v2.2) : aucun envoi cote borne.
+    /// </summary>
+    [JsonPropertyName("parent")]
+    public string? ParentVersionId { get; init; }
+
+    /// <summary>
+    /// <c>local</c> : l'aventure est en stockage 2, les fichiers restent chez les bornes (le depot ne leur envoie que la version et ses empreintes).
+    /// Null : stockage 1, les objets partent au site comme en 1.9.237.
+    /// </summary>
+    [JsonPropertyName("copy")]
+    public string? Copy { get; init; }
+
+    /// <summary>D'ou vient l'exemplaire local : <c>made</c> (pris par cette borne), <c>relay</c> (recu par le relais), <c>received</c> (recu par le coeur, Diablo), <c>twin</c> (etat propre d'un invite), <c>legacy</c> (objets herites du site).</summary>
+    [JsonPropertyName("source")]
+    public string? Source { get; init; }
+
+    /// <summary>Pour une copie jumelle : la version de l'hote dont elle est la voisine, et l'ecart en secondes.</summary>
+    [JsonPropertyName("twin_of")]
+    public string? TwinOf { get; init; }
+
+    [JsonPropertyName("delta_s")]
+    public int? DeltaS { get; init; }
+
+    public bool EstLocal => string.Equals(Copy, "local", StringComparison.Ordinal);
+
     /// <summary>Les empreintes des objets que cette version demande au site : etat, sauvegarde, capture.</summary>
     public IEnumerable<string> Objets() => ObjetsParGenre().Select(o => o.Sha);
 
@@ -224,6 +261,14 @@ public sealed record AdventureSeance
     public bool VoiceSupported { get; init; }
 
     public string? LobbyId { get; init; }
+
+    /// <summary>Le stockage de l'aventure rendu par le site (1 ou 2) ; null : site d'avant, comportement de la 1.9.237.</summary>
+    public int? Storage { get; init; }
+
+    /// <summary>Le plan (provisoire tant que la salle n'est pas complete) et la barriere de preparation, rendus a l'ouverture.</summary>
+    public AdventurePlan? Plan { get; init; }
+
+    public AdventurePrep? Prep { get; init; }
 }
 
 /// <summary>La derniere version, avec ce que le site conseille pour ce nombre de joueurs (CONTRAT.md §6).</summary>
@@ -237,6 +282,9 @@ public sealed record AdventureInvitation(string Invitation, string Adventure, st
 /// <summary>Le sort d'un depot de version : parti, a refaire plus tard, ou refuse pour toujours (la borne n'insiste pas).</summary>
 public sealed record AdventureDepot(bool Ok, bool Definitif, string? Raison)
 {
+    /// <summary>Stockage 2 : les detenteurs de la version et le partage que le depot ouvre (version <c>end</c> seulement). Null ailleurs.</summary>
+    public AdventurePartage? Partage { get; init; }
+
     public static AdventureDepot Parti { get; } = new(true, false, null);
 
     public static AdventureDepot APlusTard(string? raison = null) => new(false, false, raison);
