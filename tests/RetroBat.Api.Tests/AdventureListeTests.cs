@@ -194,4 +194,126 @@ public sealed class AdventureListeTests
         Assert.NotEmpty(png);
         File.WriteAllBytes(Path.Combine(dossier, "4-liste-des-aventures.png"), png);
     }
+
+    [Fact]
+    public void Sans_aventure_la_consigne_passe_au_centre_et_la_liste_reste_sinon()
+    {
+        var vide = new AventuresDuJeu("Europe", 4, []);
+        var (lignesVides, haut) = MultiplayerPanelService.LesAventures(vide, "Four Swords", 4, Texte);
+        Assert.Equal("HOLD A : START A NEW ADVENTURE (Europe, 4 seats)", MultiplayerPanelService.ConsigneAuCentre(vide, haut));
+        var t = new DateTime(2026, 11, 27, 20, 30, 0, DateTimeKind.Utc);
+        Assert.Equal(string.Empty, MultiplayerPanelService.ConsigneAuCentre(new AventuresDuJeu("Europe", 4, [new AventureLigne("a1", "Europe", 2, t, false, "x", ["a"])]), haut));
+        Assert.Equal(string.Empty, MultiplayerPanelService.ConsigneAuCentre(null, haut));
+        Assert.Equal(string.Empty, MultiplayerPanelService.ConsigneAuCentre(new AventuresDuJeu("", 4, null), haut));
+
+        var dossier = Path.Combine("E:" + Path.DirectorySeparatorChar, "claude_travail", "temp", "adventure", "captures_create");
+        Directory.CreateDirectory(dossier);
+        var style = EsMenuStyle.Lire(null);
+        var log = Microsoft.Extensions.Logging.Abstractions.NullLogger<LeaderboardOverlayService>.Instance;
+        var aides = new List<LeaderboardOverlayService.Aide> { new("dpad_leftright", "TAB") };
+        var avant = new LeaderboardOverlayService.ContenuMultiplayer(["INVITE", "ADVENTURE", "CREATE"], 2, true, string.Empty, haut, string.Empty, null,
+            lignesVides, 0, string.Empty, string.Empty, aides, Logo: AdventureCollection.Logo);
+        var apres = new LeaderboardOverlayService.ContenuMultiplayer(["INVITE", "ADVENTURE", "CREATE"], 2, true, string.Empty,
+            MultiplayerPanelService.InfoDuJeuAventure("Four Swords", "Europe", Texte), string.Empty, null,
+            [], -1, string.Empty, string.Empty, aides, Logo: AdventureCollection.Logo, Consigne: haut);
+        var pngAvant = LeaderboardOverlayService.ApercuMultiplayer(style, avant, "", "", "", log);
+        var pngApres = LeaderboardOverlayService.ApercuMultiplayer(style, apres, "", "", "", log);
+        Assert.NotEmpty(pngApres);
+        File.WriteAllBytes(Path.Combine(dossier, "avant.png"), pngAvant);
+        File.WriteAllBytes(Path.Combine(dossier, "apres.png"), pngApres);
+    }
+
+    [Fact]
+    public void A_maintenu_cree_sur_n_importe_quelle_ligne_et_A_court_ouvre_la_ligne()
+    {
+        var liste = MultiplayerPanelModel.Onglet.WaitingForPlayers;
+        Assert.True(MultiplayerPanelService.AMaintenuCree(true, liste));
+        Assert.False(MultiplayerPanelService.AMaintenuCree(false, liste));
+        Assert.False(MultiplayerPanelService.AMaintenuCree(true, MultiplayerPanelModel.Onglet.InviteFriends));
+        Assert.False(MultiplayerPanelService.AMaintenuCree(true, MultiplayerPanelModel.Onglet.WaitingForFriends));
+        // A court sur une ligne choisie ouvre cette ligne (effet du modele), A court sans ligne ne fait rien.
+        var m = new MultiplayerPanelModel();
+        m.Ouvrir();
+        m.ListeDAventures = true;
+        m.Gauche();
+        m.PoserLesLignes(2);
+        Assert.Equal(MultiplayerPanelModel.Effet.Rien, m.Valider());
+        m.Bas();
+        Assert.Equal(MultiplayerPanelModel.Effet.AgirSurLaLigne, m.Valider());
+    }
+
+    [Fact]
+    public void La_barre_du_bas_montre_la_touche_de_creation_sur_l_onglet_de_la_liste_seulement()
+    {
+        Assert.True(MultiplayerPanelService.AfficheLaTouchePourCreer(true, MultiplayerPanelModel.Onglet.WaitingForPlayers));
+        Assert.False(MultiplayerPanelService.AfficheLaTouchePourCreer(true, MultiplayerPanelModel.Onglet.WaitingForFriends));
+        Assert.False(MultiplayerPanelService.AfficheLaTouchePourCreer(true, MultiplayerPanelModel.Onglet.InviteFriends));
+        Assert.False(MultiplayerPanelService.AfficheLaTouchePourCreer(false, MultiplayerPanelModel.Onglet.WaitingForPlayers));
+    }
+
+    [Fact]
+    public void Le_panneau_s_ouvre_sur_la_liste_sans_salle_sur_la_salle_avec_et_pas_du_tout_sans_rien()
+    {
+        Assert.Equal(MultiplayerPanelModel.Onglet.WaitingForPlayers, MultiplayerPanelService.OngletDEntreeAventure(false));
+        Assert.Equal(MultiplayerPanelModel.Onglet.WaitingForFriends, MultiplayerPanelService.OngletDEntreeAventure(true));
+        var vide = new AventuresDuJeu("Europe", 4, []);
+        Assert.True(MultiplayerPanelService.PeutOuvrirLePanneauAventure(vide, false, false));
+        Assert.True(MultiplayerPanelService.PeutOuvrirLePanneauAventure(new AventuresDuJeu("", 4, null), true, false));
+        Assert.True(MultiplayerPanelService.PeutOuvrirLePanneauAventure(null, false, true));
+        Assert.False(MultiplayerPanelService.PeutOuvrirLePanneauAventure(new AventuresDuJeu("", 4, null), false, false));
+        Assert.False(MultiplayerPanelService.PeutOuvrirLePanneauAventure(null, false, false));
+    }
+
+    [Fact]
+    public void L_onglet_ADVENTURE_est_absent_sans_salle_et_la_navigation_le_saute()
+    {
+        Assert.True(MultiplayerPanelService.OngletDeSalleAbsent(false, false, null));
+        Assert.False(MultiplayerPanelService.OngletDeSalleAbsent(true, false, null));
+        Assert.False(MultiplayerPanelService.OngletDeSalleAbsent(false, true, null));
+        Assert.False(MultiplayerPanelService.OngletDeSalleAbsent(false, false, "adventure_started"));
+
+        var m = new MultiplayerPanelModel { OngletDeSalleCache = true };
+        m.Ouvrir();
+        m.Gauche();   // entre sur la liste (derniere)
+        Assert.Equal(MultiplayerPanelModel.Onglet.WaitingForPlayers, m.OngletCourant);
+        Assert.Equal(1, m.IndexAffiche);   // deux onglets affiches : INVITE, liste
+        m.Gauche();
+        Assert.Equal(MultiplayerPanelModel.Onglet.InviteFriends, m.OngletCourant);
+        Assert.Equal(0, m.IndexAffiche);
+        m.Droite();
+        Assert.Equal(MultiplayerPanelModel.Onglet.WaitingForPlayers, m.OngletCourant);   // saute WAITING FOR FRIENDS
+        Assert.Equal(MultiplayerPanelModel.Effet.Rien, new MultiplayerPanelModel { OngletDeSalleCache = true }.Gauche());
+
+        // Avec la salle, les trois onglets et l'index plein.
+        var avec = new MultiplayerPanelModel();
+        avec.Ouvrir();
+        avec.Gauche();
+        avec.Gauche();
+        Assert.Equal(MultiplayerPanelModel.Onglet.WaitingForFriends, avec.OngletCourant);
+        Assert.Equal(1, avec.IndexAffiche);
+        avec.Droite();
+        Assert.Equal(2, avec.IndexAffiche);
+    }
+
+    [Fact]
+    public void Le_Data_Pack_porte_la_touche_de_creation_et_aucun_ami_en_ligne()
+    {
+        var pack = Environment.GetEnvironmentVariable("NELFEPLAY_DATAPACK");
+        if (string.IsNullOrEmpty(pack) || !File.Exists(Path.Combine(pack, "locales", "interface-texts.json")))
+        {
+            return;
+        }
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(pack, "locales", "interface-texts.json")));
+        foreach (var langue in new[] { "en", "en_gb", "fr" })
+        {
+            var textes = doc.RootElement.GetProperty(langue);
+            if (!textes.TryGetProperty("adventure.help.create", out _))
+            {
+                return;   // Data Pack de la 1.9.239 sans ces textes : les replis du code servent
+            }
+
+            Assert.True(textes.TryGetProperty("multiplayer.friends.none", out var v) && v.GetString()!.Length > 0, langue);
+        }
+    }
 }

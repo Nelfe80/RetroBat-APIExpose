@@ -73,6 +73,15 @@ public sealed class MultiplayerPanelModel
 
     public int IndexOnglet => _onglet;
 
+    /// <summary>
+    /// ADVENTURE (04/12) : sans salle ni offre, l'onglet ADVENTURE (WaitingForFriends) est retire de la barre : jamais un onglet vide. Pose par le
+    /// service a chaque composition ; la navigation le saute et l'index affiche se decale d'autant.
+    /// </summary>
+    public bool OngletDeSalleCache { get; set; }
+
+    /// <summary>L'index de l'onglet courant dans la barre telle qu'elle s'affiche (l'onglet de salle cache ne compte pas).</summary>
+    public int IndexAffiche => OngletDeSalleCache && _onglet > IndexDe(Onglet.WaitingForFriends) ? _onglet - 1 : _onglet;
+
     public int Ligne => _ligne;
 
     /// <summary>S'ouvre a cote du menu d'ES, sur WAITING FOR PLAYERS… : l'appui long vient de placer le joueur.</summary>
@@ -149,8 +158,8 @@ public sealed class MultiplayerPanelModel
                 _onglet = _porte;
                 _ligne = -1;
                 return Effet.PrendreLeFocus;
-            case Foyer.Panneau when _onglet > 0:
-                _onglet--;
+            case Foyer.Panneau when _onglet > (OngletDeSalleCache && _onglet - 1 == IndexDe(Onglet.WaitingForFriends) ? 1 : 0):
+                _onglet -= OngletDeSalleCache && _onglet - 1 == IndexDe(Onglet.WaitingForFriends) ? 2 : 1;
                 _ligne = -1;
                 return Effet.ChargerLOnglet;
             default:
@@ -171,7 +180,7 @@ public sealed class MultiplayerPanelModel
             return Effet.RendreLeFocus;
         }
 
-        _onglet++;
+        _onglet += OngletDeSalleCache && _onglet + 1 == IndexDe(Onglet.WaitingForFriends) ? 2 : 1;
         _ligne = -1;
         return Effet.ChargerLOnglet;
     }

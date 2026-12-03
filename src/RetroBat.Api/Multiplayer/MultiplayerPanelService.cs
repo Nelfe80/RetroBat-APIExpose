@@ -101,6 +101,7 @@ public sealed partial class MultiplayerPanelService
     /// <summary>Les planches et les portraits deja demandes : une demande par fichier manquant, pas une par dessin.</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _demandes = new(StringComparer.Ordinal);
     private IReadOnlyList<MultiplayerAmi> _amis = [];
+    private bool _amisLus;
     private readonly SemaphoreSlim _telechargementsDePortraits = new(2, 2);
 
     private static string DossierDuCatalogue => Path.Combine(RetroBat.Domain.Paths.RetroBatPaths.PluginRoot, "resources", "multiplayer");
@@ -518,11 +519,45 @@ public sealed partial class MultiplayerPanelService
             return true;
         }
 
+        // ADVENTURE (04/12) : jamais un panneau vide. On lit d'abord les aventures (3 s au plus) : sans salle, sans offre et sans moyen d'en creer
+        // (site injoignable), le panneau ne s'ouvre pas ; le refus se dit par la carte passagere du haut.
+        if (_session.EstUneAventure(jeu) && _session.AventuresDuJeu is { } lireLesAventures)
+        {
+            RetroBat.Api.Adventure.AventuresDuJeu? lues = null;
+            var lecture = lireLesAventures(jeu, ct);
+            try
+            {
+                if (await Task.WhenAny(lecture, Task.Delay(TimeSpan.FromSeconds(3), ct)).ConfigureAwait(false) == lecture)
+                {
+                    lues = await lecture.ConfigureAwait(false);
+                    lock (_verrou) _aventures = new AventuresDuJeuEtat(jeu.Game.Id, lues);
+                }
+                else
+                {
+                    lues = new RetroBat.Api.Adventure.AventuresDuJeu(string.Empty, 2, []);   // lent : on ouvre, la liste arrivera
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
+            {
+                _journal.LogDebug(ex, "ADVENTURE : aventures du jeu non lues a l'ouverture");
+            }
+
+            var avecSalle = _session.Etat.Rooms.Any(room => room.Game == jeu.Game.Id && room.State != "finished");
+            var avecOffre = OffreDEntreeAventure(_session.Etat.Invitations, jeu.Game.Id, lues, avecSalle, Texte, PossedeLeContenu) is not null;
+            if (!PeutOuvrirLePanneauAventure(lues, avecSalle, avecOffre))
+            {
+                _journal.LogInformation("ADVENTURE : {Jeu} sans salle, sans offre et sans liste (site muet) : le panneau ne s'ouvre pas", jeu.Game.Id);
+                Signaler(Texte("adventure.new.offline", "ADVENTURES UNAVAILABLE (OFFLINE)"));
+                return false;
+            }
+        }
+
         lock (_verrou)
         {
             _jeuOuvert = jeu;
             _refus = null;
             _amis = [];
+            _amisLus = false;
             _glypheValider = glypheValider.Length > 0 ? glypheValider : _glypheValider;
             _glypheAnnuler = glypheAnnuler.Length > 0 ? glypheAnnuler : _glypheAnnuler;
             _glypheX = glypheX.Length > 0 ? glypheX : _glypheX;
@@ -1244,9 +1279,11 @@ public sealed partial class MultiplayerPanelService
             // On entre par l'onglet de la gameroom ou l'on attend : WAITING FOR FRIENDS pour une gameroom d'amis (28/10).
             if (sens == "left" && _modele.Etat == MultiplayerPanelModel.Foyer.MenuEs)
             {
-                _modele.PoserLaPorte(RoomDuJeu() is { EntreAmis: true }
-                    ? MultiplayerPanelModel.Onglet.WaitingForFriends
-                    : MultiplayerPanelModel.Onglet.WaitingForPlayers);
+                _modele.PoserLaPorte(_jeu is { } aventureDeLaPorte && _session.EstUneAventure(aventureDeLaPorte)
+                    ? OngletDEntreeAventure(RoomDuJeu() is not null)
+                    : RoomDuJeu() is { EntreAmis: true }
+                        ? MultiplayerPanelModel.Onglet.WaitingForFriends
+                        : MultiplayerPanelModel.Onglet.WaitingForPlayers);
             }
 
             effet = sens switch
@@ -1317,9 +1354,10 @@ public sealed partial class MultiplayerPanelService
 
             // NELFEPLAY ADVENTURE : A maintenu sur l'onglet « nouvelle aventure » en commence une (jamais au simple passage : on ne cree pas
             // une aventure en parcourant les onglets).
-            // Sur une LIGNE de la liste, A choisit cette aventure (court ou long) ; l'appui long sur la ligne du haut (aucune ligne) en commence une.
-            if (maintenu && _mode == Mode.Panneau && _jeu is { } pourAventure && _session.EstUneAventure(pourAventure)
-                && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForPlayers && _modele.Ligne < 0)
+            // 04/12 : A MAINTENU en commence une, QUELLE QUE SOIT la ligne choisie (la barre du bas le dit) ; A court sur une ligne l'ouvre.
+            // L'invitation qui attend passe avant (plus haut).
+            if (_mode == Mode.Panneau && _jeu is { } pourAventure && _session.EstUneAventure(pourAventure)
+                && AMaintenuCree(maintenu, _modele.OngletCourant))
             {
                 _ = Task.Run(() => NouvelleAventureAsync(pourAventure));
                 return;
@@ -1613,6 +1651,7 @@ public sealed partial class MultiplayerPanelService
         lock (_verrou)
         {
             _amis = amis;
+            _amisLus = true;
         }
 
         Rafraichir();
@@ -1956,6 +1995,30 @@ public sealed partial class MultiplayerPanelService
         return (lignes, ligneDuHaut);
     }
 
+    /// <summary>Pur : l'onglet ADVENTURE (la salle) est retire quand il n'y a ni salle ni offre, sauf juste apres une aventure commencee ou choisie (la salle arrive).</summary>
+    internal static bool OngletDeSalleAbsent(bool salle, bool offre, string? refus)
+        => !salle && !offre && refus is not ("adventure_started" or "adventure_selected");
+
+    /// <summary>Pur : A maintenu sur l'onglet de la liste d'un jeu d'Adventure commence une aventure, sur n'importe quelle ligne.</summary>
+    internal static bool AMaintenuCree(bool maintenu, MultiplayerPanelModel.Onglet onglet)
+        => maintenu && onglet == MultiplayerPanelModel.Onglet.WaitingForPlayers;
+
+    /// <summary>Pur : la barre du bas porte « HOLD A : NEW ADVENTURE » sur l'onglet de la liste d'un jeu d'Adventure, et seulement la.</summary>
+    internal static bool AfficheLaTouchePourCreer(bool listeDAventures, MultiplayerPanelModel.Onglet onglet)
+        => listeDAventures && onglet == MultiplayerPanelModel.Onglet.WaitingForPlayers;
+
+    /// <summary>Pur : le panneau d'un jeu d'Adventure s'ouvre s'il y a une salle ou une offre a rejoindre, ou si l'on peut creer (le site a repondu).</summary>
+    internal static bool PeutOuvrirLePanneauAventure(RetroBat.Api.Adventure.AventuresDuJeu? lu, bool salle, bool offre)
+        => salle || offre || lu?.Lignes is not null;
+
+    /// <summary>Pur : l'onglet ou l'on entre (◄) pour un jeu d'Adventure : la salle de l'aventure si elle existe, sinon la liste (CREATE ou MY ADVENTURES), jamais un onglet vide.</summary>
+    internal static MultiplayerPanelModel.Onglet OngletDEntreeAventure(bool salle)
+        => salle ? MultiplayerPanelModel.Onglet.WaitingForFriends : MultiplayerPanelModel.Onglet.WaitingForPlayers;
+
+    /// <summary>Pur : la consigne a poser AU CENTRE de l'onglet CREATE (le joueur n'a aucune aventure pour ce jeu), vide sinon (liste, chargement, hors ligne).</summary>
+    internal static string ConsigneAuCentre(RetroBat.Api.Adventure.AventuresDuJeu? etat, string ligneDuHaut)
+        => etat?.Lignes is { Count: 0 } ? ligneDuHaut : string.Empty;
+
     /// <summary>Le texte d'un refus : propre a Adventure pour un jeu de la collection Adventure (jamais un texte MULTIPLAYER), celui de MULTIPLAYER sinon.</summary>
     internal static string TexteDuRefus(string refus, bool aventure, Func<string, string> T, Func<string, string, string> texte)
     {
@@ -1997,6 +2060,13 @@ public sealed partial class MultiplayerPanelService
         var estAventure = jeu is not null && _session.EstUneAventure(jeu);
         var nouvelle = estAventure && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForPlayers;
         _modele.ListeDAventures = estAventure;
+        // L'onglet ADVENTURE (la salle) n'existe que s'il y a une salle, une offre d'entree, ou une aventure qui vient de s'ouvrir ; sinon il est retire.
+        _modele.OngletDeSalleCache = estAventure && OngletDeSalleAbsent(RoomDuJeu() is not null, OffreCourante() is not null, _refus);
+        if (_modele.OngletDeSalleCache && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForFriends)
+        {
+            _modele.PlacerSurLOnglet(MultiplayerPanelModel.Onglet.WaitingForPlayers);
+            nouvelle = true;
+        }
         IReadOnlyList<LeaderboardOverlayService.JoueurMultiplayer> lignes = surUneSalle
             ? LesPlaces(room, max, T)
             : Invitables().Select(ami => Ami(ami, T)).ToList();
@@ -2008,9 +2078,24 @@ public sealed partial class MultiplayerPanelService
         }
 
         string? infoDeLaNouvelle = null;
+        var consigne = string.Empty;
+        // INVITE sans ami : le texte au centre (jamais rien). « LOADING » tant que la liste n'est pas lue ; le site muet ne se distingue pas d'une liste vide.
+        if (!surUneSalle && lignes.Count == 0)
+        {
+            consigne = _amisLus ? Texte("multiplayer.friends.none", "No friends online") : Texte("adventure.new.loading", "LOADING...");
+        }
+
         if (nouvelle)
         {
             (lignes, infoDeLaNouvelle) = LesAventures(jeu!, T);
+            // Aucune aventure : la consigne passe AU CENTRE, en gros, a la place de la carte « NO ADVENTURE YET » ; le bandeau du haut dit le jeu.
+            var contenuLu = _aventures is { } vuesNeuves && vuesNeuves.Jeu == jeu!.Game.Id ? vuesNeuves.Contenu : null;
+            consigne = ConsigneAuCentre(contenuLu, infoDeLaNouvelle);
+            if (consigne.Length > 0)
+            {
+                lignes = [];
+                infoDeLaNouvelle = InfoDuJeuAventure(jeu!.Game.Name, contenuLu!.Version, Texte);
+            }
             // Les lignes de « chargement », « hors ligne » et « aucune aventure » ne se choisissent pas.
             _modele.PoserLesLignes(_aventures is { } lues && lues.Jeu == jeu!.Game.Id ? lues.Contenu.Lignes?.Count ?? 0 : 0);
         }
@@ -2032,12 +2117,12 @@ public sealed partial class MultiplayerPanelService
 
         return new LeaderboardOverlayService.ContenuMultiplayer(
             jeu is not null && _session.EstUneAventure(jeu)
-                // ADVENTURE : « reprendre » est la salle de l'aventure, « nouvelle » en commence une autre (A maintenu).
-                ? [MultiplayerPanelModel.Titre(MultiplayerPanelModel.Onglet.InviteFriends), T("adventure.tab.resume"),
+                // ADVENTURE : « reprendre » est la salle de l'aventure (retiree sans salle), « nouvelle » en commence une autre (A maintenu).
+                ? [MultiplayerPanelModel.Titre(MultiplayerPanelModel.Onglet.InviteFriends), .. _modele.OngletDeSalleCache ? Array.Empty<string>() : [T("adventure.tab.resume")],
                     // v2.2 : l'onglet de la liste s'appelle « MES AVENTURES » des que le joueur en a une, « CREER » sinon (A maintenu en cree une).
                     _aventures is { } vuesDesOnglets && vuesDesOnglets.Jeu == jeu!.Game.Id && vuesDesOnglets.Contenu.Lignes is { Count: > 0 } ? T("adventure.tab.list") : T("adventure.tab.create")]
                 : MultiplayerPanelModel.Onglets.Select(MultiplayerPanelModel.Titre).ToList(),
-            _modele.IndexOnglet,
+            _modele.IndexAffiche,
             _modele.Etat == MultiplayerPanelModel.Foyer.Panneau,
             nouvelle || estAventure ? string.Empty : classique ? T("multiplayer.badge.classic") : string.Empty,
             infoDeLaNouvelle ?? (estAventure ? InfoDuJeuAventure(
@@ -2065,7 +2150,8 @@ public sealed partial class MultiplayerPanelService
                 .ToList(),
             TitreDeMaSelection: estAventure ? Texte("adventure.selection", "YOUR ADVENTURES") : T("multiplayer.selection"),
             // Un jeu vu depuis la collection ADVENTURE (ou la seance d'une aventure) porte le logo d'ADVENTURE, pas celui de MULTIPLAYER.
-            Logo: jeu is not null && _session.EstUneAventure(jeu) ? RetroBat.Api.Adventure.AdventureCollection.Logo : null);
+            Logo: jeu is not null && _session.EstUneAventure(jeu) ? RetroBat.Api.Adventure.AdventureCollection.Logo : null,
+            Consigne: consigne);
     }
 
     /// <summary>
@@ -2866,6 +2952,11 @@ public sealed partial class MultiplayerPanelService
                 aides.Add(new("dpad_updown", T("multiplayer.help.choose")));
                 aides.Add(new(_glypheValider, Texte("adventure.help.select", "select")));
                 aides.Add(new("x", Texte("adventure.duplicate", "DUPLICATE")));
+            }
+
+            if (AfficheLaTouchePourCreer(_modele.ListeDAventures, _modele.OngletCourant))
+            {
+                aides.Add(new(_glypheValider, Texte("adventure.help.create", "HOLD A : NEW ADVENTURE")));
             }
         }
         else if (_modele.OngletCourant is MultiplayerPanelModel.Onglet.WaitingForPlayers or MultiplayerPanelModel.Onglet.WaitingForFriends
