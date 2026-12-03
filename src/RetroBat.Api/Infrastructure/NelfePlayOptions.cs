@@ -49,11 +49,12 @@ public sealed class NelfePlayOptions
     public bool ShowChallengesCollection { get; set; } = true;
 
     /// <summary>
-    /// LOT 2b (02/12/2026, decision du user) : toute partie World Scoring et tout defi se lancent en HOTE netplay avec
-    /// spectateurs autorises (cle d'ES <c>global.apiexpose.netplay.host_auto</c>, ALLUMEE D'OFFICE). Eteinte, plus aucun
-    /// hebergement automatique : les lancements redeviennent ceux d'avant. Ne touche ni « Diffuser en live » ni le defi LIVE.
+    /// LOT 2b (02/12/2026) : toute partie World Scoring et tout defi se lancent en HOTE netplay avec spectateurs autorises
+    /// quand le JOUEUR a allume l'option (cle d'ES <c>global.apiexpose.netplay.host_auto</c>, SPECTATE MY GAMES). ETEINTE D'OFFICE
+    /// depuis la 1.9.239 (decision du user, 03/12) : FBNeo coupe ses hiscores des qu'il voit un etat de netplay. Eteinte, les
+    /// lancements sont ceux d'avant. Ne touche ni « Diffuser en live » ni le defi LIVE.
     /// </summary>
-    public bool HostAuto { get; set; } = true;
+    public bool HostAuto { get; set; } = false;
 
     /// <summary>Releve d'audience : ce qui est joue et combien de temps, jamais par qui.</summary>
     public bool PlayReportingEnabled { get; set; } = true;

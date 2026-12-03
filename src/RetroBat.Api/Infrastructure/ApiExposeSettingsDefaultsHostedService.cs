@@ -319,7 +319,7 @@ public sealed class ApiExposeSettingsDefaultsHostedService : IHostedService
             ("global.apiexpose.nelfeplay.show_adventure_collection", ToEsBool(options.NelfePlay.ShowAdventureCollection)),
             // Comme MULTIPLAYER : visible par defaut, posee seulement si le joueur n'a jamais touche l'option.
             ("global.apiexpose.nelfeplay.show_challenges_collection", ToEsBool(options.NelfePlay.ShowChallengesCollection)),
-            // Lot 2b (02/12) : parties World Scoring et defis en hote netplay, spectateurs autorises. Allume d'office (decision du user).
+            // Lot 2b (02/12) : parties World Scoring et defis en hote netplay, spectateurs autorises. ETEINT par defaut (03/12, decision du user : FBNeo coupe ses hiscores sous netplay).
             ("global.apiexpose.netplay.host_auto", ToEsBool(options.NelfePlay.HostAuto))
         };
 

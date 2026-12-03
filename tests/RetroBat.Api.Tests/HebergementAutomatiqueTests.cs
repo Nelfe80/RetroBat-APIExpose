@@ -143,11 +143,23 @@ public sealed class HebergementAutomatiqueTests
     // ─────────────────────────────── l'option d'ES ───────────────────────────────
 
     [Fact]
-    public void L_option_est_allumee_d_office_et_connue_de_la_synchronisation_d_es()
+    public void L_option_est_eteinte_d_office_et_connue_de_la_synchronisation_d_es()
     {
-        Assert.True(new ApiExposeOptions().NelfePlay.HostAuto);
-        // une cle d'ES vide (switchauto) vaut la valeur d'usine : allumee
-        Assert.True(ApiExposeAppsettingsSyncService.TryGetShippedBoolDefault("global.apiexpose.netplay.host_auto", out var usine) && usine);
+        Assert.False(new ApiExposeOptions().NelfePlay.HostAuto);
+        // une cle d'ES vide (switchauto) vaut la valeur d'usine : eteinte
+        Assert.True(ApiExposeAppsettingsSyncService.TryGetShippedBoolDefault("global.apiexpose.netplay.host_auto", out var usine) && !usine);
+    }
+
+    [Theory]
+    [InlineData("fbneo")]
+    [InlineData("fceumm")]
+    [InlineData("genesis_plus_gx")]
+    [InlineData("snes9x")]
+    [InlineData("mgba")]
+    public void Option_allumee_par_le_joueur_heberge_pour_tous_les_coeurs_et_eteinte_jamais(string coeur)
+    {
+        Assert.Equal(Raison.Oui, Decider(new Entree(true, "defi", "libretro", coeur, false, true)));
+        Assert.Equal(Raison.OptionEteinte, Decider(new Entree(false, "defi", "libretro", coeur, false, true)));
     }
 
     // ─────────────────────────────── remise en etat d'es_settings.cfg ───────────────────────────────

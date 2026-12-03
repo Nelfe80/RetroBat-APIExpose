@@ -22,6 +22,10 @@ public static class ReglagesPosesUneFois
         // Panel.state sur /ws : le panneau de MarqueeManager en depend (support du 18/11 : sans, il retombe sur l'aspect simple)
         new("global.apiexpose.migrations.cpo_websocket_push_allume_1118",
             "global.apiexpose.datas_theme_expose.cpo.websocket_push.enabled", "1"),
+        // Hote netplay d'office (03/12) : la 1.9.237 a ECRIT « 1 » chez tous ; FBNeo coupe ses hiscores sous netplay. Remis a OFF
+        // une fois ; le joueur qui rallume ensuite l'option la garde (la marque n'est jamais effacee).
+        new("global.apiexpose.migrations.host_auto_eteint_1203",
+            "global.apiexpose.netplay.host_auto", "0"),
     ];
 
     /// <summary>Celles qui n'ont pas encore eu lieu d'apres les reglages d'ES. Pur.</summary>

@@ -30,9 +30,9 @@ public sealed class ReglagesPosesUneFoisTests
     {
         var racine = new XElement("config", new XElement("string", new XAttribute("name", Cle), new XAttribute("value", "0")));
         var faites = ReglagesPosesUneFois.Appliquer(racine);
-        Assert.Single(faites);
+        var poussee = Assert.Single(faites, m => m.Cle == Cle);
         Assert.Equal("1", Valeur(racine, Cle));
-        Assert.Equal("1", Valeur(racine, faites[0].Marqueur));
+        Assert.Equal("1", Valeur(racine, poussee.Marqueur));
 
         // le joueur la recoupe : la migration ne revient pas
         racine.Elements().First(e => (string?)e.Attribute("name") == Cle).SetAttributeValue("value", "0");
@@ -44,7 +44,7 @@ public sealed class ReglagesPosesUneFoisTests
     public void La_migration_cree_la_cle_absente_et_ne_touche_que_des_cles_apiexpose()
     {
         var racine = new XElement("config", new XElement("string", new XAttribute("name", "ShowFPS"), new XAttribute("value", "0")));
-        Assert.Single(ReglagesPosesUneFois.Appliquer(racine));
+        Assert.Single(ReglagesPosesUneFois.Appliquer(racine), m => m.Cle == Cle);
         Assert.Equal("1", Valeur(racine, Cle));
         Assert.Equal("0", Valeur(racine, "ShowFPS"));
         Assert.All(ReglagesPosesUneFois.Liste, m =>
@@ -68,9 +68,8 @@ public sealed class ReglagesPosesUneFoisTests
         };
 
         service.StartAsync(CancellationToken.None).GetAwaiter().GetResult();
-        Assert.Single(ecritures);
-        Assert.Equal(Cle, ecritures[0].Key);
-        Assert.Equal("1", ecritures[0].NewValue);
+        var poussee = Assert.Single(ecritures, c => c.Key == Cle);
+        Assert.Equal("1", poussee.NewValue);
         Assert.Equal("1", store.Valeur(Cle));
         Assert.Equal("1", store.Valeur("global.apiexpose.challenge.share_live_deck"));
 
@@ -98,8 +97,48 @@ public sealed class ReglagesPosesUneFoisTests
             EcrireAppsettings = _ => throw new IOException("verrouille"),
         };
         service.StartAsync(CancellationToken.None).GetAwaiter().GetResult();
-        Assert.Null(store.Valeur(ReglagesPosesUneFois.Liste[0].Marqueur));
+        Assert.All(ReglagesPosesUneFois.Liste, m => Assert.Null(store.Valeur(m.Marqueur)));
         Assert.Equal("0", store.Valeur(Cle));
+    }
+
+    private const string CleHote = "global.apiexpose.netplay.host_auto";
+
+    [Fact]
+    public void L_hote_d_office_est_eteint_par_defaut_et_la_cle_absente_se_pose_a_zero()
+    {
+        Assert.False(new ApiExposeOptions().NelfePlay.HostAuto);
+        Assert.True(ApiExposeAppsettingsSyncService.TryGetShippedBoolDefault(CleHote, out var usine) && !usine);
+        var store = new FauxReglages();
+        new ApiExposeSettingsDefaultsHostedService(new Moniteur(new ApiExposeOptions()), store)
+        {
+            EcrireAppsettings = c => c.Count,
+        }.StartAsync(CancellationToken.None).GetAwaiter().GetResult();
+        Assert.Equal("0", store.Valeur(CleHote));
+    }
+
+    [Fact]
+    public void La_valeur_ecrite_par_la_1_9_237_est_remise_a_zero_une_seule_fois_puis_le_choix_du_joueur_est_garde()
+    {
+        var store = new FauxReglages();
+        store.Poser(CleHote, "1"); // posee d'office par la 1.9.237
+        var options = new ApiExposeOptions { NelfePlay = { HostAuto = true } }; // appsettings de la 1.9.237
+        var ecritures = new List<ApiExposeSettingChange>();
+        ApiExposeSettingsDefaultsHostedService Service() => new(new Moniteur(options), store)
+        {
+            EcrireAppsettings = c => { ecritures.AddRange(c); return c.Count; },
+        };
+        Service().StartAsync(CancellationToken.None).GetAwaiter().GetResult();
+        var remise = Assert.Single(ecritures, c => c.Key == CleHote);
+        Assert.Equal("0", remise.NewValue);
+        Assert.Equal("0", store.Valeur(CleHote));
+
+        // le joueur allume l'option (menu d'ES, puis appsettings par la synchronisation) : redemarrage, rien n'est rejoue
+        store.Changer(CleHote, "1");
+        options.NelfePlay.HostAuto = true;
+        ecritures.Clear();
+        Service().StartAsync(CancellationToken.None).GetAwaiter().GetResult();
+        Assert.DoesNotContain(ecritures, c => c.Key == CleHote);
+        Assert.Equal("1", store.Valeur(CleHote));
     }
 
     private static string? Valeur(XElement racine, string cle)
