@@ -17,7 +17,11 @@ public sealed record AdventureSauvegarde(
     long DureeDejaJouee,
     Func<IReadOnlyList<AdventurePlace>> Places,
     int? BaseSeq = null,
-    string? SessionId = null);
+    string? SessionId = null,
+    string? Branche = null,
+    string? Parente = null,
+    bool Local = false,
+    bool Invite = false);
 
 /// <summary>
 /// SAUVER, chez l'hote seul : l'etat lie (commande reseau de RetroArch dans l'emplacement reserve a l'aventure), la sauvegarde du
@@ -37,6 +41,13 @@ public sealed class AdventureSauveur
     private readonly Func<DateTime> _maintenant;
     private readonly DateTime _debut;
     private readonly TimeSpan _attenteDeLEtat;
+    private string? _derniereId;
+
+    /// <summary>
+    /// SAVE_STATE est une commande UDP qui se PERD parfois sans erreur (banc du lot H : 3 fois sur 5 chez l'hote). On verifie que le fichier paraît
+    /// dans la moitie du delai (2 s par defaut), sinon on renvoie, 3 envois au plus : jamais « sauve » sur un envoi sans preuve.
+    /// </summary>
+    internal const int EnvoisMax = 3;
 
     public AdventureSauveur(ICommandesRetroArch commandes, AdventureStockage stockage, AdventureFileDEnvoi file, AdventureSauvegarde seance,
         Func<DateTime>? maintenant = null, TimeSpan? attenteDeLEtat = null)
@@ -58,7 +69,11 @@ public sealed class AdventureSauveur
     public string? EmpreinteVueDeLaCartouche { get; private set; }
 
     /// <summary>Le fichier de sauvegarde de la cartouche de l'aventure.</summary>
-    public string CheminDeLaCartouche => Path.Combine(_stockage.DossierDesSauvegardes(_seance.Aventure), _seance.FichierDeLaCartouche);
+    /// <remarks>
+    /// Chez un INVITE netplay, RetroArch range le <c>.srm</c> dans <c>&lt;savefile_directory&gt;\.netplay\</c> (prouve au banc du lot H) : c'est la qu'on le lit.
+    /// </remarks>
+    public string CheminDeLaCartouche => Path.Combine(_seance.Invite
+        ? _stockage.DossierNetplayDesSauvegardes(_seance.Aventure) : _stockage.DossierDesSauvegardes(_seance.Aventure), _seance.FichierDeLaCartouche);
 
     /// <summary>Un jeu a mot de passe n'a pas de fichier de cartouche : la version n'en porte pas.</summary>
     private bool SansCartouche => _seance.FichierDeLaCartouche.Length == 0;
@@ -134,8 +149,13 @@ public sealed class AdventureSauveur
         var fichier = Path.Combine(dossier, _seance.NomDeLaRom + ".state");
         var avant = File.Exists(fichier) ? File.GetLastWriteTimeUtc(fichier) : DateTime.MinValue;
         var debutDeLaDemande = DateTime.UtcNow.AddSeconds(-1);
-        await _commandes.EnvoyerAsync("SAVE_STATE", ct).ConfigureAwait(false);
-        var etat = await AttendreUnFichierAsync(fichier, avant > debutDeLaDemande ? avant : debutDeLaDemande, ct).ConfigureAwait(false);
+        byte[]? etat = null;
+        for (var envoi = 0; envoi < EnvoisMax && etat is null; envoi++)
+        {
+            await _commandes.EnvoyerAsync("SAVE_STATE", ct).ConfigureAwait(false);
+            etat = await AttendreUnFichierAsync(fichier, avant > debutDeLaDemande ? avant : debutDeLaDemande, ct, _attenteDeLEtat / 2).ConfigureAwait(false);
+        }
+
         if (etat is null)
         {
             return null;
@@ -188,12 +208,23 @@ public sealed class AdventureSauveur
     /// </summary>
     public AdventureVersion GarderUnGroupe(string raison, byte[] groupe) => Garder(raison, groupe, null, null);
 
-    private AdventureVersion Garder(string raison, byte[] etat, byte[]? cartouche, byte[]? capture)
+    /// <summary>
+    /// Le fichier de groupe que le COEUR a depose chez un invite (Diablo, nelfeplay.6 : meme fichier, meme empreinte chez tous) : garde en copie
+    /// locale (<c>received</c>), jamais depose au registre (seul l'hote le fait). Son identite est rattachee au registre par l'empreinte, a l'inventaire.
+    /// </summary>
+    public AdventureVersion GarderUnGroupeRecu(byte[] groupe, string raison = AdventureRaisons.Reguliere) => Garder(raison, groupe, null, null, "received");
+
+    private AdventureVersion Garder(string raison, byte[] etat, byte[]? cartouche, byte[]? capture, string? source = null)
     {
         var maintenant = _maintenant();
         var version = new AdventureVersion
         {
             Id = AdventureStockage.NouvelIdentifiant(),
+            BranchId = _seance.Branche,
+            // La premiere version d'une seance part de la version reprise ; les suivantes, de la precedente (la chaine de la branche).
+            ParentVersionId = _derniereId ?? _seance.Parente,
+            Copy = _seance.Local ? "local" : null,
+            Source = source ?? (_seance.Invite ? "twin" : "made"),
             BaseSeq = _seance.BaseSeq,
             SessionId = _seance.SessionId,
             Adventure = _seance.Aventure,
@@ -208,15 +239,21 @@ public sealed class AdventureSauveur
             CreatedUtc = maintenant,
         };
         _stockage.GarderVersion(version);
-        _file.Ajouter(version);
+        // Un invite ne depose jamais au registre (seul l'hote le fait) : sa copie reste chez lui, declaree par l'inventaire.
+        if (!_seance.Invite)
+        {
+            _file.Ajouter(version);
+            _derniereId = version.Id;
+        }
+
         DerniereSauvegarde = maintenant;
         EmpreinteVueDeLaCartouche = cartouche is { Length: > 0 } ? AdventureStockage.Empreinte(cartouche) : EmpreinteVueDeLaCartouche;
         return version;
     }
 
-    private async Task<byte[]?> AttendreUnFichierAsync(string fichier, DateTime apres, CancellationToken ct)
+    private async Task<byte[]?> AttendreUnFichierAsync(string fichier, DateTime apres, CancellationToken ct, TimeSpan? delai = null)
     {
-        var limite = DateTime.UtcNow + _attenteDeLEtat;
+        var limite = DateTime.UtcNow + (delai ?? _attenteDeLEtat);
         while (DateTime.UtcNow < limite)
         {
             try

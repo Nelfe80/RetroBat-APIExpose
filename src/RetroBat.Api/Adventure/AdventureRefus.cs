@@ -39,6 +39,10 @@ public static class AdventureRefus
         ["locked"] = "The game is about to start",
         ["size_refused"] = "This number of players is not possible",
         ["session_running"] = "The game of this adventure is already running",
+        ["update_required"] = "Your cabinet must be updated to play this adventure",
+        ["branch_not_found"] = "This branch no longer exists",
+        ["version_not_found"] = "This save no longer exists",
+        ["storage_v2"] = "Your cabinet must be updated to play this adventure",
         ["other"] = "Could not start the adventure",
     };
 

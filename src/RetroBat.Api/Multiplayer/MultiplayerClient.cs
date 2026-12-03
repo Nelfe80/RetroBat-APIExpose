@@ -823,6 +823,26 @@ public sealed record MultiplayerAventure
 
     [JsonPropertyName("session")]
     public string? Session { get; init; }
+
+    /// <summary>
+    /// ADVENTURE v2.1 (03/12) : le stockage de l'aventure (1 : comme la 1.9.237 ; 2 : copies locales et relais), le PLAN que le site calcule quand la
+    /// salle est complete (branche, version retenue, hote, places, notice), la barriere de preparation, ce que cette borne doit deposer au relais et ce
+    /// qui l'y attend. Un site d'avant ne rend rien de tout cela (tout reste null).
+    /// </summary>
+    [JsonPropertyName("storage")]
+    public int? Storage { get; init; }
+
+    [JsonPropertyName("plan")]
+    public RetroBat.Api.Adventure.AdventurePlan? Plan { get; init; }
+
+    [JsonPropertyName("prep")]
+    public RetroBat.Api.Adventure.AdventurePrep? Prep { get; init; }
+
+    [JsonPropertyName("relay_requests")]
+    public IReadOnlyList<RetroBat.Api.Adventure.AdventureDemandeDeDepot>? RelayRequests { get; init; }
+
+    [JsonPropertyName("relay")]
+    public IReadOnlyList<RetroBat.Api.Adventure.AdventureObjetAuRelais>? Relay { get; init; }
 }
 
 /// <summary>Les deux sortes de gameroom (28/10) : publique (FOR PLAYERS…) et d'amis (FOR FRIENDS).</summary>

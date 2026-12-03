@@ -86,6 +86,14 @@ public static class MultiplayerIdentiteDuJoueur
     public static string Contenu(string? poignee, string? pseudo)
         => "id=" + Identite(poignee, pseudo) + "\nname=" + NomDuHeros(pseudo) + "\n";
 
+    /// <summary>
+    /// <c>player.ini</c> d'une aventure en BRANCHES (nelfeplay.6, v2.1 §V3.3) : <c>id</c> et <c>name</c> comme ci-dessus, plus <c>seat</c> (la place stable du
+    /// joueur dans la branche), <c>takes_over</c> (le heros d'un absent qu'il reprend), <c>branch</c> et <c>parent_branch</c>. Sans plan definitif ou sans sa
+    /// place, rien de plus (le coeur retombe sur l'identite puis sur la place de salle). Pur.
+    /// </summary>
+    public static string Contenu(string? poignee, string? pseudo, RetroBat.Api.Adventure.AdventurePlan? plan)
+        => Contenu(poignee, pseudo) + RetroBat.Api.Adventure.AdventureDiabloBranches.LignesDeLaBranche(plan, poignee);
+
     /// <summary>Le chemin d'un fichier sous un dossier, ou null s'il en sortirait (le nom vient du Data Pack). Pur.</summary>
     internal static string? CheminSous(string dossier, string? relatif)
     {
@@ -117,7 +125,7 @@ public static class MultiplayerIdentiteDuJoueur
         {
             Directory.CreateDirectory(Path.GetDirectoryName(chemin)!);
             var temporaire = chemin + ".nelfeplay-tmp";
-            File.WriteAllText(temporaire, Contenu(moi?.Handle, moi?.Pseudo), new UTF8Encoding(false));
+            File.WriteAllText(temporaire, Contenu(moi?.Handle, moi?.Pseudo, room.Adventure?.Plan), new UTF8Encoding(false));
             File.Move(temporaire, chemin, overwrite: true);
             return chemin;
         }

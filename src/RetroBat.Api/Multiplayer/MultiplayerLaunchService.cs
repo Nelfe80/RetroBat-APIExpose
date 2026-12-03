@@ -1055,6 +1055,13 @@ public sealed class MultiplayerLaunchService : IHostedService
             }
 
             jeu = MultiplayerOrdreNetplay.PourLaRoom(jeu, room);
+            // ADVENTURE v2.1 : l'invite garde lui aussi une copie locale (inventaire a l'entree, relais, suivi de sa sauvegarde) ; sans effet hors Adventure
+            // et pour une aventure en stockage 1.
+            if (Aventure is { } aventureInvite && aventureInvite.EstUneAventure(room))
+            {
+                await aventureInvite.PreparerInviteAsync(room, jeu, CancellationToken.None).ConfigureAwait(false);
+            }
+
             // La borne invitee joue la partie de l'hote : le rapporteur ne soumettra pas le score du P1 sous son nom.
             NetplayGuestService.NoterInviteMultiplayer(room.Launch.Seat);
             var pseudo = MultiplayerLaunchPlan.Pseudo(MonPseudo(room), Hex(2));
@@ -1066,6 +1073,7 @@ public sealed class MultiplayerLaunchService : IHostedService
                 return;
             }
 
+            Aventure?.DemarreeInvite(room, jeu);
             // NIVEAU NELFEPLAY : l'invite joue la meme partie que l'hote ; il guette les memes compteurs et rapporte la place
             // gagnante. Le resultat n'est valide, et la cote ne bouge, que si les deux concordent.
             using var guetInvite = new CancellationTokenSource();
@@ -1085,6 +1093,12 @@ public sealed class MultiplayerLaunchService : IHostedService
                 {
                     hoteParti = true;
                     _journal.LogInformation("MULTIPLAYER : l'hote de {Room} est parti, la partie se ferme", room.Room);
+                    // ADVENTURE v2.1 : la derniere copie locale de l'invite se prend avant de fermer le jeu.
+                    if (Aventure is { } avantFermeture)
+                    {
+                        await avantFermeture.AvantDeFermerInviteAsync(room).ConfigureAwait(false);
+                    }
+
                     await _panneau.FonduAuNoirAsync().ConfigureAwait(false);
                     await RetroArchInvite.FermerPourDeBonAsync().ConfigureAwait(false);
                 }, _journal));
@@ -1140,6 +1154,11 @@ public sealed class MultiplayerLaunchService : IHostedService
         {
             FinDuLancement(room.Room);
             await AttendreLaSortieAsync().ConfigureAwait(false);
+            if (Aventure is { } finInvite)
+            {
+                await finInvite.TermineeInviteAsync(room).ConfigureAwait(false);
+            }
+
             NoterLaPartie(room, dureeJouee);
             // Le decor des panneaux en jeu s'efface une fois la partie finie : il n'apparait pas parmi les decors d'ES.
             MultiplayerDecor.Effacer();

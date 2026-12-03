@@ -517,7 +517,22 @@ builder.Services.AddSingleton<RetroBat.Api.Adventure.AdventureCollection>(sp => 
 builder.Services.AddSingleton<Microsoft.Extensions.Hosting.IHostedService>(sp => sp.GetRequiredService<RetroBat.Api.Adventure.AdventureCollection>().Service);
 builder.Services.AddSingleton<RetroBat.Api.Adventure.AdventureStockage>(_ => new RetroBat.Api.Adventure.AdventureStockage());
 builder.Services.AddSingleton<RetroBat.Api.Adventure.AdventureFileDEnvoi>();
-builder.Services.AddSingleton<RetroBat.Api.Adventure.IAdventureSite, RetroBat.Api.Adventure.AdventureSiteClient>();
+// Les adresses de relais de SECOURS (v2.1 §V13) : la configuration (Adventure:RelaisDeSecours) prime, a defaut le Data Pack (relay_fallbacks) ; liste vide par defaut.
+builder.Services.AddSingleton<RetroBat.Api.Adventure.IAdventureSite>(sp =>
+{
+    var client = ActivatorUtilities.CreateInstance<RetroBat.Api.Adventure.AdventureSiteClient>(sp);
+    var configuration = sp.GetRequiredService<IConfiguration>();
+    var catalogue = sp.GetRequiredService<RetroBat.Api.Adventure.AdventureCatalogueStore>();
+    client.SecoursDeLaConfiguration = () => configuration.GetSection("Adventure:RelaisDeSecours").Get<string[]>() ?? [];
+    client.SecoursDuDataPack = () => catalogue.RelaisDeSecours();
+    return client;
+});
+// Le STOCKAGE LOCAL ET PARTAGE (v2.1, lot C) : inventaire des copies, relais, barriere de preparation, rotation, demandes d'envoi a l'absent.
+builder.Services.AddSingleton<RetroBat.Api.Adventure.AdventureStockageService>(sp => new RetroBat.Api.Adventure.AdventureStockageService(
+    sp.GetRequiredService<RetroBat.Api.Adventure.IAdventureSite>(), sp.GetRequiredService<RetroBat.Api.Adventure.AdventureStockage>(),
+    sp.GetRequiredService<RetroBat.Api.Adventure.AdventureFileDEnvoi>(), sp.GetRequiredService<RetroBat.Api.Adventure.AdventureCatalogueStore>(),
+    journal: sp.GetService<ILogger<RetroBat.Api.Adventure.AdventureStockageService>>()));
+builder.Services.AddHostedService(sp => sp.GetRequiredService<RetroBat.Api.Adventure.AdventureStockageService>());
 builder.Services.AddSingleton<RetroBat.Api.Adventure.AdventureSeanceService>(sp => new RetroBat.Api.Adventure.AdventureSeanceService(
     sp.GetRequiredService<RetroBat.Api.Adventure.IAdventureSite>(), sp.GetRequiredService<RetroBat.Api.Adventure.AdventureStockage>(),
     sp.GetRequiredService<RetroBat.Api.Adventure.AdventureFileDEnvoi>(), journal: sp.GetService<ILogger<RetroBat.Api.Adventure.AdventureSeanceService>>(),
@@ -867,6 +882,12 @@ var wsManager = app.Services.GetRequiredService<WebSocketConnectionManager>();
     {
         var seance = app.Services.GetRequiredService<RetroBat.Api.Adventure.AdventureSeanceService>();
         app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerLaunchService>().Aventure = seance;
+        // v2.1 : le stockage local et partage suit les salles d'aventure (plan du site, relais, barriere) et sert les demandes d'envoi du sondage de 300 s.
+        var stockageDesAventures = app.Services.GetRequiredService<RetroBat.Api.Adventure.AdventureStockageService>();
+        seance.Stockage = stockageDesAventures;
+        app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerSessionService>().Change += etat => _ = stockageDesAventures.SurLEtatAsync(etat);
+        app.Services.GetRequiredService<RetroBat.Api.Infrastructure.SuiviDuSite>().Traiter(RetroBat.Api.Infrastructure.SuiviDuSite.Aventure,
+            (champ, ct) => stockageDesAventures.TraiterLeChampDuSondageAsync(champ, ct));
         var aventures = app.Services.GetRequiredService<RetroBat.Api.Adventure.AdventureCollection>();
         var lancement = new RetroBat.Api.Adventure.AdventureLancement(app.Services.GetRequiredService<RetroBat.Api.Adventure.IAdventureSite>(),
             journal: app.Services.GetService<ILogger<RetroBat.Api.Adventure.AdventureLancement>>(),
@@ -882,6 +903,13 @@ var wsManager = app.Services.GetRequiredService<WebSocketConnectionManager>();
         app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerSessionService>().InviterALAventure = lancement.InviterALAventureAsync;
         app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerSessionService>().DevenirParticipantDeLAventure = lancement.DevenirParticipantAsync;
         app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerSessionService>().ReglerUneSeance = lancement.ReglerLaSeanceAsync;
+        // v2.1 : la touche R du panneau change la branche choisie de la seance (le site decide, l'API relaie le choix).
+        var siteDesAventures = app.Services.GetRequiredService<RetroBat.Api.Adventure.IAdventureSite>();
+        app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerPanelService>().ChoisirLaBranche = async (aventure, choix, ct) =>
+        {
+            var rendu = await siteDesAventures.ChoisirLaBrancheAsync(aventure, choix, ct).ConfigureAwait(false);
+            return (rendu.Ok, rendu.Raison);
+        };
     }
     // Le Deck dans une room MULTIPLAYER (H-D17) : son decor remplace les panneaux des joueurs pour le joueur local.
     app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerLaunchService>().Deck =

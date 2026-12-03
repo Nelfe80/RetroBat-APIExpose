@@ -53,6 +53,23 @@ public interface IAdventureHote
 
     /// <summary>Le jeu est ferme : la version de sortie si RetroArch en a ecrit une, l'envoi, la fin de la seance au site.</summary>
     Task TermineeAsync(MultiplayerRoom room);
+
+    // ── v2.1 (03/12, lot C) : l'INVITE garde lui aussi sa sauvegarde locale (stockage 2). Corps par defaut : rien (aventure en stockage 1, ou
+    //    simulateur d'avant) : le comportement de la 1.9.237 est inchange. ──────────────────────────────────────────────────────────────
+
+    /// <summary>AVANT le lancement de l'invite : son inventaire, ce qui l'attend au relais, le suivi de sa copie locale (et le fichier de groupe de Diablo).</summary>
+    Task PreparerInviteAsync(MultiplayerRoom room, MultiplayerInstalledGame jeu, CancellationToken ct) => Task.CompletedTask;
+
+    /// <summary>L'emulateur de l'invite est la : sa sauvegarde locale demarre (toutes les 5 minutes, et quand le jeu ecrit sa sauvegarde).</summary>
+    void DemarreeInvite(MultiplayerRoom room, MultiplayerInstalledGame jeu)
+    {
+    }
+
+    /// <summary>L'hote est parti, le jeu de l'invite va se fermer : sa derniere copie locale se prend avant.</summary>
+    Task AvantDeFermerInviteAsync(MultiplayerRoom room) => Task.CompletedTask;
+
+    /// <summary>Le jeu de l'invite est ferme : inventaire, relais, rotation.</summary>
+    Task TermineeInviteAsync(MultiplayerRoom room) => Task.CompletedTask;
 }
 
 /// <summary>
@@ -60,7 +77,7 @@ public interface IAdventureHote
 /// depart est un <see cref="MultiplayerStart"/> que <see cref="MultiplayerDepartPret"/> pose avant les invites, comme un depart
 /// pret, avec un etat qui est celui de l'aventure.
 /// </summary>
-public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
+public sealed partial class AdventureSeanceService : BackgroundService, IAdventureHote
 {
     /// <summary>Le pas du suivi : le jeu a-t-il ecrit sa sauvegarde ? la periode de 5 minutes est-elle echue ?</summary>
     internal static readonly TimeSpan PasDuSuivi = TimeSpan.FromSeconds(10);
@@ -99,6 +116,16 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
         public string? Langue { get; init; }
         public required string DossierDesSauvegardes { get; init; }
         public required string NomDeLaRom { get; init; }
+
+        /// <summary>v2.1 : le plan du site applique par cette seance (null : stockage 1, ou site d'avant).</summary>
+        public AdventurePlan? Plan { get; init; }
+
+        /// <summary>Stockage 2 : les fichiers restent chez les bornes, le depot ne porte que la version.</summary>
+        public bool Local { get; init; }
+
+        /// <summary>Cette borne est une INVITEE : elle garde sa copie locale (etat propre + .srm de .netplay), ne depose jamais au registre.</summary>
+        public bool Invite { get; init; }
+
         public DateTime Ouverte { get; init; }
         public CancellationTokenSource? Suivi { get; set; }
         public bool Fermee { get; set; }
@@ -172,10 +199,37 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
 
         var joueurs = Math.Max(2, room.Launch?.Players ?? 0);
         var aventure = await _site.DetailAsync(id, ct).ConfigureAwait(false);
-        // Hors ligne, l'aventure se reprend de la copie locale : rien n'est perdu, l'envoi rattrapera.
-        var locale = _stockage.Derniere(id);
-        var distante = (await _site.DerniereAsync(id, joueurs, ct).ConfigureAwait(false))?.Version ?? aventure?.Latest;
-        var version = distante is not null && (locale is null || distante.CreatedUtc >= locale.CreatedUtc) ? distante : locale ?? distante;
+        // STOCKAGE 2 (v2.1) : le site a calcule le plan quand la salle s'est completee ; l'API l'applique (branche, version retenue).
+        var local = AdventurePreparation.EstEnStockage2(room.Adventure?.Storage);
+        var plan = local && room.Adventure?.Plan is { Definitif: true } definitif ? definitif : null;
+        AdventureVersion? version;
+        if (plan is not null)
+        {
+            // La copie que cette borne prefere : exacte du registre, puis jumelle proche, sinon le relais (deja pris par la barriere) ou l'adoption.
+            var copie = AdventureCopies.Choisir(plan.Chosen?.Version, _stockage.Versions(id), _stockage.ALesObjets, JumellesDuJeu(room.Game));
+            if (copie.Genre == GenreDeCopie.Relais && Stockage is { } adoption && plan.Chosen is { } choisie)
+            {
+                await adoption.AdopterAsync(id, choisie.Version, ct).ConfigureAwait(false);
+                copie = AdventureCopies.Choisir(plan.Chosen?.Version, _stockage.Versions(id), _stockage.ALesObjets, JumellesDuJeu(room.Game));
+            }
+
+            if (copie.Genre == GenreDeCopie.Relais)
+            {
+                _journal?.LogWarning("ADVENTURE : la version {Version} choisie par le site n'est pas arrivee chez l'hote de {Aventure}", plan.Chosen?.Version, id);
+                return false;
+            }
+
+            version = copie.Version;
+            _journal?.LogInformation("ADVENTURE : {Aventure}, branche {Branche} : {Copie}", id, plan.Branch?.Name ?? plan.Branch?.Id, copie.Raison);
+        }
+        else
+        {
+            // Hors ligne, l'aventure se reprend de la copie locale : rien n'est perdu, l'envoi rattrapera.
+            var locale = _stockage.Derniere(id);
+            var distante = (await _site.DerniereAsync(id, joueurs, ct).ConfigureAwait(false))?.Version ?? aventure?.Latest;
+            version = distante is not null && (locale is null || distante.CreatedUtc >= locale.CreatedUtc) ? distante : locale ?? distante;
+        }
+
         aventure ??= new AdventureInfo { Id = id, Game = room.Game, Content = room.Content, Seats = joueurs };
 
         var coeur = _empreinteDuCoeur(jeu.Core?.Core);
@@ -187,7 +241,7 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
         // UN JEU A SAUVEGARDE DE GROUPE PORTEE PAR LE COEUR (Diablo) : son propre chemin, le reste d'Adventure est inchange.
         if (specification.GroupSave is { } sauvegardeDeGroupe)
         {
-            return await PreparerLeGroupeAsync(room, id, joueurs, aventure, version, coeur, nomDeLaRom, dossier, sauvegardeDeGroupe, ct).ConfigureAwait(false);
+            return await PreparerLeGroupeAsync(room, id, joueurs, aventure, version, coeur, nomDeLaRom, dossier, sauvegardeDeGroupe, plan, local, ct).ConfigureAwait(false);
         }
 
         // La langue de l'aventure : celle que le site garde, sinon celle que cette borne a gardee a la premiere seance.
@@ -274,7 +328,8 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
         }
 
         var sauveur = new AdventureSauveur(_commandes(), _stockage, _file,
-            new AdventureSauvegarde(id, nomDeLaRom, fichier, joueurs, AdventureReprise.CoeurDuDepot(aventure.CoreSha256, coeur), version?.DurationS ?? 0, () => PlacesDe(room), version?.Seq, room.Adventure?.Session),
+            new AdventureSauvegarde(id, nomDeLaRom, fichier, joueurs, AdventureReprise.CoeurDuDepot(aventure.CoreSha256, coeur), version?.DurationS ?? 0, () => PlacesDe(room, plan), version?.Seq, room.Adventure?.Session,
+                plan?.Branch?.Id, plan?.Chosen?.Version ?? version?.Id, local),
             _maintenant);
         sauveur.NoterLeDepart();
         _seances[room.Room] = new Seance
@@ -283,6 +338,8 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
             Sauveur = sauveur,
             Decision = decision,
             Depart = depart,
+            Plan = plan,
+            Local = local,
             Langue = langueDuDepart ?? langueDeLAventure,
             DossierDesSauvegardes = dossier,
             NomDeLaRom = nomDeLaRom,
@@ -299,7 +356,7 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
     /// Faux : le fichier de la version n'a pas pu etre retrouve (la reprise ne repart pas d'une partie neuve en faisant croire qu'elle reprend).
     /// </summary>
     private async Task<bool> PreparerLeGroupeAsync(MultiplayerRoom room, string id, int joueurs, AdventureInfo aventure, AdventureVersion? version,
-        string? coeur, string nomDeLaRom, string dossier, AdventureGroupSave spec, CancellationToken ct)
+        string? coeur, string nomDeLaRom, string dossier, AdventureGroupSave spec, AdventurePlan? plan, bool local, CancellationToken ct)
     {
         var chemins = AdventureGroupe.Chemins(dossier, spec);
         if (chemins is null)
@@ -335,14 +392,23 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
         var decision = new DecisionDeReprise(ModeDeReprise.Groupe,
             octets is null ? "aucune version : partie neuve, le coeur cree le groupe" : $"version {version!.Seq} posee telle quelle : le coeur decide (monde exact ou heros seuls)");
         var sauveur = new AdventureSauveur(_commandes(), _stockage, _file,
-            new AdventureSauvegarde(id, nomDeLaRom, string.Empty, joueurs, AdventureReprise.CoeurDuDepot(aventure.CoreSha256, coeur), version?.DurationS ?? 0, () => PlacesDe(room), version?.Seq, room.Adventure?.Session),
+            new AdventureSauvegarde(id, nomDeLaRom, string.Empty, joueurs, AdventureReprise.CoeurDuDepot(aventure.CoreSha256, coeur), version?.DurationS ?? 0, () => PlacesDe(room, plan), version?.Seq, room.Adventure?.Session,
+                plan?.Branch?.Id, plan?.Chosen?.Version ?? version?.Id, local),
             _maintenant);
+        // LE ROSTER (nelfeplay.6, v2.1 §V3.3) : chez l'hote, les places occupees (et le heros repris) et les places absentes ; le coeur y lit le nombre de joueurs.
+        if (plan is not null)
+        {
+            EcrireLeRoster(chemins, id, plan, room);
+        }
+
         _seances[room.Room] = new Seance
         {
             Aventure = aventure,
             Sauveur = sauveur,
             Decision = decision,
             Depart = null,
+            Plan = plan,
+            Local = local,
             Groupe = suivi,
             Langue = aventure.Language ?? _stockage.Langue(id),
             DossierDesSauvegardes = dossier,
@@ -506,9 +572,39 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
         }
     }
 
-    private static IReadOnlyList<AdventurePlace> PlacesDe(MultiplayerRoom room)
-        => room.Players.Where(j => j.Seat is not null).GroupBy(j => j.Seat!.Value)
-            .Select(g => new AdventurePlace { Seat = g.Key, Handle = g.First().Handle }).OrderBy(p => p.Seat).ToList();
+    /// <summary>
+    /// Les places de la version. Avec un plan (v2.1) : celles de la BRANCHE (la place d'un joueur est stable d'une seance a l'autre, <c>takes_over</c> dit le
+    /// heros repris), sinon l'ordre d'arrivee de la salle comme en 1.9.237.
+    /// </summary>
+    private static IReadOnlyList<AdventurePlace> PlacesDe(MultiplayerRoom room, AdventurePlan? plan = null)
+        => plan?.Seats is { Count: > 0 } places
+            ? places.Where(p => !string.IsNullOrEmpty(p.Handle)).OrderBy(p => p.Seat)
+                .Select(p => new AdventurePlace { Seat = p.Seat, Handle = p.Handle, TakesOver = !string.IsNullOrEmpty(p.HeroOf) && p.HeroOf != p.Handle ? p.HeroOf : null }).ToList()
+            : room.Players.Where(j => j.Seat is not null).GroupBy(j => j.Seat!.Value)
+                .Select(g => new AdventurePlace { Seat = g.Key, Handle = g.First().Handle }).OrderBy(p => p.Seat).ToList();
+
+    /// <summary>Le service du stockage local et partage (adoption, inventaire, relais) ; pose par le demarrage (Program.cs). Null : rien de v2.1.</summary>
+    public AdventureStockageService? Stockage { get; set; }
+
+    private bool JumellesDuJeu(string? jeu)
+        => _catalogue?.Entrees(out _).FirstOrDefault(e => e.Jeu.Id == jeu)?.Spec.JumellesAdmises == true;
+
+    private void EcrireLeRoster(AdventureGroupeChemins chemins, string aventure, AdventurePlan plan, MultiplayerRoom room)
+    {
+        try
+        {
+            Directory.CreateDirectory(chemins.Dossier);
+            var json = AdventureDiabloBranches.Roster(aventure, plan, h => room.Players.FirstOrDefault(p => p.Handle == h)?.Pseudo);
+            var chemin = Path.Combine(chemins.Dossier, "roster.json");
+            File.WriteAllText(chemin + ".nelfeplay-tmp", json, new System.Text.UTF8Encoding(false));
+            File.Move(chemin + ".nelfeplay-tmp", chemin, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Sans roster le coeur retombe sur l'option « players » : la partie part quand meme.
+            _journal?.LogWarning(ex, "ADVENTURE : roster.json de {Aventure} non ecrit", aventure);
+        }
+    }
 
     public MultiplayerStart? DepartDe(MultiplayerRoom room) => De(room.Room)?.Depart;
 
@@ -542,6 +638,20 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
             ["retroarch.sort_savefiles_by_content_enable"] = "false",
         };
         // Un groupe porte par le coeur (Diablo) n'a aucun etat RetroArch : SAVE_STATE et LOAD_STATE sont refuses par le coeur en multijoueur.
+        var groupe = De(room.Room)?.Groupe is not null || _catalogue?.Entrees(out _).FirstOrDefault(e => e.Jeu.Id == room.Game)?.Spec.GroupSave is not null;
+        // L'INVITE EN STOCKAGE 2 sauve lui aussi son etat dans le dossier d'etats de l'aventure (banc du lot H : « poser aussi chez l'invite
+        // savestate_directory, savestate_auto_index=false, state_slot=0 ») ; l'etat de sortie reste reserve a l'hote.
+        if (!hote && !groupe && AdventurePreparation.EstEnStockage2(room.Adventure?.Storage))
+        {
+            reglages["retroarch.savestate_directory"] = EnsureDir(_stockage.DossierDesEtats(id));
+            reglages["retroarch.savestate_auto_index"] = "false";
+            reglages["retroarch.state_slot"] = "0";
+            reglages["retroarch.savestate_auto_save"] = "false";
+            reglages["retroarch.savestate_auto_load"] = "false";
+            reglages["retroarch.sort_savestates_enable"] = "false";
+            reglages["retroarch.sort_savestates_by_content_enable"] = "false";
+        }
+
         if (hote && De(room.Room)?.Groupe is null)
         {
             // SAVE_STATE ecrit <rom>.state dans le dossier des etats de l'AVENTURE : l'emplacement courant est le 0 et ne s'indexe pas (le lanceur
@@ -676,7 +786,10 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
             while (!ct.IsCancellationRequested)
             {
                 await Task.Delay(PasDuSuivi, ct).ConfigureAwait(false);
-                UnTourDuGroupe(seance, AdventureGroupe.Raison(seance.Groupe?.Statut()?.Raison, finDeSeance: false));
+                if (UnTourDuGroupe(seance, AdventureGroupe.Raison(seance.Groupe?.Statut()?.Raison, finDeSeance: false)) is not null)
+                {
+                    ApresUneCopieDeLInvite(seance);
+                }
             }
         }
         catch (OperationCanceledException)
@@ -719,7 +832,8 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
             return null;
         }
 
-        var version = seance.Sauveur.GarderUnGroupe(raison, octets);
+        // Un INVITE (Diablo) garde en copie locale le fichier que le coeur lui a envoye ; seul l'hote depose au registre.
+        var version = seance.Invite ? seance.Sauveur.GarderUnGroupeRecu(octets, raison) : seance.Sauveur.GarderUnGroupe(raison, octets);
         groupe.EmpreinteVue = empreinte;
         groupe.Candidate = null;
         _journal?.LogInformation("ADVENTURE : sauvegarde de groupe {Version} de {Aventure} ({Taille} octets, {Raison})", version.Id, seance.Aventure.Id, octets.Length, raison);
@@ -786,6 +900,7 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
             if (await seance.Sauveur.SauverAsync(AdventureRaisons.SauvegardeDuJeu, ct).ConfigureAwait(false) is { } version)
             {
                 _journal?.LogInformation("ADVENTURE : le jeu a sauve, version {Version} de {Aventure}", version.Id, seance.Aventure.Id);
+                ApresUneCopieDeLInvite(seance);
             }
 
             return;
@@ -797,6 +912,20 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
             && await seance.Sauveur.SauverAsync(AdventureRaisons.Reguliere, ct).ConfigureAwait(false) is { } reguliere)
         {
             _journal?.LogInformation("ADVENTURE : sauvegarde reguliere {Version} de {Aventure}", reguliere.Id, seance.Aventure.Id);
+            ApresUneCopieDeLInvite(seance);
+        }
+    }
+
+    /// <summary>
+    /// Un INVITE vient de garder une copie locale : l'inventaire part (le site apprend ce que cette borne tient, et rattache la jumelle a la version de
+    /// l'hote la plus proche) ; la rotation suit. Jamais bloquant. L'hote, lui, annonce sa copie apres le depot de la version (<see cref="AdventureStockageService"/>).
+    /// </summary>
+    private void ApresUneCopieDeLInvite(Seance seance)
+    {
+        if (seance.Invite && Stockage is { } stockage)
+        {
+            var id = seance.Aventure.Id;
+            _ = Task.Run(() => stockage.EnvoyerLInventaireAsync(id, CancellationToken.None));
         }
     }
 
@@ -874,6 +1003,21 @@ public sealed class AdventureSeanceService : BackgroundService, IAdventureHote
         catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException)
         {
             // Hors ligne : la file garde tout, le site fermera la seance de lui-meme.
+        }
+
+        // v2.1 : ce qui attend cette borne au relais (une sauvegarde laissee par une autre borne) et son inventaire a jour.
+        if (seance.Local && Stockage is { } stockage)
+        {
+            try
+            {
+                using var suite = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                await stockage.EnvoyerLInventaireAsync(seance.Aventure.Id, suite.Token).ConfigureAwait(false);
+                await stockage.PrendreCeQuiAttendAsync(suite.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException)
+            {
+                _journal?.LogDebug(ex, "ADVENTURE : inventaire de fin de seance non envoye");
+            }
         }
     }
 

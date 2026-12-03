@@ -751,6 +751,62 @@ public sealed partial class MultiplayerPanelService
         });
     }
 
+    private string? _brancheChoisie;
+    private string? _derniereBrancheChoisie;
+
+    /// <summary>
+    /// LE CHOIX DE LA BRANCHE (v2.1, touche R) : l'ouvreur de la salle d'une aventure fait passer la branche jouee a la suivante de la liste du plan (tant que
+    /// la salle n'est pas complete : le site refuse ensuite, <c>session_running</c>). La branche par defaut est celle que le site a calculee ; ici on ne
+    /// choisit qu'entre ses alternatives. Rien hors d'une salle d'aventure.
+    /// </summary>
+    public void ChangerLaBranche()
+    {
+        MultiplayerRoom? room;
+        lock (_verrou)
+        {
+            if (_mode != Mode.Panneau || _modele.Etat != MultiplayerPanelModel.Foyer.Panneau
+                || _modele.OngletCourant is not (MultiplayerPanelModel.Onglet.WaitingForPlayers or MultiplayerPanelModel.Onglet.WaitingForFriends))
+            {
+                return;
+            }
+
+            room = RoomDuJeu();
+        }
+
+        if (room?.AdventureId is not { } aventure || room.State is not ("waiting" or "countdown") || ChoisirLaBranche is not { } choisir)
+        {
+            return;
+        }
+
+        var suivante = RetroBat.Api.Adventure.AdventurePreparation.BrancheSuivante(room.Adventure?.Plan, _derniereBrancheChoisie);
+        if (suivante is null)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            var (ok, raison) = await choisir(aventure, new RetroBat.Api.Adventure.AdventureChoixDeBranche(Branche: suivante.Id), CancellationToken.None).ConfigureAwait(false);
+            _journal.LogInformation("ADVENTURE : branche {Branche} choisie au panneau pour {Aventure} ({Statut})", suivante.Name ?? suivante.Id, aventure, ok ? "ok" : raison ?? "-");
+            lock (_verrou)
+            {
+                if (ok)
+                {
+                    _derniereBrancheChoisie = suivante.Id;
+                    _brancheChoisie = suivante.Name ?? suivante.Id;
+                }
+
+                _refus = ok ? "branch_chosen" : raison ?? "other";
+            }
+
+            await _session.SonderAsync(CancellationToken.None).ConfigureAwait(false);
+            Rafraichir();
+        });
+    }
+
+    /// <summary>ADVENTURE v2.1 : change la branche choisie de la seance (route <c>session/branch</c>, ouvreur seulement) ; pose par le demarrage (Program.cs).</summary>
+    public Func<string, RetroBat.Api.Adventure.AdventureChoixDeBranche, CancellationToken, Task<(bool Ok, string? Raison)>>? ChoisirLaBranche { get; set; }
+
     /// <summary>
     /// LE MODE DE LA SALLE (decision du user du 02/12) : sur un jeu de niveau NelfePlay, la touche L fait passer NELFEPLAY a CLASSIC et
     /// inversement. Le mode est celui de la salle a son ouverture : le joueur change donc de salle (il quitte la sienne et entre dans
@@ -1934,10 +1990,12 @@ public sealed partial class MultiplayerPanelService
     /// ni le texte MULTIPLAYER classique : une aventure ne classe pas). Le user avait pris une salle de Four Swords (4 places) pour celle de
     /// Secret of Mana, faute de nom. Pur.
     /// </summary>
-    internal static string InfoDuJeuAventure(string nomDuJeu, string? version, Func<string, string, string> texte)
+    internal static string InfoDuJeuAventure(string nomDuJeu, string? version, Func<string, string, string> texte, string? branche = null)
     {
         var nom = string.IsNullOrWhiteSpace(version) ? nomDuJeu : nomDuJeu + " (" + version + ")";
-        return nom + " · " + texte("adventure.info.no_ranking", "ADVENTURE · no ranking");
+        var ligne = nom + " · " + texte("adventure.info.no_ranking", "ADVENTURE · no ranking");
+        // v2.1 : la branche que la seance va jouer (nom, continuee ou nouvelle), des que le site a calcule le plan.
+        return string.IsNullOrEmpty(branche) ? ligne : ligne + " · " + branche;
     }
 
     private LeaderboardOverlayService.ContenuMultiplayer ComposerLePanneau(Func<string, string> T)
@@ -1984,7 +2042,12 @@ public sealed partial class MultiplayerPanelService
 
         var message = _refus is "adventure_started" ? Texte("adventure.new.started", "NEW ADVENTURE STARTED")
             : _refus is "adventure_selected" ? Texte("adventure.new.selected", "ADVENTURE SELECTED")
-            : _refus is { Length: > 0 } refus ? TexteDuRefus(refus, estAventure, T, Texte) : string.Empty;
+            : _refus is "branch_chosen" ? Texte("adventure.branch.chosen", "BRANCH CHOSEN") + " : " + _brancheChoisie
+            : _refus is { Length: > 0 } refus ? TexteDuRefus(refus, estAventure, T, Texte)
+            // v2.1 : sans refus, la notice du plan (reprise, nouvelle branche, repli) ou la preparation en cours.
+            : estAventure && room?.Adventure is { Plan: { Definitif: true, Notice: not null } plan } aventureDeLaSalle
+                ? (aventureDeLaSalle.Prep?.EnAttente == true ? Texte("adventure.save.preparing", "Preparing the adventure save...") : RetroBat.Api.Adventure.AdventurePreparation.TexteDeLaNotice(plan, Texte))
+                : string.Empty;
 
         return new LeaderboardOverlayService.ContenuMultiplayer(
             jeu is not null && _session.EstUneAventure(jeu)
@@ -1996,7 +2059,8 @@ public sealed partial class MultiplayerPanelService
             nouvelle || estAventure ? string.Empty : classique ? T("multiplayer.badge.classic") : string.Empty,
             infoDeLaNouvelle ?? (estAventure ? InfoDuJeuAventure(
                 room is not null ? NomDuJeu(room.Game) : jeu!.Game.Name,
-                _aventures is { } vues && vues.Jeu == (room?.Game ?? jeu!.Game.Id) ? vues.Contenu.Version : null, Texte) : classique ? T(classe ? "multiplayer.info.classic_ranked" : room is { EstClassic: true } && _jeuOuvert is { } ouvertInfo && _session.ProposeLesDeuxModes(ouvertInfo) ? T("multiplayer.info.classic_mode") : T("multiplayer.info.classic")) : LeRoulement(jeu?.Game, DateTimeOffset.UtcNow, T)),
+                _aventures is { } vues && vues.Jeu == (room?.Game ?? jeu!.Game.Id) ? vues.Contenu.Version : null, Texte,
+                RetroBat.Api.Adventure.AdventurePreparation.LigneDeLaBranche(room?.Adventure?.Plan, Texte)) : classique ? T(classe ? "multiplayer.info.classic_ranked" : room is { EstClassic: true } && _jeuOuvert is { } ouvertInfo && _session.ProposeLesDeuxModes(ouvertInfo) ? T("multiplayer.info.classic_mode") : T("multiplayer.info.classic")) : LeRoulement(jeu?.Game, DateTimeOffset.UtcNow, T)),
             nouvelle ? string.Empty : presents + "/" + max,
             room is { State: "countdown", CountdownMs: { } ms } ? DateTime.UtcNow.AddMilliseconds(ms) : null,
             lignes,

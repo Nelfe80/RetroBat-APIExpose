@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO.Compression;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -78,6 +79,47 @@ public interface IAdventureSite
 
     /// <summary>Un objet de l'aventure, decompresse ; sa verification contre l'empreinte est celle de l'appelant.</summary>
     Task<byte[]?> TelechargerObjetAsync(string aventure, string empreinte, CancellationToken ct);
+
+    // ── ADVENTURE v2.1 (03/12, lot C) : stockage local et partage, branches, relais. Chaque methode a un corps par defaut « le site ne
+    //    connait pas » : un site d'avant (ou un simulateur d'avant) garde le comportement de la 1.9.237. ──────────────────────────────
+
+    /// <summary>Ouvre une seance avec un choix de branche (<c>branch</c>, <c>from_version</c> ou <c>new_branch</c>) ; sans choix, la regle par defaut du site.</summary>
+    Task<AdventureSeance?> OuvrirSeanceAsync(string aventure, int joueurs, AdventureChoixDeBranche? choix, CancellationToken ct)
+        => OuvrirSeanceAsync(aventure, joueurs, ct);
+
+    /// <summary>Les branches de l'aventure (<c>GET {id}/branches</c>) ; null : site d'avant ou injoignable.</summary>
+    Task<IReadOnlyList<AdventureBrancheInfo>?> BranchesAsync(string aventure, CancellationToken ct) => Task.FromResult<IReadOnlyList<AdventureBrancheInfo>?>(null);
+
+    /// <summary>Cree une branche vide depuis une version PASSEE (« restaurer » : une nouvelle temporalite, rien n'est efface) ; tout participant (<c>POST {id}/branches</c>).</summary>
+    Task<(AdventureBrancheInfo? Branche, string? Raison)> CreerBrancheAsync(string aventure, string depuisLaVersion, string? nom, CancellationToken ct)
+        => Task.FromResult<(AdventureBrancheInfo?, string?)>((null, "unavailable"));
+
+    /// <summary>Change la branche choisie tant que la preparation n'a pas commence (<c>POST {id}/session/branch</c>, ouvreur seulement).</summary>
+    Task<AdventurePlanRendu> ChoisirLaBrancheAsync(string aventure, AdventureChoixDeBranche choix, CancellationToken ct)
+        => Task.FromResult(new AdventurePlanRendu(false, "unavailable", null, null));
+
+    /// <summary>L'hote dit que la version choisie est en place chez lui (<c>POST {id}/session/ready</c>) ; <paramref name="version"/> null : partie neuve.</summary>
+    Task<AdventurePlanRendu> PreteAsync(string aventure, string? version, bool aLaVersion, CancellationToken ct)
+        => Task.FromResult(new AdventurePlanRendu(false, "unavailable", null, null));
+
+    /// <summary>L'inventaire de cette borne pour l'aventure (<c>POST {id}/copies</c>, REMPLACE son etat connu) ; null : site d'avant ou injoignable.</summary>
+    Task<AdventureInventaireRendu?> InventaireAsync(string aventure, IReadOnlyList<AdventureExemplaire> exemplaires, CancellationToken ct) => Task.FromResult<AdventureInventaireRendu?>(null);
+
+    /// <summary>Les versions du registre (<c>GET {id}/versions</c>) : leur identite, leurs empreintes, leur branche et leur parent.</summary>
+    Task<IReadOnlyList<AdventureVersion>?> VersionsAsync(string aventure, CancellationToken ct) => Task.FromResult<IReadOnlyList<AdventureVersion>?>(null);
+
+    /// <summary>Depose un objet au relais pour des destinataires fixes par le site. Rend (statut, raison) : 200 ou la raison du refus.</summary>
+    Task<(bool Ok, string? Raison)> DeposerAuRelaisAsync(string aventure, string version, string genre, string empreinte, string but, byte[] octets, CancellationToken ct)
+        => Task.FromResult<(bool, string?)>((false, "unavailable"));
+
+    /// <summary>Ce qui attend cette borne au relais (<c>GET relay/pending</c>) ; null : injoignable ou site d'avant.</summary>
+    Task<IReadOnlyList<AdventureObjetAuRelais>?> EnAttenteAuRelaisAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<AdventureObjetAuRelais>?>(null);
+
+    /// <summary>Prend un objet du relais (octets BRUTS, empreinte verifiee par l'appelant) ; null : disparu, refuse ou injoignable.</summary>
+    Task<byte[]?> PrendreAuRelaisAsync(string aventure, string empreinte, CancellationToken ct) => Task.FromResult<byte[]?>(null);
+
+    /// <summary>« Pris et verifie » (<c>POST relay/{sha}/taken</c>) : le site efface le relais quand tous l'ont pris.</summary>
+    Task<bool> RelaisPrisAsync(string aventure, string version, string empreinte, CancellationToken ct) => Task.FromResult(false);
 }
 
 /// <summary>
@@ -122,8 +164,22 @@ public sealed class AdventureSiteClient : IAdventureSite
         client.BaseAddress = new Uri(NelfePlayAgentService.BaseUrl.TrimEnd('/'));
         client.Timeout = delai ?? TimeSpan.FromSeconds(10);
         client.DefaultRequestHeaders.Add("X-NelfePlay-Device", identifiant);
+        // v2.1 : la version d'API annoncee (sans le suffixe de build) : le site decide du stockage 2 et du 409 update_required sur elle.
+        client.DefaultRequestHeaders.TryAddWithoutValidation("X-NelfePlay-Version", VersionAnnoncee);
         return client;
     }
+
+    /// <summary>La version de cette API, annoncee au site (<c>1.9.238</c>) : le suffixe de build (<c>+2026...</c>) n'en fait pas partie.</summary>
+    internal static string VersionAnnoncee { get; } = ApiExposeVersion.Current.Split('+', 2)[0];
+
+    /// <summary>Les adresses de relais de SECOURS de la configuration (<c>Adventure:RelaisDeSecours</c>) puis du Data Pack (<c>relay_fallbacks</c>), lues a chaque appel.</summary>
+    public Func<IEnumerable<string?>>? SecoursDeLaConfiguration { get; set; }
+
+    public Func<IEnumerable<string?>>? SecoursDuDataPack { get; set; }
+
+    /// <summary>Les bases du relais, dans l'ordre : le site, puis les secours (<see cref="AdventureRelaisAdresses"/>).</summary>
+    internal IReadOnlyList<string> AdressesDuRelais()
+        => AdventureRelaisAdresses.Liste(NelfePlayAgentService.BaseUrl.TrimEnd('/') + Base, SecoursDeLaConfiguration?.Invoke(), SecoursDuDataPack?.Invoke());
 
     /// <summary>Un appel JSON : le code HTTP et le corps, ou null quand le site est injoignable (ou la borne non liee).</summary>
     private async Task<(int Statut, JsonObject Corps)?> AppelerAsync(HttpMethod methode, string chemin, object? corps, CancellationToken ct)
@@ -185,7 +241,10 @@ public sealed class AdventureSiteClient : IAdventureSite
 
         return new AdventureVersion
         {
-            Id = Texte(v["id"]) ?? string.Empty,
+            // v2.1 : l'identite d'une version vue des bornes est son <c>version_ref</c> (champ <c>version</c>) ; a defaut l'identifiant du site.
+            Id = Texte(v["version"]) ?? Texte(v["id"]) ?? string.Empty,
+            BranchId = Texte(v["branch"]) is { Length: > 0 } b ? b : null,
+            ParentVersionId = Texte(v["parent"]) is { Length: > 0 } pere ? pere : null,
             Adventure = Texte(v["adventure"]) ?? aventure,
             Seq = Entier(v["seq"]) ?? 0,
             BaseSeq = Entier(v["base_seq"]),
@@ -195,6 +254,7 @@ public sealed class AdventureSiteClient : IAdventureSite
             Players = Entier(v["players"]) ?? 0,
             Seats = (v["seats"] as JsonArray)?.OfType<JsonObject>()
                 .Select(p => new AdventurePlace { Seat = Entier(p["seat"]) ?? 0, Handle = Texte(p["handle"]) }).ToList() ?? [],
+
             DurationS = v["duration_s"] is JsonValue d && d.TryGetValue<long>(out var duree) ? duree : 0,
             Reason = Texte(v["reason"]) ?? AdventureRaisons.Reguliere,
             CoreSha256 = Texte(v["core_sha256"]),
@@ -333,10 +393,21 @@ public sealed class AdventureSiteClient : IAdventureSite
         return Reussi(r) ? new AdventureDerniere(LireVersion(r!.Value.Corps["version"], aventure), Texte(r.Value.Corps["resume"]) ?? "fresh") : null;
     }
 
-    public async Task<AdventureSeance?> OuvrirSeanceAsync(string aventure, int joueurs, CancellationToken ct)
+    public Task<AdventureSeance?> OuvrirSeanceAsync(string aventure, int joueurs, CancellationToken ct) => OuvrirSeanceAsync(aventure, joueurs, null, ct);
+
+    public async Task<AdventureSeance?> OuvrirSeanceAsync(string aventure, int joueurs, AdventureChoixDeBranche? choix, CancellationToken ct)
     {
         // Le site exige de 2 a « places » joueurs (une salle d'amis ne part jamais a moins de deux, CONTRAT.md §8).
-        var r = await AppelerAsync(HttpMethod.Post, aventure + "/session/open", new { players = Math.Max(2, joueurs), rtt_ms = (int?)null, panel = false }, ct).ConfigureAwait(false);
+        var corpsDemande = new JsonObject { ["players"] = Math.Max(2, joueurs), ["rtt_ms"] = null, ["panel"] = false };
+        if (choix is { Vide: false })
+        {
+            // v2.1 §V3 : une seule des trois entrees.
+            if (!string.IsNullOrEmpty(choix.Branche)) corpsDemande["branch"] = choix.Branche;
+            else if (!string.IsNullOrEmpty(choix.DepuisLaVersion)) corpsDemande["from_version"] = choix.DepuisLaVersion;
+            else corpsDemande["new_branch"] = true;
+        }
+
+        var r = await AppelerAsync(HttpMethod.Post, aventure + "/session/open", corpsDemande, ct).ConfigureAwait(false);
         if (r is null)
         {
             return null;
@@ -357,7 +428,240 @@ public sealed class AdventureSiteClient : IAdventureSite
             Latest = LireVersion(corps["latest"], aventure),
             VoiceSupported = voix?["supported"]?.GetValue<bool>() ?? false,
             LobbyId = Texte(voix?["lobby_id"]),
+            Storage = Entier(corps["storage"]),
+            Plan = Lire<AdventurePlan>(corps["plan"]),
+            Prep = Lire<AdventurePrep>(corps["prep"]),
         };
+    }
+
+    /// <summary>Une forme du site, lue sans jamais echouer : une forme inattendue rend null (le site decide, l'API ne casse rien).</summary>
+    internal static T? Lire<T>(JsonNode? n) where T : class
+    {
+        if (n is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return n.Deserialize<T>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    public async Task<IReadOnlyList<AdventureBrancheInfo>?> BranchesAsync(string aventure, CancellationToken ct)
+    {
+        var r = await AppelerAsync(HttpMethod.Get, aventure + "/branches", null, ct).ConfigureAwait(false);
+        return Reussi(r) ? (r!.Value.Corps["branches"] as JsonArray)?.Select(Lire<AdventureBrancheInfo>).OfType<AdventureBrancheInfo>().ToList() ?? [] : null;
+    }
+
+    public async Task<(AdventureBrancheInfo? Branche, string? Raison)> CreerBrancheAsync(string aventure, string depuisLaVersion, string? nom, CancellationToken ct)
+    {
+        var r = await AppelerAsync(HttpMethod.Post, aventure + "/branches", new { from_version = depuisLaVersion, name = nom }, ct).ConfigureAwait(false);
+        return Reussi(r) ? (Lire<AdventureBrancheInfo>(r!.Value.Corps["branch"]), null) : (null, r is null ? "offline" : Raison(r) ?? "other");
+    }
+
+    public async Task<AdventurePlanRendu> ChoisirLaBrancheAsync(string aventure, AdventureChoixDeBranche choix, CancellationToken ct)
+    {
+        var corps = new JsonObject();
+        if (!string.IsNullOrEmpty(choix.Branche)) corps["branch"] = choix.Branche;
+        else if (!string.IsNullOrEmpty(choix.DepuisLaVersion)) corps["from_version"] = choix.DepuisLaVersion;
+        else corps["new_branch"] = true;
+        var r = await AppelerAsync(HttpMethod.Post, aventure + "/session/branch", corps, ct).ConfigureAwait(false);
+        return PlanRendu(r);
+    }
+
+    public async Task<AdventurePlanRendu> PreteAsync(string aventure, string? version, bool aLaVersion, CancellationToken ct)
+        => PlanRendu(await AppelerAsync(HttpMethod.Post, aventure + "/session/ready", new { version, have = aLaVersion }, ct).ConfigureAwait(false));
+
+    private static AdventurePlanRendu PlanRendu((int Statut, JsonObject Corps)? r)
+        => r is null ? new AdventurePlanRendu(false, "offline", null, null)
+            : new AdventurePlanRendu(Reussi(r), Reussi(r) ? null : Raison(r) ?? "other", Lire<AdventurePlan>(r.Value.Corps["plan"]), Lire<AdventurePrep>(r.Value.Corps["prep"]));
+
+    public async Task<AdventureInventaireRendu?> InventaireAsync(string aventure, IReadOnlyList<AdventureExemplaire> exemplaires, CancellationToken ct)
+    {
+        var copies = new JsonArray();
+        foreach (var e in exemplaires)
+        {
+            var ligne = new JsonObject { ["version_ref"] = e.Version, ["state"] = e.State, ["save"] = e.Save, ["shot"] = e.Shot, ["pinned"] = e.Pinned };
+            if (e.Twin is { } jumelle)
+            {
+                ligne["twin"] = new JsonObject
+                {
+                    ["twin_of"] = jumelle.TwinOf,
+                    ["state_sha256"] = jumelle.StateSha256,
+                    ["captured_at"] = jumelle.CapturedAt.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+                    ["delta_s"] = jumelle.DeltaS,
+                };
+            }
+
+            copies.Add(ligne);
+        }
+
+        var r = await AppelerAsync(HttpMethod.Post, aventure + "/copies", new JsonObject { ["copies"] = copies }, ct).ConfigureAwait(false);
+        if (!Reussi(r))
+        {
+            return null;
+        }
+
+        string[] Liste(string cle) => (r!.Value.Corps[cle] as JsonArray)?.Select(Texte).OfType<string>().ToArray() ?? [];
+        return new AdventureInventaireRendu(Liste("pins"), Liste("wanted"));
+    }
+
+    public async Task<IReadOnlyList<AdventureVersion>?> VersionsAsync(string aventure, CancellationToken ct)
+    {
+        var r = await AppelerAsync(HttpMethod.Get, aventure + "/versions", null, ct).ConfigureAwait(false);
+        return Reussi(r) ? (r!.Value.Corps["versions"] as JsonArray)?.Select(v => LireVersion(v, aventure)).OfType<AdventureVersion>().ToList() ?? [] : null;
+    }
+
+    // ── le relais : le site d'abord, puis les adresses de secours ──────────────────────────────
+
+    /// <summary>
+    /// Un appel du relais sur UNE adresse (le site ou un secours) : les memes routes et les memes en-tetes. Rend (statut HTTP ou null si le reseau
+    /// echoue, raison, octets de la reponse).
+    /// </summary>
+    private async Task<(int? Statut, string? Raison, byte[]? Octets, HttpResponseHeaders? Entetes)> AppelRelaisAsync(string adresse, HttpMethod methode, string chemin,
+        HttpContent? contenu, TimeSpan delai, CancellationToken ct)
+    {
+        var client = Client(delai);
+        if (client is null)
+        {
+            return (null, "offline", null, null);
+        }
+
+        try
+        {
+            using var requete = new HttpRequestMessage(methode, new Uri(new Uri(adresse), chemin)) { Content = contenu };
+            using var reponse = await client.SendAsync(requete, ct).ConfigureAwait(false);
+            var octets = await reponse.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            string? raison = null;
+            if (!reponse.IsSuccessStatusCode)
+            {
+                try
+                {
+                    raison = (JsonNode.Parse(octets) as JsonObject)?["reason"]?.ToString();
+                }
+                catch (JsonException)
+                {
+                    // Un corps qui n'est pas du JSON : le statut suffit.
+                }
+            }
+
+            return ((int)reponse.StatusCode, raison, reponse.IsSuccessStatusCode ? octets : null, reponse.Headers);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or UriFormatException)
+        {
+            _journal?.LogDebug(ex, "ADVENTURE : relais {Adresse} injoignable", adresse);
+            return (null, "offline", null, null);
+        }
+        finally
+        {
+            client.Dispose();
+        }
+    }
+
+    public async Task<(bool Ok, string? Raison)> DeposerAuRelaisAsync(string aventure, string version, string genre, string empreinte, string but, byte[] octets, CancellationToken ct)
+    {
+        using var comprime = new MemoryStream();
+        using (var gzip = new GZipStream(comprime, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            gzip.Write(octets);
+        }
+
+        var chemin = "relay/" + empreinte + "?adventure=" + Uri.EscapeDataString(aventure) + "&version=" + Uri.EscapeDataString(version)
+                     + "&kind=" + genre + "&purpose=" + Uri.EscapeDataString(but) + "&encoding=gzip";
+        var corps = comprime.ToArray();
+        var rendu = await AdventureRelaisAdresses.EssayerAsync<byte[]>(AdressesDuRelais(), async adresse =>
+        {
+            var contenu = new ByteArrayContent(corps);
+            contenu.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+            var (statut, raison, reponse, _) = await AppelRelaisAsync(adresse, HttpMethod.Put, chemin, contenu, TimeSpan.FromMinutes(2), ct).ConfigureAwait(false);
+            return (statut, raison, reponse);
+        }).ConfigureAwait(false);
+        return (rendu.Valeur is not null, rendu.Raison);
+    }
+
+    public async Task<IReadOnlyList<AdventureObjetAuRelais>?> EnAttenteAuRelaisAsync(CancellationToken ct)
+    {
+        var rendu = await AdventureRelaisAdresses.EssayerAsync<byte[]>(AdressesDuRelais(), async adresse =>
+        {
+            var (statut, raison, reponse, _) = await AppelRelaisAsync(adresse, HttpMethod.Get, "relay/pending", null, TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+            return (statut, raison, reponse);
+        }).ConfigureAwait(false);
+        if (rendu.Valeur is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return (JsonNode.Parse(rendu.Valeur) as JsonObject)?["items"] is JsonArray items ? items.Select(Lire<AdventureObjetAuRelais>).OfType<AdventureObjetAuRelais>().ToList() : [];
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    public async Task<byte[]?> PrendreAuRelaisAsync(string aventure, string empreinte, CancellationToken ct)
+    {
+        var rendu = await AdventureRelaisAdresses.EssayerAsync<byte[]>(AdressesDuRelais(), async adresse =>
+        {
+            var (statut, raison, reponse, entetes) = await AppelRelaisAsync(adresse, HttpMethod.Get, "relay/" + empreinte + "?adventure=" + Uri.EscapeDataString(aventure), null,
+                TimeSpan.FromMinutes(2), ct).ConfigureAwait(false);
+            return (statut, raison, reponse is null ? null : Decompresser(reponse, entetes));
+        },
+            // L'empreinte du BRUT est recalculee a chaque prise, quelle que soit l'adresse : un secours n'est jamais cru sur parole.
+            brut => string.Equals(AdventureStockage.Empreinte(brut), empreinte, StringComparison.OrdinalIgnoreCase)).ConfigureAwait(false);
+        return rendu.Valeur;
+    }
+
+    /// <summary>Le corps d'un objet du relais : gzip (<c>X-Object-Encoding</c>) rendu brut, jamais plus de 32 Mo ; faux ou trop grand : null.</summary>
+    internal static byte[]? Decompresser(byte[] octets, HttpResponseHeaders? entetes)
+    {
+        if (entetes is null || !entetes.TryGetValues("X-Object-Encoding", out var codage) || !codage.Contains("gzip", StringComparer.OrdinalIgnoreCase))
+        {
+            return octets;
+        }
+
+        try
+        {
+            using var entree = new MemoryStream(octets);
+            using var gzip = new GZipStream(entree, CompressionMode.Decompress);
+            using var sortie = new MemoryStream();
+            var tampon = new byte[81920];
+            int lu;
+            while ((lu = gzip.Read(tampon, 0, tampon.Length)) > 0)
+            {
+                sortie.Write(tampon, 0, lu);
+                if (sortie.Length > 32L * 1024 * 1024)
+                {
+                    return null;
+                }
+            }
+
+            return sortie.ToArray();
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    public async Task<bool> RelaisPrisAsync(string aventure, string version, string empreinte, CancellationToken ct)
+    {
+        var corps = JsonSerializer.SerializeToUtf8Bytes(new { adventure = aventure, version });
+        var rendu = await AdventureRelaisAdresses.EssayerAsync<byte[]>(AdressesDuRelais(), async adresse =>
+        {
+            var contenu = new ByteArrayContent(corps);
+            contenu.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+            var (statut, raison, reponse, _) = await AppelRelaisAsync(adresse, HttpMethod.Post, "relay/" + empreinte + "/taken", contenu, TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+            return (statut, raison, reponse);
+        }).ConfigureAwait(false);
+        return rendu.Valeur is not null;
     }
 
     public async Task<bool> FermerSeanceAsync(string aventure, string raison, long? dureeS, CancellationToken ct)
@@ -430,22 +734,29 @@ public sealed class AdventureSiteClient : IAdventureSite
 
     public async Task<AdventureDepot> DeposerVersionAsync(AdventureVersion version, CancellationToken ct)
     {
-        var r = await AppelerAsync(HttpMethod.Post, version.Adventure + "/versions", new
+        var corps = new JsonObject
         {
             // Le meme identifiant a chaque essai : l'appel est rejouable, jamais deux versions (CONTRAT.md §5).
-            version_ref = version.Id,
+            ["version_ref"] = version.Id,
             // La seance d'origine : le site verifie l'hote de CETTE seance, meme apres une coupure de plus de 15 min (grace de 24 h).
-            session_id = version.SessionId,
-            base_seq = version.BaseSeq,
-            state_sha256 = version.StateSha256,
-            save_sha256 = version.SaveSha256,
-            shot_sha256 = version.CaptureSha256,
-            players = version.Players,
-            seats = version.Seats.Select(p => new { seat = p.Seat, handle = p.Handle }),
-            duration_s = version.DurationS,
-            reason = version.Reason,
-            core_version = version.CoreSha256,
-        }, ct).ConfigureAwait(false);
+            ["session_id"] = version.SessionId,
+            ["base_seq"] = version.BaseSeq,
+            ["state_sha256"] = version.StateSha256,
+            ["save_sha256"] = version.SaveSha256,
+            ["shot_sha256"] = version.CaptureSha256,
+            ["players"] = version.Players,
+            ["seats"] = new JsonArray(version.Seats.Select(p => (JsonNode)new JsonObject { ["seat"] = p.Seat, ["handle"] = p.Handle, ["takes_over"] = p.TakesOver }).ToArray()),
+            ["duration_s"] = version.DurationS,
+            ["reason"] = version.Reason,
+            ["core_version"] = version.CoreSha256,
+        };
+        if (version.EstLocal)
+        {
+            // v2.1 : les fichiers restent chez les bornes ; le site crie les trois empreintes sur parole et ne les controle qu'au relais.
+            corps["copy"] = "local";
+        }
+
+        var r = await AppelerAsync(HttpMethod.Post, version.Adventure + "/versions", corps, ct).ConfigureAwait(false);
         if (r is null)
         {
             return AdventureDepot.APlusTard("offline");
@@ -453,7 +764,11 @@ public sealed class AdventureSiteClient : IAdventureSite
 
         if (Reussi(r))
         {
-            return AdventureDepot.Parti;
+            var partage = r.Value.Corps["share"] as JsonObject;
+            string[] Liste(JsonNode? n) => (n as JsonArray)?.Select(Texte).OfType<string>().ToArray() ?? [];
+            return version.EstLocal
+                ? AdventureDepot.Parti with { Partage = new AdventurePartage(Liste(r.Value.Corps["holders"]), Liste(partage?["to"]), Texte(partage?["purpose"])) }
+                : AdventureDepot.Parti;
         }
 
         var raison = Raison(r);
