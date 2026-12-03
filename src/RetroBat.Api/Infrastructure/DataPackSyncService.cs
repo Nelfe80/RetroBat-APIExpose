@@ -137,6 +137,8 @@ public sealed class DataPackSyncService : BackgroundService
             var opt = _options.CurrentValue.DataPack;
             var result = new DataPackSyncResult { StartedUtc = DateTime.UtcNow, Repository = opt.Repository };
             var state = LoadState();
+            var avant = EmpreinteDeLEtat(state);
+            var ecritLe = EcritLe();
             using var client = _httpFactory.CreateClient();
             client.Timeout = TimeSpan.FromMinutes(10);
             client.DefaultRequestHeaders.UserAgent.ParseAdd("APIExpose-DataPackSync");
@@ -177,7 +179,9 @@ public sealed class DataPackSyncService : BackgroundService
                 state.LastSyncUtc = DateTime.UtcNow;
                 state.ApiVersion = ApiExposeVersion.Current;
             }
-            SaveState(state);
+            // Audit disque du 03/12 : le fichier (3,6 Mo) etait reecrit chaque heure meme sans changement. On n'ecrit que si
+            // le contenu (hors date) a change, ou si la date de derniere synchro a plus de 6 h (le delai de demarrage la lit).
+            if (DoitEcrireLEtat(avant, EmpreinteDeLEtat(state), ecritLe, DateTime.UtcNow, RenouvellementDeLaDate)) SaveState(state);
             result.FinishedUtc = DateTime.UtcNow;
             Dernier = result;
             _logger.LogInformation(
@@ -693,6 +697,31 @@ public sealed class DataPackSyncService : BackgroundService
         }
         return new SyncState();
     }
+
+    /// <summary>Au plus tard toutes les 6 h la date de derniere synchro est reecrite (un redemarrage ne resynchronise pas pour rien).</summary>
+    internal static readonly TimeSpan RenouvellementDeLaDate = TimeSpan.FromHours(6);
+
+    /// <summary>Le contenu de l'etat SANS la date de synchro : ce qui dit « quelque chose a change ». Pur.</summary>
+    private static string EmpreinteDeLEtat(SyncState etat)
+    {
+        var copie = new SyncState
+        {
+            LastTreeSha = etat.LastTreeSha, Folders = etat.Folders, ApiVersion = etat.ApiVersion,
+            Files = etat.Files, Systems = etat.Systems, Iccards = etat.Iccards,
+        };
+        return JsonSerializer.Serialize(copie, Json);
+    }
+
+    private DateTime EcritLe()
+    {
+        try { return File.Exists(StatePath) ? File.GetLastWriteTimeUtc(StatePath) : DateTime.MinValue; }
+        catch (IOException) { return DateTime.MinValue; }
+    }
+
+    /// <summary>L'etat est-il a ecrire ? Oui si son contenu a change, ou si le fichier n'a pas ete ecrit depuis le renouvellement. Pur.</summary>
+    internal static bool DoitEcrireLEtat(string avant, string apres, DateTime fichierEcritLe, DateTime maintenantUtc, TimeSpan renouvellement)
+        => !string.Equals(avant, apres, StringComparison.Ordinal) || fichierEcritLe == DateTime.MinValue
+           || maintenantUtc - fichierEcritLe >= renouvellement || maintenantUtc < fichierEcritLe;
 
     private void SaveState(SyncState state)
     {

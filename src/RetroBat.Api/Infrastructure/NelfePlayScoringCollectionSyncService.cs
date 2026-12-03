@@ -1311,7 +1311,7 @@ public sealed class NelfePlayScoringCollectionSyncService : BackgroundService
         }
     }
 
-    internal static string? Md5DuContenu(string chemin, long plafond) => EmpreintesDuContenu(chemin, RegleSansEnTete.Aucune, plafond).Md5;
+    internal static string? Md5DuContenu(string chemin, long plafond) => EmpreintesPourLesListes(chemin, RegleSansEnTete.Aucune, plafond).Md5;
 
     /// <summary>
     /// Le md5 du contenu SANS SON EN-TETE, a la RetroAchievements (<see cref="EmpreinteSansEnTete"/>), pour un fichier de ce
@@ -1319,13 +1319,34 @@ public sealed class NelfePlayScoringCollectionSyncService : BackgroundService
     /// </summary>
     internal static string? SansEnTeteDuContenu(string chemin, string? systemId)
         => EmpreinteSansEnTete.RegleDu(systemId) is var regle and not RegleSansEnTete.Aucune
-            ? EmpreintesDuContenu(chemin, regle, PlafondMd5).SansEnTete
+            ? EmpreintesPourLesListes(chemin, regle, PlafondMd5).SansEnTete
             : null;
 
     /// <summary>
     /// Le md5 du contenu et, si la regle en a une, son md5 sans en-tete : une seule lecture pour les deux. Le md5 seul est
     /// garde aussi sous la regle « Aucune », pour que l'appelant qui ne demande que lui ne relise pas le fichier.
     /// </summary>
+    internal static (string? Md5, string? SansEnTete) EmpreintesPourLesListes(string chemin, RegleSansEnTete regle, long plafond)
+    {
+        // Les empreintes pour RECONNAITRE un jeu dans une liste (collections) : comme EmpreintesDuContenu, mais retrouvees d'abord dans la
+        // table du disque (EmpreintesPersistees, par chemin, taille, date, plafond et regle) pour ne pas relire les ROM a chaque demarrage.
+        // JAMAIS pour certifier : passeports, attestations, defis, fantomes et temoins appellent EmpreintesDuContenu, qui calcule pour de bon.
+        try
+        {
+            var info = new FileInfo(chemin);
+            if (!info.Exists) return (null, null);
+            var cle = info.FullName + "|" + info.Length + "|" + info.LastWriteTimeUtc.Ticks + "|" + plafond + "|" + regle;
+            if (EmpreintesPersistees.TryGet(cle, out var gardee)) return gardee;
+            var calculees = EmpreintesDuContenu(chemin, regle, plafond);
+            EmpreintesPersistees.Poser(cle, calculees);
+            return calculees;
+        }
+        catch (Exception ex) when (ContenuDUneRom.EstUneLectureRatee(ex))
+        {
+            return (null, null);
+        }
+    }
+
     internal static (string? Md5, string? SansEnTete) EmpreintesDuContenu(string chemin, RegleSansEnTete regle, long plafond)
     {
         try

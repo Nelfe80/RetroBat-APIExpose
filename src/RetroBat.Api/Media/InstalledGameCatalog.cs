@@ -103,7 +103,7 @@ public sealed class InstalledGameCatalog
         {
             foreach (var noeud in ReadGamelist(gamelist))
             {
-                var brut = noeud.Element("path")?.Value?.Trim();
+                var brut = noeud.Path;
                 if (string.IsNullOrWhiteSpace(brut))
                 {
                     continue;
@@ -119,14 +119,14 @@ public sealed class InstalledGameCatalog
                     frontendSystemId,
                     canonique,
                     chemin,
-                    noeud.Element("name")?.Value?.Trim(),
-                    Text(noeud, "md5"),
-                    Text(noeud, "cheevosHash") ?? Text(noeud, "hash"),
+                    noeud.Name,
+                    noeud.Md5,
+                    noeud.Hash,
                     fromGamelist: true,
                     // Le choix d'emulateur fait POUR CE JEU dans EmulationStation : c'est une
                     // metadonnee de la fiche, pas un reglage d'es_settings.
-                    emulateur: Text(noeud, "emulator"),
-                    coeur: Text(noeud, "core"),
+                    emulateur: noeud.Emulator,
+                    coeur: noeud.Core,
                     avecGroupe: avecGroupe));
             }
         }
@@ -235,7 +235,7 @@ public sealed class InstalledGameCatalog
 
             foreach (var noeud in ReadGamelist(gamelist))
             {
-                var brut = noeud.Element("path")?.Value?.Trim();
+                var brut = noeud.Path;
                 if (string.IsNullOrWhiteSpace(brut))
                 {
                     continue;
@@ -243,8 +243,8 @@ public sealed class InstalledGameCatalog
 
                 if (string.Equals(ResolveAbsolutePath(racine, brut), absolutePath, StringComparison.OrdinalIgnoreCase))
                 {
-                    md5 = Text(noeud, "md5");
-                    cheevos = Text(noeud, "cheevosHash") ?? Text(noeud, "hash");
+                    md5 = noeud.Md5;
+                    cheevos = noeud.Hash;
                     break;
                 }
             }
@@ -333,12 +333,45 @@ public sealed class InstalledGameCatalog
         return trouves;
     }
 
-    private static IEnumerable<XElement> ReadGamelist(string path)
+    /// <summary>Ce que l'inventaire retient d'un jeu d'une gamelist (les champs sont deja nettoyes).</summary>
+    internal sealed record EntreeDeGamelist(string? Path, string? Name, string? Md5, string? Hash, string? Emulator, string? Core);
+
+    // Nettoyage disque 1.9.239 : les gamelists (9,4 Mo en tout) etaient analysees en XML a chaque passe de 5 min par trois services.
+    // On garde la projection utile (pas l'arbre XML), par (chemin, taille, date) : une gamelist qui change est relue.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Taille, long Ticks, IReadOnlyList<EntreeDeGamelist> Entrees)> Gamelists
+        = new(StringComparer.OrdinalIgnoreCase);
+
+    private const int GamelistsGardeesAuPlus = 32;
+
+    /// <summary>Nombre d'analyses XML reellement faites (pour les tests).</summary>
+    internal static int GamelistsAnalysees;
+
+    internal static void OublierLesGamelists() { Gamelists.Clear(); GamelistsAnalysees = 0; }
+
+    internal static IReadOnlyList<EntreeDeGamelist> ReadGamelist(string path)
     {
         try
         {
+            var info = new FileInfo(path);
+            var taille = info.Length;
+            var ticks = info.LastWriteTimeUtc.Ticks;
+            var cle = System.IO.Path.GetFullPath(path);
+            if (Gamelists.TryGetValue(cle, out var vue) && vue.Taille == taille && vue.Ticks == ticks) return vue.Entrees;
             using var flux = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            return XDocument.Load(flux).Root?.Elements("game").ToList() ?? [];
+            var entrees = (XDocument.Load(flux).Root?.Elements("game") ?? [])
+                .Select(n => new EntreeDeGamelist(n.Element("path")?.Value?.Trim(), n.Element("name")?.Value?.Trim(), Text(n, "md5"),
+                    Text(n, "cheevosHash") ?? Text(n, "hash"), Text(n, "emulator"), Text(n, "core")))
+                .ToList();
+            Interlocked.Increment(ref GamelistsAnalysees);
+            // Un fichier qui a bouge pendant la lecture ne se retient pas.
+            var apres = new FileInfo(path);
+            if (apres.Length == taille && apres.LastWriteTimeUtc.Ticks == ticks)
+            {
+                if (Gamelists.Count >= GamelistsGardeesAuPlus) Gamelists.Clear();
+                Gamelists[cle] = (taille, ticks, entrees);
+            }
+
+            return entrees;
         }
         catch (Exception)
         {

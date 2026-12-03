@@ -60,11 +60,8 @@ public static class RetroArchNelfePlay
     internal static string ValeurDeLaMarque(string[] lignes, string cle)
         => lignes.Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith(cle + "=", StringComparison.OrdinalIgnoreCase))?[(cle.Length + 1)..].Trim() ?? "";
 
-    internal static string Sha256De(string chemin)
-    {
-        using var flux = File.Open(chemin, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(flux)).ToLowerInvariant();
-    }
+    /// <summary>Empreinte d'un exe, relue seulement quand sa taille ou sa date change (<see cref="EmpreinteEnCache"/>).</summary>
+    internal static string Sha256De(string chemin) => EmpreinteEnCache.Sha256De(chemin);
 
     /// <summary>
     /// LES RESTES DE LA NOCTURNE (2026-10-17) : les fichiers que la nocturne ajoute a la racine de RetroArch 1.22.2, a leur

@@ -748,6 +748,7 @@ builder.Services.AddHostedService<RetroBat.Api.Replay.Video.ReplayVideoScheduler
 // Chaque partie est filmee par RetroArch pendant le jeu ; le film ne part que si c'est un record.
 builder.Services.AddSingleton<RetroBat.Api.Replay.Video.ReplayCaptureService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RetroBat.Api.Replay.Video.ReplayCaptureService>());
+builder.Services.AddHostedService<RetroBat.Api.Infrastructure.PurgeDuDisqueService>();
 // Le premier rang qui tombe, en direct : le site previent tout le monde, la borne recopie le film sur YouTube Live.
 builder.Services.AddSingleton<RetroBat.Api.Replay.Video.DirectDuRecordService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RetroBat.Api.Replay.Video.DirectDuRecordService>());

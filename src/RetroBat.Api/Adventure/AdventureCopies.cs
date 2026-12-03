@@ -165,8 +165,23 @@ public static class AdventureRotation
 
         var parents = versions.Select(v => v.ParentVersionId).Where(p => !string.IsNullOrEmpty(p)).ToHashSet(StringComparer.Ordinal);
         var plusRecente = versions.OrderByDescending(v => v.CreatedUtc).First().Id;
+        // Nettoyage disque 1.9.239 : la jumelle la plus recente d'une version a garder (pin du site) est gardee tant que cette borne n'a pas la
+        // copie exacte : sans elle, la borne n'aurait plus de quoi reprendre cette version que par le relais (V8.a).
+        var jumellesGardees = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var groupe in versions.Where(AdventureCopies.EstUneJumelle).Where(v => !string.IsNullOrEmpty(v.TwinOf) && pins?.Contains(v.TwinOf!) == true)
+                     .GroupBy(v => v.TwinOf!, StringComparer.Ordinal))
+        {
+            if (versions.Any(v => !AdventureCopies.EstUneJumelle(v) && v.Id == groupe.Key))
+            {
+                continue;
+            }
+
+            jumellesGardees.Add(groupe.OrderByDescending(v => v.CreatedUtc).First().Id);
+        }
+
         bool Protegee(AdventureVersion v)
-            => v.Id == plusRecente || parents.Contains(v.Id) || v.Reason == AdventureRaisons.Fin || pins?.Contains(v.Id) == true;
+            => v.Id == plusRecente || parents.Contains(v.Id) || v.Reason == AdventureRaisons.Fin || pins?.Contains(v.Id) == true
+               || jumellesGardees.Contains(v.Id);
 
         // v2.2 : une aventure = une suite de versions (la lignee d'une copie est une AUTRE aventure, rangee dans son propre dossier).
         var candidates = versions.OrderByDescending(v => v.CreatedUtc).Where(v => !Protegee(v)).Skip(IntermediairesGardees).ToList();

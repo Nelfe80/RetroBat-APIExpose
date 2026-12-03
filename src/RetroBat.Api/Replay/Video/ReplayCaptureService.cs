@@ -1838,6 +1838,24 @@ public sealed class ReplayCaptureService : BackgroundService
         _ = Task.Run(() => _publication.SignalerNonCaptureAsync(replayId, code, texte.Length == 0 ? null : texte, _arret));
     }
 
+    /// <summary>Le dossier des fiches de films gardes (state/nelfenet/replay/captures).</summary>
+    internal string DossierDesCaptures => _dossier;
+
+    /// <summary>Les dossiers ou RetroArch peut laisser un film orphelin : celui de retroarch.cfg et celui par defaut (purge du disque).</summary>
+    internal static IReadOnlyList<string> DossiersDesFilmsDeRetroArch()
+    {
+        var dossiers = new List<string> { DossierDesFilmsParDefaut };
+        try
+        {
+            if (Valeur(LireRetroArch(), "recording_output_directory") is { Length: > 0 } cfg
+                && !string.Equals(cfg, "default", StringComparison.OrdinalIgnoreCase)
+                && !dossiers.Contains(cfg, StringComparer.OrdinalIgnoreCase))
+                dossiers.Add(cfg);
+        }
+        catch (Exception) { /* retroarch.cfg illisible : le dossier par defaut seul */ }
+        return dossiers;
+    }
+
     /// <summary>Le dossier des films que l'API donne a RetroArch quand retroarch.cfg n'en a pas : celui de RetroBat.</summary>
     internal static string DossierDesFilmsParDefaut => Path.Combine(RetroBatPaths.RetroBatRoot, "records", "output");
 

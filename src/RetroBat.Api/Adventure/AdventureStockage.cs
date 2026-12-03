@@ -291,10 +291,9 @@ public sealed class AdventureStockage
             SupprimerVersion(aventure, id);
         }
 
-        if (aEffacer.Count > 0)
-        {
-            PurgerLesObjets(maintenantUtc, enFile);
-        }
+        // Les objets orphelins se purgent a chaque tour, meme sans version effacee : une purge interrompue (objet tenu, coupure) ne restait
+        // sinon jamais reprise tant qu'aucune autre version ne tombait (nettoyage disque 1.9.239).
+        PurgerLesObjets(maintenantUtc, enFile);
 
         return aEffacer.Count;
     }

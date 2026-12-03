@@ -6247,16 +6247,11 @@ public sealed class NelfePlayScoringReporter : BackgroundService
     }
 
     // Trace de diagnostic best-effort (le log ILogger n'a pas de sink fichier ici).
-    private static void Trace(string msg)
-    {
-        try
-        {
-            System.IO.File.AppendAllText(
-                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "nelfe_scoring.log"),
-                $"{DateTime.Now:HH:mm:ss.fff} {msg}\n");
-        }
-        catch { }
-    }
+    // Audit disque du 03/12 : un fichier garde ouvert, 2 Mo x (courant + 2 anciens) au plus (JournalAvecRotation).
+    private static readonly JournalAvecRotation JournalDeTrace =
+        new(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "nelfe_scoring.log"), 2 * 1024 * 1024, 2);
+
+    private static void Trace(string msg) => JournalDeTrace.Ecrire($"{DateTime.Now:HH:mm:ss.fff} {msg}");
 
     // ── Brouillons scelles et file d'envoi (piste B, 2026-10-04) ─────────────────
 
