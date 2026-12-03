@@ -30,15 +30,15 @@ public class AdventureV2Tests : IDisposable
     // ── les JSON reels du lot B ────────────────────────────────────────────────────────────────────
 
     private const string VueBarriere = """
-    {"id":"77777777777777777777777777777777","session":"aba3626ecfddc7c5fc717061211d96d7","storage":2,"plan":{"branch":{"id":"42c7b70a4d9e239a3914f7f1884d00b6","name":"Branche 4","kind":"fork","parent_branch":"2bfebbbb7faf4e9f37a374e4cd1461af"},"alternatives":[{"id":"096c2cad319fec8cd2ca05f9567cb4d3","name":"Essai du boss","match":"fork","last_played_at":"2026-12-03T20:02:28Z"},{"id":"2bfebbbb7faf4e9f37a374e4cd1461af","name":"Branche 2","match":"fork","last_played_at":"2026-12-03T20:00:52Z"}],"chosen":{"version":"55555555555555555555555555555555","seq":5,"created_at":"2026-12-03T20:00:52Z"},"latest":{"version":"55555555555555555555555555555555","seq":5,"created_at":"2026-12-03T20:00:52Z"},"older":null,"resume":"state","via":"exact","host_pick":"dddddddddddddddd","transfer":{"from":"aaaaaaaaaaaaaaaa","to":"dddddddddddddddd"},"seats":[{"seat":1,"handle":"aaaaaaaaaaaaaaaa","hero_of":null},{"seat":2,"handle":"dddddddddddddddd","hero_of":"bbbbbbbbbbbbbbbb"}],"notice":{"code":"branch_fork","params":{"branch":"Branche 4","parent":"Branche 2","names":["A","D"],"date":"2026-12-03T20:00:52Z"}}},"prep":{"state":"waiting","deadline_ms":46000},"relay_requests":[{"request":"c51a5e13c91a9e387fd84c088b86ba72","version":"55555555555555555555555555555555","kinds":["state","save"],"sha256":{"state":"3824d92396e98fe63951c61aa5cdab52d3704996b04d3870cfa0a58db08581c5","save":"9c53d3c5a57118603ac15d4c5bfcfb146985ae59bcdfa96c707b17565bd3f2cb"},"purpose":"resume","for":["dddddddddddddddd"],"deadline_ms":46000,"ticket":null}],"relay":[]}
+    {"id":"av-1","session":"7442ddbd9567457303f8d77d3ab9f2bc","storage":2,"parent":{"id":"77777777777777777777777777777777","title":"Kirby test"},"plan":{"adventure":{"id":"av-1","title":"Kirby test (2)","parent_id":"77777777777777777777777777777777"},"chosen":{"version":"55555555555555555555555555555555","seq":2,"created_at":"2026-12-03T20:00:52Z"},"latest":{"version":"55555555555555555555555555555555","seq":2,"created_at":"2026-12-03T20:00:52Z"},"older":null,"resume":"state","via":"exact","host_pick":"dddddddddddddddd","transfer":{"from":"aaaaaaaaaaaaaaaa","to":"dddddddddddddddd"},"seats":[{"seat":1,"handle":"aaaaaaaaaaaaaaaa","hero_of":null},{"seat":2,"handle":"dddddddddddddddd","hero_of":"bbbbbbbbbbbbbbbb"}],"notice":{"code":"resume","params":{"title":"Kirby test (2)","names":["A","D"],"date":"2026-12-03T20:00:52Z"}}},"prep":{"state":"waiting","deadline_ms":46000},"relay_requests":[{"request":"9ad83cf39aaa6f6348289129ffc7df4a","version":"55555555555555555555555555555555","kinds":["state","save"],"sha256":{"state":"3824d92396e98fe63951c61aa5cdab52d3704996b04d3870cfa0a58db08581c5","save":"9c53d3c5a57118603ac15d4c5bfcfb146985ae59bcdfa96c707b17565bd3f2cb"},"purpose":"resume","for":["dddddddddddddddd"],"deadline_ms":46000,"ticket":null}],"relay":[]}
     """;
 
     private const string VueContinue = """
-    {"id":"77777777777777777777777777777777","session":"892ce015bc72f9f0b77f051ba4ad5514","storage":2,"plan":{"branch":{"id":"2d884ebf7fceb5ee594c651060fc575d","name":"Branche 1","kind":"continue","parent_branch":"2d884ebf7fceb5ee594c651060fc575d"},"alternatives":[],"chosen":{"version":"99999999999999999999999999999992","seq":2,"created_at":"2026-11-30T12:00:00Z"},"latest":{"version":"99999999999999999999999999999992","seq":2,"created_at":"2026-11-30T12:00:00Z"},"older":null,"resume":"state","via":"exact","host_pick":"bbbbbbbbbbbbbbbb","transfer":null,"seats":[{"seat":1,"handle":"aaaaaaaaaaaaaaaa","hero_of":null},{"seat":2,"handle":"bbbbbbbbbbbbbbbb","hero_of":null}],"notice":{"code":"branch_continue","params":{"branch":"Branche 1","parent":"Branche 1","names":["B","A"],"date":"2026-11-30T12:00:00Z"}}},"prep":{"state":"none","deadline_ms":null},"relay_requests":[],"relay":[]}
+    {"id":"av-1","session":"0fda21bfabff1154240f134eaf00ead3","storage":2,"parent":null,"plan":{"adventure":{"id":"av-1","title":"","parent_id":null},"chosen":{"version":"99999999999999999999999999999992","seq":2,"created_at":"2026-11-30T12:00:00Z"},"latest":{"version":"99999999999999999999999999999992","seq":2,"created_at":"2026-11-30T12:00:00Z"},"older":null,"resume":"state","via":"exact","host_pick":"bbbbbbbbbbbbbbbb","transfer":null,"seats":[{"seat":1,"handle":"aaaaaaaaaaaaaaaa","hero_of":null},{"seat":2,"handle":"bbbbbbbbbbbbbbbb","hero_of":null}],"notice":{"code":"resume","params":{"title":"","names":["B","A"],"date":"2026-11-30T12:00:00Z"}}},"prep":{"state":"none","deadline_ms":null},"relay_requests":[],"relay":[]}
     """;
 
     private const string PlanEcheance = """
-    {"branch":{"id":"2aaf12c6e379f3bf2dfd8048e58ace46","name":"Branche 4","kind":"fork","parent_branch":"2bfebbbb7faf4e9f37a374e4cd1461af"},"alternatives":[],"chosen":null,"latest":{"version":"77777777777777777777777777777777","seq":7,"created_at":"2026-12-03T20:03:57Z"},"older":{"latest":{"version":"77777777777777777777777777777777","seq":7,"created_at":"2026-12-03T20:03:57Z"},"chosen":{"version":"55555555555555555555555555555555","seq":5,"created_at":"2026-12-03T20:00:52Z"},"holders_of_latest":[]},"resume":"fresh","via":"exact","host_pick":"eeeeeeeeeeeeeeee","transfer":null,"seats":[{"seat":1,"handle":"aaaaaaaaaaaaaaaa","hero_of":null},{"seat":2,"handle":"eeeeeeeeeeeeeeee","hero_of":"bbbbbbbbbbbbbbbb"}],"notice":{"code":"prep_timeout_fresh","params":{"date2":null}}}
+    {"adventure":{"id":"av-1","title":"Kirby test (2)","parent_id":"77777777777777777777777777777777"},"chosen":null,"latest":{"version":"77777777777777777777777777777777","seq":3,"created_at":"2026-12-03T20:07:11Z"},"older":{"latest":{"version":"77777777777777777777777777777777","seq":3,"created_at":"2026-12-03T20:07:11Z"},"chosen":{"version":"55555555555555555555555555555555","seq":2,"created_at":"2026-12-03T20:00:52Z"},"holders_of_latest":[]},"resume":"fresh","via":"exact","host_pick":"eeeeeeeeeeeeeeee","transfer":null,"seats":[{"seat":1,"handle":"aaaaaaaaaaaaaaaa","hero_of":null},{"seat":2,"handle":"eeeeeeeeeeeeeeee","hero_of":"bbbbbbbbbbbbbbbb"}],"notice":{"code":"prep_timeout_fresh","params":{"date2":null}}}
     """;
 
     private static MultiplayerAventure Vue(string json) => JsonSerializer.Deserialize<MultiplayerAventure>(json, Web)!;
@@ -55,8 +55,10 @@ public class AdventureV2Tests : IDisposable
         var a = Vue(VueBarriere);
 
         Assert.Equal(2, a.Storage);
-        Assert.Equal("42c7b70a4d9e239a3914f7f1884d00b6", a.Plan!.Branch!.Id);
-        Assert.True(a.Plan.Branch.EstUneFourche);
+        Assert.Equal("av-1", a.Plan!.Adventure!.Id);
+        Assert.Equal("77777777777777777777777777777777", a.Plan.Adventure.ParentId);
+        Assert.True(a.Plan.EstUneCopie);
+        Assert.Equal("Kirby test", a.Parent!.Title);
         Assert.Equal("55555555555555555555555555555555", a.Plan.Chosen!.Version);
         Assert.Equal(D, a.Plan.HostPick);
         Assert.Equal(A, a.Plan.Transfer!.From);
@@ -83,7 +85,7 @@ public class AdventureV2Tests : IDisposable
 
     [Fact]
     public void Un_plan_provisoire_n_est_pas_definitif()
-        => Assert.False(Vue("""{"id":"x","plan":{"branch":{"id":"b","name":"B 1","kind":"continue"},"provisional":true}}""").Plan!.Definitif);
+        => Assert.False(Vue("""{"id":"x","plan":{"adventure":{"id":"b","title":"B 1"},"provisional":true}}""").Plan!.Definitif);
 
     // ── le choix de la copie (banc du lot H) ───────────────────────────────────────────────────────
 
@@ -183,7 +185,7 @@ public class AdventureV2Tests : IDisposable
     // ── la rotation (V6) ──────────────────────────────────────────────────────────────────────
 
     private static AdventureVersion Chaine(string id, int jour, string branche = "b1", string? parent = null, string raison = AdventureRaisons.Reguliere)
-        => new() { Id = id, Adventure = "av", BranchId = branche, ParentVersionId = parent, Reason = raison, CreatedUtc = new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc).AddDays(jour) };
+        => new() { Id = id, Adventure = "av", ParentVersionId = parent, Reason = raison, CreatedUtc = new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc).AddDays(jour) };
 
     [Fact]
     public void La_rotation_garde_les_3_dernieres_et_ne_touche_jamais_aux_tetes_parents_fins_et_pins()
@@ -244,7 +246,7 @@ public class AdventureV2Tests : IDisposable
         {
             s.GarderVersion(new AdventureVersion
             {
-                Id = "v" + i, Adventure = "av", BranchId = "b1", Reason = AdventureRaisons.SauvegardeDuJeu, CreatedUtc = _heure.AddDays(-300 + i),
+                Id = "v" + i, Adventure = "av", Reason = AdventureRaisons.SauvegardeDuJeu, CreatedUtc = _heure.AddDays(-300 + i),
                 StateSha256 = i == 1 ? objetSeul : objetPartage,
             });
         }
@@ -295,41 +297,35 @@ public class AdventureV2Tests : IDisposable
     [Fact]
     public void Les_notices_du_site_vont_aux_cles_du_Data_Pack_et_leurs_parametres_sont_remplaces()
     {
-        Assert.Equal("adventure.branch.fork", AdventurePreparation.CleDeLaNotice("branch_fork"));
-        Assert.Equal("adventure.branch.continue", AdventurePreparation.CleDeLaNotice("branch_continue"));
+        Assert.Equal("adventure.save.auto_copy", AdventurePreparation.CleDeLaNotice("auto_copy"));
+        Assert.Equal("adventure.save.copy_failed", AdventurePreparation.CleDeLaNotice("copy_failed"));
+        Assert.Equal("adventure.save.latest", AdventurePreparation.CleDeLaNotice("resume"));
         Assert.Equal("adventure.save.older", AdventurePreparation.CleDeLaNotice("older"));
         Assert.Equal("adventure.save.prep_timeout_fresh", AdventurePreparation.CleDeLaNotice("prep_timeout_fresh"));
         Assert.Equal("adventure.save.latest", AdventurePreparation.CleDeLaNotice("../hack"[..0]));   // un code vide ou illisible : la reprise ordinaire
 
-        var plan = Vue(VueBarriere).Plan!;
-        var texte = AdventurePreparation.TexteDeLaNotice(plan, (_, repli) => repli);
-        Assert.Contains("Branche 4", texte);
-        Assert.Contains("Branche 2", texte);
-        Assert.Contains("03/12/2026", texte);
+        var copie = Vue("""{"id":"c","storage":2,"plan":{"adventure":{"id":"c","title":"Kirby (2)","parent_id":"o"},"copied_from":{"id":"o","title":"Kirby"},"notice":{"code":"auto_copy","params":{"title":"Kirby (2)","original":"","names":["A","C"]}}}}""").Plan!;
+        var texte = AdventurePreparation.TexteDeLaNotice(copie, (_, repli) => repli);
+        Assert.Contains("\"Kirby\"", texte);          // l'original vient de copied_from quand le site ne rend pas son titre dans la notice
+        Assert.Contains("\"Kirby (2)\"", texte);
         Assert.DoesNotContain("%", texte);
-        var francais = AdventurePreparation.TexteDeLaNotice(Vue(VueContinue).Plan!, (cle, _) => cle == "adventure.branch.continue" ? "Reprise de la branche « %branche% » (%noms%)." : "?");
-        Assert.Equal("Reprise de la branche « Branche 1 » (B, A).", francais);
+        var francais = AdventurePreparation.TexteDeLaNotice(Vue(VueContinue).Plan!, (cle, _) => cle == "adventure.save.latest" ? "Reprise (%noms%), le %date%." : "?");
+        Assert.Equal("Reprise (B, A), le 30/11/2026.", francais);
+        Assert.Contains("copy of", "copy of {name}");
     }
 
     [Fact]
-    public void La_ligne_de_la_branche_dit_son_nom_et_si_elle_est_nouvelle_et_R_passe_a_l_alternative_suivante()
+    public void Une_copie_dit_son_aventure_d_origine_et_la_copie_impossible_bloque_la_salle()
     {
         var plan = Vue(VueBarriere).Plan!;
-        Assert.Equal("BRANCH : Branche 4 (new)", AdventurePreparation.LigneDeLaBranche(plan, (_, repli) => repli));
-        Assert.Null(AdventurePreparation.LigneDeLaBranche(null, (_, repli) => repli));
-
-        Assert.Equal("Essai du boss", AdventurePreparation.BrancheSuivante(plan, null)!.Name);
-        Assert.Equal("Branche 2", AdventurePreparation.BrancheSuivante(plan, "096c2cad319fec8cd2ca05f9567cb4d3")!.Name);
-        Assert.Equal("Essai du boss", AdventurePreparation.BrancheSuivante(plan, "2bfebbbb7faf4e9f37a374e4cd1461af")!.Name);   // en rond
-        Assert.Null(AdventurePreparation.BrancheSuivante(Vue(VueContinue).Plan, null));
+        Assert.True(plan.EstUneCopie);
+        Assert.Equal("77777777777777777777777777777777", AdventureDiabloBranches.ParenteDe(plan.Adventure));
+        Assert.Null(AdventureDiabloBranches.ParenteDe(Vue(VueContinue).Plan!.Adventure));
+        var bloquee = Vue("""{"id":"o","storage":2,"plan":{"notice":{"code":"copy_failed","params":{"reason":"full"}},"copy_refused":"full","seats":[],"resume":"fresh"},"prep":{"state":"blocked"}}""");
+        Assert.True(bloquee.Prep!.Bloquee);
+        Assert.False(bloquee.Plan!.Definitif);               // pas d'aventure dans le plan : rien ne se lance
+        Assert.Equal("adventure.save.copy_failed", AdventurePreparation.CleDeLaNotice(bloquee.Plan.Notice!.Code));
     }
-
-    [Fact]
-    public void La_ligne_de_la_branche_s_ajoute_a_la_ligne_du_haut_du_panneau()
-        => Assert.Equal("Kirby · ADVENTURE · no ranking · BRANCH : B (new)",
-            MultiplayerPanelService.InfoDuJeuAventure("Kirby", null, (_, repli) => repli, "BRANCH : B (new)"));
-
-    // ── Diablo : player.ini et roster.json ────────────────────────────────────────────────────────
 
     [Fact]
     public void Le_player_ini_d_un_remplacant_dit_sa_place_le_heros_repris_et_la_branche_et_sa_parente()
@@ -338,7 +334,7 @@ public class AdventureV2Tests : IDisposable
 
         var ini = MultiplayerIdentiteDuJoueur.Contenu(D, "Dave", plan);
 
-        Assert.Equal("id=" + D + "\nname=Dave\nseat=2\ntakes_over=bbbbbbbbbbbbbbbb\nbranch=42c7b70a4d9e239a3914f7f1884d00b6\nparent_branch=2bfebbbb7faf4e9f37a374e4cd1461af\n", ini);
+        Assert.Equal("id=" + D + "\nname=Dave\nseat=2\ntakes_over=bbbbbbbbbbbbbbbb\nbranch=av-1\nparent_branch=77777777777777777777777777777777\n", ini);
     }
 
     [Fact]
@@ -348,7 +344,7 @@ public class AdventureV2Tests : IDisposable
 
         var ini = MultiplayerIdentiteDuJoueur.Contenu("bbbbbbbbbbbbbbbb", "Bob", plan);
 
-        Assert.Equal("id=bbbbbbbbbbbbbbbb\nname=Bob\nseat=2\nbranch=2d884ebf7fceb5ee594c651060fc575d\n", ini);
+        Assert.Equal("id=bbbbbbbbbbbbbbbb\nname=Bob\nseat=2\nbranch=av-1\n", ini);
     }
 
     [Fact]
@@ -368,7 +364,7 @@ public class AdventureV2Tests : IDisposable
 
         Assert.Equal("av-1", racine.GetProperty("adventure").GetString());
         Assert.True(racine.GetProperty("fork").GetBoolean());
-        Assert.Equal("2bfebbbb7faf4e9f37a374e4cd1461af", racine.GetProperty("parent_branch").GetString());
+        Assert.Equal("77777777777777777777777777777777", racine.GetProperty("parent_branch").GetString());
         var occupees = racine.GetProperty("occupied").EnumerateArray().ToList();
         Assert.Equal(2, occupees.Count);
         Assert.Equal("Dave", occupees[1].GetProperty("name").GetString());
@@ -636,7 +632,7 @@ public class AdventureV2Tests : IDisposable
         var json = VueBarriere.Replace("\"relay\":[]", $$"""
             "relay":[{"adventure":"av-1","version":"55555555555555555555555555555555","sha256":"{{sha}}","kind":"state","size_raw":{{octets.Length}},"size_stored":30,"purpose":"resume","expires_ms":604800000,"ticket":null}]
             """);
-        site.Registre = [new AdventureVersion { Id = "55555555555555555555555555555555", Adventure = "av-1", Seq = 5, Players = 2, StateSha256 = sha, BranchId = "2bfebbbb7faf4e9f37a374e4cd1461af" }];
+        site.Registre = [new AdventureVersion { Id = "55555555555555555555555555555555", Adventure = "av-1", Seq = 5, Players = 2, StateSha256 = sha }];
 
         await service.SurLEtatAsync(Etat(SalleV2(json, D)));
 
@@ -785,23 +781,23 @@ public class AdventureV2Tests : IDisposable
     public void La_version_porte_sa_branche_son_parent_et_sa_copie_dans_le_json_garde()
     {
         var s = Stockage();
-        s.GarderVersion(new AdventureVersion { Id = "v1", Adventure = "av", BranchId = "b", ParentVersionId = "p", Copy = "local", Source = "relay", TwinOf = "t", DeltaS = 9, CreatedUtc = _heure });
+        s.GarderVersion(new AdventureVersion { Id = "v1", Adventure = "av", ParentVersionId = "p", Copy = "local", Source = "relay", TwinOf = "t", DeltaS = 9, CreatedUtc = _heure });
 
         var lue = Assert.Single(s.Versions("av"));
 
-        Assert.Equal(("b", "p", "local", "relay", "t", 9), (lue.BranchId, lue.ParentVersionId, lue.Copy, lue.Source, lue.TwinOf, lue.DeltaS));
+        Assert.Equal(("p", "local", "relay", "t", 9), (lue.ParentVersionId, lue.Copy, lue.Source, lue.TwinOf, lue.DeltaS));
     }
 
     [Fact]
     public void Les_versions_du_site_se_lisent_par_leur_version_ref_et_leur_branche()
     {
         var v = AdventureSiteClient.LireVersion(System.Text.Json.Nodes.JsonNode.Parse("""
-            {"version":"99999999999999999999999999999992","branch":"2d884ebf7fceb5ee594c651060fc575d","parent":"99999999999999999999999999999991","id":"22222222222222222222222222222222","seq":2,
+            {"version":"99999999999999999999999999999992","parent":"99999999999999999999999999999991","id":"22222222222222222222222222222222","seq":2,
              "state":"671423dfe1193885bd9af01e1ade324412a33773884d0c0e7041fe4ad4acd2e8","players":2,"seats":[{"seat":1,"handle":"aaaaaaaaaaaaaaaa"}],"reason":"regular","created_at":"2026-11-30T12:00:00Z"}
             """), "av")!;
 
-        Assert.Equal(("99999999999999999999999999999992", "2d884ebf7fceb5ee594c651060fc575d", "99999999999999999999999999999991", 2),
-            (v.Id, v.BranchId, v.ParentVersionId, v.Seq));
+        Assert.Equal(("99999999999999999999999999999992", "99999999999999999999999999999991", 2),
+            (v.Id, v.ParentVersionId, v.Seq));
     }
 
     [Fact]
@@ -809,7 +805,7 @@ public class AdventureV2Tests : IDisposable
     {
         var corps = """
             {"ok":true,"attached":false,"session":{"id":"892c","room":"8c71","players":2,"resume":"state","base_seq":2},"room":"8c71","storage":2,
-             "plan":{"branch":{"id":"7c4b","name":"Branche 2","kind":"fork","parent_branch":"2d88"},"alternatives":[],"chosen":{"version":"9999","seq":2,"created_at":"2026-11-30T12:00:00Z"},"resume":"fresh_save","host_pick":"bbbb","seats":[{"seat":1,"handle":null,"hero_of":"aaaa"}],"notice":{"code":"branch_fork","params":{"branch":"Branche 2"}},"provisional":true},
+             "plan":{"adventure":{"id":"7c4b","title":"Kirby (2)","parent_id":"2d88"},"chosen":{"version":"9999","seq":2,"created_at":"2026-11-30T12:00:00Z"},"resume":"fresh_save","host_pick":"bbbb","seats":[{"seat":1,"handle":null,"hero_of":"aaaa"}],"notice":{"code":"branch_fork","params":{"branch":"Branche 2"}},"provisional":true},
              "prep":{"state":"none","deadline_ms":null}}
             """;
         var cabine = new Cabine(r => r.RequestUri!.AbsolutePath.EndsWith("/session/open", StringComparison.Ordinal)
@@ -819,7 +815,7 @@ public class AdventureV2Tests : IDisposable
                 : (200, Encoding.UTF8.GetBytes("""{"ok":true,"duplicate":false,"holders":["bbbb"],"share":{"to":["aaaa"],"purpose":"share"}}"""), null));
         var client = new AdventureSiteClient(() => new HttpClient(cabine, disposeHandler: false) { BaseAddress = new Uri("https://nelfeplay.com") });
 
-        var seance = await client.OuvrirSeanceAsync("av-1", 2, new AdventureChoixDeBranche(NouvelleBranche: true), CancellationToken.None);
+        var seance = await client.OuvrirSeanceAsync("av-1", 2, CancellationToken.None);
         Assert.Equal(2, seance!.Storage);
         Assert.True(seance.Plan!.Provisional);
         Assert.Null(seance.Plan.Seats![0].Handle);
@@ -848,12 +844,11 @@ public class AdventureV2Tests : IDisposable
         });
         var client = new AdventureSiteClient(() => new HttpClient(cabine, disposeHandler: false) { BaseAddress = new Uri("https://nelfeplay.com") });
 
-        var seance = await client.OuvrirSeanceAsync("av-1", 3, new AdventureChoixDeBranche(DepuisLaVersion: "v-passee"), CancellationToken.None);
+        var seance = await client.OuvrirSeanceAsync("av-1", 3, CancellationToken.None);
 
         Assert.False(seance!.Ok);
         Assert.Equal("update_required", seance.Reason);
-        Assert.Contains("\"from_version\":\"v-passee\"", corpsEnvoye);
-        Assert.DoesNotContain("\"branch\"", corpsEnvoye);
+        Assert.DoesNotContain("branch", corpsEnvoye);   // v2.2 : plus de choix de branche, jamais envoye
         Assert.Equal("Your cabinet must be updated to play this adventure", AdventureRefus.Texte("update_required", (_, repli) => repli));
         Assert.NotNull(vue);
     }
@@ -935,7 +930,7 @@ public class AdventureV2Tests : IDisposable
     {
         var etat = stockage.PoserObjet(Encoding.UTF8.GetBytes("etat " + id));
         var save = stockage.PoserObjet(Encoding.UTF8.GetBytes("save " + id));
-        var v = new AdventureVersion { Id = id, Adventure = "av-1", Seq = 4, Players = joueurs, CoreSha256 = "coeur-sha", StateSha256 = etat, SaveSha256 = save, CreatedUtc = _heure.AddHours(-1), BranchId = "2d884ebf7fceb5ee594c651060fc575d" };
+        var v = new AdventureVersion { Id = id, Adventure = "av-1", Seq = 4, Players = joueurs, CoreSha256 = "coeur-sha", StateSha256 = etat, SaveSha256 = save, CreatedUtc = _heure.AddHours(-1) };
         stockage.GarderVersion(v);
         return v;
     }
@@ -956,11 +951,10 @@ public class AdventureV2Tests : IDisposable
         var seance = service.De("r1")!;
         Assert.Equal(ModeDeReprise.Etat, seance.Decision.Mode);
         Assert.True(seance.Local);
-        Assert.Equal("42c7b70a4d9e239a3914f7f1884d00b6", seance.Plan!.Branch!.Id);
+        Assert.Equal("av-1", seance.Plan!.Adventure!.Id);
         Assert.NotNull(service.DepartDe(salle));
         var version = await seance.Sauveur.SauverAsync(AdventureRaisons.Reguliere, CancellationToken.None);
         Assert.NotNull(version);
-        Assert.Equal("42c7b70a4d9e239a3914f7f1884d00b6", version!.BranchId);
         Assert.Equal("55555555555555555555555555555555", version.ParentVersionId);
         Assert.Equal("local", version.Copy);
         Assert.Equal("made", version.Source);
@@ -1009,7 +1003,6 @@ public class AdventureV2Tests : IDisposable
         Assert.Null(seance.Plan);
         var v = await seance.Sauveur.SauverAsync(AdventureRaisons.Reguliere, CancellationToken.None);
         Assert.Null(v!.Copy);
-        Assert.Null(v.BranchId);
         Assert.DoesNotContain("retroarch.savestate_directory", service.ReglagesDuLanceur(salle, hote: false).Keys);
     }
 
@@ -1140,7 +1133,7 @@ public class AdventureV2Tests : IDisposable
         var (service, _, stockage, jeu, dossier) = SeanceDiabloV2();
         var octets = FichierDeGroupe("monde de la parente");
         var sha = stockage.PoserObjet(octets);
-        stockage.GarderVersion(new AdventureVersion { Id = "55555555555555555555555555555555", Adventure = "av-1", Seq = 5, Players = 2, StateSha256 = sha, CoreSha256 = "coeur-sha", BranchId = "2bfebbbb7faf4e9f37a374e4cd1461af", CreatedUtc = _heure });
+        stockage.GarderVersion(new AdventureVersion { Id = "55555555555555555555555555555555", Adventure = "av-1", Seq = 5, Players = 2, StateSha256 = sha, CoreSha256 = "coeur-sha", CreatedUtc = _heure });
         var salle = SalleV2(VueBarriere, D, "devilutionx/diablo") with { Content = "md5diablo", Launch = new MultiplayerLancement { Role = "host", Seat = 1, Players = 2 } };
 
         Assert.True(await service.PreparerAsync(salle, jeu, CancellationToken.None));
@@ -1149,7 +1142,7 @@ public class AdventureV2Tests : IDisposable
         Assert.Equal(octets, stockage.LireObjet(sha));                          // la copie locale de la parente reste intacte
         using var roster = JsonDocument.Parse(File.ReadAllText(Path.Combine(dossier, "roster.json")));
         Assert.True(roster.RootElement.GetProperty("fork").GetBoolean());
-        Assert.Equal("42c7b70a4d9e239a3914f7f1884d00b6", roster.RootElement.GetProperty("branch").GetString());
+        Assert.Equal("av-1", roster.RootElement.GetProperty("branch").GetString());
         Assert.Equal(2, roster.RootElement.GetProperty("occupied").GetArrayLength());
         Assert.Equal(ModeDeReprise.Groupe, service.De("r1")!.Decision.Mode);
     }
@@ -1181,10 +1174,121 @@ public class AdventureV2Tests : IDisposable
     [Fact]
     public void Les_refus_du_site_v2_ont_leur_texte_de_repli()
     {
-        foreach (var raison in new[] { "update_required", "branch_not_found", "version_not_found", "storage_v2" })
+        foreach (var raison in new[] { "update_required", "version_not_found", "storage_v2" })
         {
             Assert.NotEqual(AdventureRefus.Texte("other", (_, repli) => repli), AdventureRefus.Texte(raison, (_, repli) => repli));
             Assert.Equal("adventure.refused." + raison, AdventureRefus.Cle(raison));
         }
+    }
+
+    // ── v2.2 : DUPLICATION ET COPIE AUTOMATIQUE ───────────────────────────────────────────────────
+
+    [Fact]
+    public void Une_copie_reprend_le_meme_version_ref_sans_copier_d_objet_et_l_originale_ne_bouge_pas()
+    {
+        var s = Stockage();
+        var etat = s.PoserObjet(Encoding.UTF8.GetBytes("etat de l'originale"));
+        s.GarderVersion(new AdventureVersion { Id = "v7", Adventure = "orig", StateSha256 = etat, Seq = 7, CreatedUtc = _heure });
+        var objetsAvant = Directory.GetFiles(s.DossierDesObjets).Length;
+
+        Assert.True(s.AdopterDeLaParente("copie", "orig", "v7"));
+        Assert.True(s.AdopterDeLaParente("copie", "orig", "v7"));                    // rejouable
+
+        var chezLaCopie = Assert.Single(s.Versions("copie"));
+        Assert.Equal(("v7", "copie", etat), (chezLaCopie.Id, chezLaCopie.Adventure, chezLaCopie.StateSha256));
+        Assert.Equal("orig", Assert.Single(s.Versions("orig")).Adventure);
+        Assert.Equal(objetsAvant, Directory.GetFiles(s.DossierDesObjets).Length);
+        Assert.False(s.AdopterDeLaParente("copie", "orig", "inconnue"));
+        Assert.False(s.AdopterDeLaParente("copie", "copie", "v7"));
+        Assert.False(s.AdopterDeLaParente("copie", "../x", "v7"));
+    }
+
+    [Fact]
+    public async Task L_hote_d_une_copie_automatique_reprend_la_derniere_sauvegarde_de_l_originale_et_depose_sur_l_id_de_la_copie()
+    {
+        var (service, _, stockage, _, file) = UneSeanceV2();
+        var etat = stockage.PoserObjet(Encoding.UTF8.GetBytes("etat 5"));
+        var save = stockage.PoserObjet(Encoding.UTF8.GetBytes("save 5"));
+        // La version n'existe QUE chez l'originale (autre aventure, memes objets) : la copie la range chez elle.
+        stockage.GarderVersion(new AdventureVersion { Id = "55555555555555555555555555555555", Adventure = "77777777777777777777777777777777", Seq = 5, Players = 2, CoreSha256 = "coeur-sha", StateSha256 = etat, SaveSha256 = save, CreatedUtc = _heure });
+        var salle = SalleV2(VueBarriere.Replace("\"state\":\"waiting\"", "\"state\":\"ready\""), D) with { State = "launching", Launch = new MultiplayerLancement { Role = "host", Seat = 1, Players = 2 } };
+
+        Assert.True(await service.PreparerAsync(salle, Kirby(), CancellationToken.None));
+
+        var seance = service.De("r1")!;
+        Assert.Equal("av-1", seance.Aventure.Id);                                          // la copie, pas l'originale
+        var version = await seance.Sauveur.SauverAsync(AdventureRaisons.Reguliere, CancellationToken.None);
+        Assert.Equal("av-1", version!.Adventure);                                          // jamais un depot sur l'id de l'originale (403 not_host)
+        Assert.Equal("55555555555555555555555555555555", version.ParentVersionId);
+        Assert.Equal(2, seance.Plan!.Chosen!.Seq);                                         // base_seq de la copie : celui du plan, pas le seq de l'originale
+        Assert.Single(file.EnAttente);
+        Assert.Single(stockage.Versions("77777777777777777777777777777777"));              // l'originale n'a rien recu
+    }
+
+    [Fact]
+    public async Task Une_copie_impossible_ne_lance_rien_dans_l_originale_la_salle_attend()
+    {
+        var (service, site, _, _, _) = UneSeanceV2();
+        var json = "{\"id\":\"av-1\",\"storage\":2,\"plan\":{\"notice\":{\"code\":\"copy_failed\",\"params\":{\"reason\":\"full\"}},\"copy_refused\":\"full\",\"seats\":[],\"resume\":\"fresh\"},\"prep\":{\"state\":\"blocked\"},\"relay_requests\":[],\"relay\":[]}";
+        var salle = SalleV2(json, D);
+
+        await service.Stockage!.SurLEtatAsync(Etat(salle));
+        Assert.Empty(site.Pretes);                                                         // l'hote ne repond rien : pas de plan definitif
+    }
+
+    [Fact]
+    public async Task Le_client_duplique_par_la_route_du_site_et_lit_la_copie_et_son_origine()
+    {
+        string? chemin = null;
+        string? corps = null;
+        var cabine = new Cabine(r =>
+        {
+            chemin = r.RequestUri!.AbsolutePath;
+            corps = r.Content?.ReadAsStringAsync().GetAwaiter().GetResult();
+            return (200, Encoding.UTF8.GetBytes("""{"ok":true,"duplicate":false,"adventure":{"id":"490d6867c35497a159599fa7c40596c1","storage":2,"parent":{"id":"77777777777777777777777777777777","title":"Kirby test"},"title":"Kirby test (5)","state":"draft","places":4}}"""), null);
+        });
+        var client = new AdventureSiteClient(() => new HttpClient(cabine, disposeHandler: false) { BaseAddress = new Uri("https://nelfeplay.com") });
+
+        var (copie, raison) = await client.DupliquerAsync("77777777777777777777777777777777", null, CancellationToken.None);
+
+        Assert.Null(raison);
+        Assert.EndsWith("/api/v1/agent/adventure/77777777777777777777777777777777/duplicate", chemin);
+        Assert.Contains("client_ref", corps);
+        Assert.Equal(("Kirby test (5)", "Kirby test", "77777777777777777777777777777777"), (copie!.Name, copie.Parent!.Title, copie.Parent.Id));
+        Assert.True(copie.EstUnBrouillon);
+    }
+
+    [Fact]
+    public async Task Une_duplication_refusee_rend_la_raison_du_site()
+    {
+        var cabine = new Cabine(_ => (409, Encoding.UTF8.GetBytes("""{"ok":false,"reason":"no_version"}"""), null));
+        var client = new AdventureSiteClient(() => new HttpClient(cabine, disposeHandler: false) { BaseAddress = new Uri("https://nelfeplay.com") });
+
+        var (copie, raison) = await client.DupliquerAsync("a", null, CancellationToken.None);
+
+        Assert.Null(copie);
+        Assert.Equal("no_version", raison);
+    }
+
+    [Fact]
+    public void La_liste_du_panneau_dit_copie_de_X_pour_une_copie_et_rien_pour_une_originale()
+    {
+        var originale = new AdventureInfo { Id = "o", Game = "g", Name = "Kirby" };
+        var copie = originale with { Id = "c", Name = "Kirby (2)", Parent = new AdventureParente { Id = "o", Title = "Kirby" } };
+
+        var lignes = AdventureLancement.LesLignes([originale, copie], "g", _ => "USA", "m");
+
+        Assert.Null(lignes.Single(l => l.Id == "o").CopieDe);
+        Assert.Equal("Kirby", lignes.Single(l => l.Id == "c").CopieDe);
+    }
+
+    [Fact]
+    public void Le_player_ini_d_une_copie_donne_l_id_de_la_copie_et_celui_de_l_originale_et_une_originale_sans_parent()
+    {
+        var copie = Vue(VueBarriere).Plan!;
+        var ini = AdventureDiabloBranches.LignesDeLaBranche(copie, D);
+        Assert.Contains("branch=av-1\n", ini);
+        Assert.Contains("parent_branch=77777777777777777777777777777777\n", ini);
+        Assert.DoesNotContain("parent_branch", AdventureDiabloBranches.LignesDeLaBranche(Vue(VueContinue).Plan!, "bbbbbbbbbbbbbbbb"));
     }
 }

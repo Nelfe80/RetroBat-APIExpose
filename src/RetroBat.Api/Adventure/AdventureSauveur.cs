@@ -18,7 +18,6 @@ public sealed record AdventureSauvegarde(
     Func<IReadOnlyList<AdventurePlace>> Places,
     int? BaseSeq = null,
     string? SessionId = null,
-    string? Branche = null,
     string? Parente = null,
     bool Local = false,
     bool Invite = false);
@@ -220,7 +219,6 @@ public sealed class AdventureSauveur
         var version = new AdventureVersion
         {
             Id = AdventureStockage.NouvelIdentifiant(),
-            BranchId = _seance.Branche,
             // La premiere version d'une seance part de la version reprise ; les suivantes, de la precedente (la chaine de la branche).
             ParentVersionId = _derniereId ?? _seance.Parente,
             Copy = _seance.Local ? "local" : null,

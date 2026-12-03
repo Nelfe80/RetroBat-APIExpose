@@ -206,6 +206,8 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
         if (plan is not null)
         {
             // La copie que cette borne prefere : exacte du registre, puis jumelle proche, sinon le relais (deja pris par la barriere) ou l'adoption.
+            // UNE COPIE reprend le meme version_ref que l'originale (v2.2) : la version locale de l'originale est rangee aussi sous la copie (memes objets).
+            _stockage.AdopterDeLaParente(id, AdventureDiabloBranches.ParenteDe(plan.Adventure), plan.Chosen?.Version);
             var copie = AdventureCopies.Choisir(plan.Chosen?.Version, _stockage.Versions(id), _stockage.ALesObjets, JumellesDuJeu(room.Game));
             if (copie.Genre == GenreDeCopie.Relais && Stockage is { } adoption && plan.Chosen is { } choisie)
             {
@@ -220,7 +222,7 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
             }
 
             version = copie.Version;
-            _journal?.LogInformation("ADVENTURE : {Aventure}, branche {Branche} : {Copie}", id, plan.Branch?.Name ?? plan.Branch?.Id, copie.Raison);
+            _journal?.LogInformation("ADVENTURE : {Aventure}{Copie}, {Raison}", id, plan.EstUneCopie ? " (copie de " + plan.Adventure!.ParentId + ")" : string.Empty, copie.Raison);
         }
         else
         {
@@ -328,8 +330,8 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
         }
 
         var sauveur = new AdventureSauveur(_commandes(), _stockage, _file,
-            new AdventureSauvegarde(id, nomDeLaRom, fichier, joueurs, AdventureReprise.CoeurDuDepot(aventure.CoreSha256, coeur), version?.DurationS ?? 0, () => PlacesDe(room, plan), version?.Seq, room.Adventure?.Session,
-                plan?.Branch?.Id, plan?.Chosen?.Version ?? version?.Id, local),
+            new AdventureSauvegarde(id, nomDeLaRom, fichier, joueurs, AdventureReprise.CoeurDuDepot(aventure.CoreSha256, coeur), version?.DurationS ?? 0, () => PlacesDe(room, plan), plan?.Chosen?.Seq ?? version?.Seq, room.Adventure?.Session,
+                plan?.Chosen?.Version ?? version?.Id, local),
             _maintenant);
         sauveur.NoterLeDepart();
         _seances[room.Room] = new Seance
@@ -392,8 +394,8 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
         var decision = new DecisionDeReprise(ModeDeReprise.Groupe,
             octets is null ? "aucune version : partie neuve, le coeur cree le groupe" : $"version {version!.Seq} posee telle quelle : le coeur decide (monde exact ou heros seuls)");
         var sauveur = new AdventureSauveur(_commandes(), _stockage, _file,
-            new AdventureSauvegarde(id, nomDeLaRom, string.Empty, joueurs, AdventureReprise.CoeurDuDepot(aventure.CoreSha256, coeur), version?.DurationS ?? 0, () => PlacesDe(room, plan), version?.Seq, room.Adventure?.Session,
-                plan?.Branch?.Id, plan?.Chosen?.Version ?? version?.Id, local),
+            new AdventureSauvegarde(id, nomDeLaRom, string.Empty, joueurs, AdventureReprise.CoeurDuDepot(aventure.CoreSha256, coeur), version?.DurationS ?? 0, () => PlacesDe(room, plan), plan?.Chosen?.Seq ?? version?.Seq, room.Adventure?.Session,
+                plan?.Chosen?.Version ?? version?.Id, local),
             _maintenant);
         // LE ROSTER (nelfeplay.6, v2.1 §V3.3) : chez l'hote, les places occupees (et le heros repris) et les places absentes ; le coeur y lit le nombre de joueurs.
         if (plan is not null)

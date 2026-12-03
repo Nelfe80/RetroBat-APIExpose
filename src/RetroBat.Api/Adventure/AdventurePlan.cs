@@ -10,28 +10,19 @@ namespace RetroBat.Api.Adventure;
 /// hote, version retenue) ; l'API affiche et applique. Formes lues dans les reponses REELLES du lot B
 /// (<c>E:\claude_travail\temp\adventure\exemples_site_v2\</c>). Tout champ est facultatif : un site d'avant ne rend rien de tout cela.
 /// </summary>
-public sealed record AdventurePlanBranche
+/// <summary>L'AVENTURE JOUEE par la seance (v2.2) : l'originale, ou sa COPIE (copie automatique ou duplication). <c>parent_id</c> : l'aventure d'origine d'une copie.</summary>
+public sealed record AdventurePlanAventure
 {
     [JsonPropertyName("id")] public string Id { get; init; } = string.Empty;
-    [JsonPropertyName("name")] public string? Name { get; init; }
-
-    /// <summary><c>continue</c> (meme groupe) ou <c>fork</c> (nouvelle branche).</summary>
-    [JsonPropertyName("kind")] public string? Kind { get; init; }
-
-    [JsonPropertyName("parent_branch")] public string? ParentBranch { get; init; }
-
-    public bool EstUneFourche => string.Equals(Kind, "fork", StringComparison.OrdinalIgnoreCase);
+    [JsonPropertyName("title")] public string? Title { get; init; }
+    [JsonPropertyName("parent_id")] public string? ParentId { get; init; }
 }
 
-public sealed record AdventurePlanAlternative
+/// <summary>L'aventure d'origine d'une copie : <c>copied_from</c> du plan, <c>parent</c> de la vue de salle et des listes.</summary>
+public sealed record AdventureParente
 {
     [JsonPropertyName("id")] public string Id { get; init; } = string.Empty;
-    [JsonPropertyName("name")] public string? Name { get; init; }
-
-    /// <summary><c>exact</c> (le groupe de la branche est celui des presents : on la continue) ou <c>fork</c>.</summary>
-    [JsonPropertyName("match")] public string? Match { get; init; }
-
-    [JsonPropertyName("last_played_at")] public string? LastPlayedAt { get; init; }
+    [JsonPropertyName("title")] public string? Title { get; init; }
 }
 
 public sealed record AdventurePlanVersion
@@ -78,8 +69,12 @@ public sealed record AdventurePlanNotice
 
 public sealed record AdventurePlan
 {
-    [JsonPropertyName("branch")] public AdventurePlanBranche? Branch { get; init; }
-    [JsonPropertyName("alternatives")] public IReadOnlyList<AdventurePlanAlternative>? Alternatives { get; init; }
+    [JsonPropertyName("adventure")] public AdventurePlanAventure? Adventure { get; init; }
+    [JsonPropertyName("copied_from")] public AdventureParente? CopiedFrom { get; init; }
+
+    /// <summary>Pourquoi la copie n'a pas pu se faire (<c>full</c>...) : la salle reste en attente (<c>prep.state</c> = <c>blocked</c>).</summary>
+    [JsonPropertyName("copy_refused")] public string? CopyRefused { get; init; }
+
     [JsonPropertyName("chosen")] public AdventurePlanVersion? Chosen { get; init; }
     [JsonPropertyName("latest")] public AdventurePlanVersion? Latest { get; init; }
     [JsonPropertyName("older")] public AdventurePlanOlder? Older { get; init; }
@@ -99,7 +94,10 @@ public sealed record AdventurePlan
         => DateTime.TryParse(texte, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var d) ? d : null;
 
     /// <summary>Le plan est-il definitif (salle complete) et porte-t-il une branche ?</summary>
-    public bool Definitif => !Provisional && Branch is { Id.Length: > 0 };
+    public bool Definitif => !Provisional && Adventure is { Id.Length: > 0 };
+
+    /// <summary>La seance se joue dans une COPIE de l'aventure d'origine.</summary>
+    public bool EstUneCopie => Adventure is { ParentId.Length: > 0 };
 
     /// <summary>La place de ce joueur (sa poignee) dans la branche, ou null.</summary>
     public AdventurePlanPlace? PlaceDe(string? poignee)
@@ -124,6 +122,9 @@ public sealed record AdventurePrep
     [JsonPropertyName("deadline_ms")] public long? DeadlineMs { get; init; }
 
     public bool EnAttente => string.Equals(State, "waiting", StringComparison.Ordinal);
+
+    /// <summary>La copie automatique n'a pas pu se faire : la salle attend, rien ne se lance dans l'originale (v2.2).</summary>
+    public bool Bloquee => string.Equals(State, "blocked", StringComparison.Ordinal);
 }
 
 /// <summary>Une demande de depot au relais (<c>relay_requests</c> de la vue de la salle) : seulement pour la borne qui doit deposer.</summary>
@@ -171,26 +172,6 @@ public sealed record AdventureVoeu
     [JsonPropertyName("purpose")] public string? Purpose { get; init; }
 }
 
-/// <summary>Une branche (<c>GET {id}/branches</c>).</summary>
-public sealed record AdventureBrancheInfo
-{
-    [JsonPropertyName("id")] public string Id { get; init; } = string.Empty;
-    [JsonPropertyName("name")] public string? Name { get; init; }
-    [JsonPropertyName("parent_branch")] public string? ParentBranch { get; init; }
-    [JsonPropertyName("last_played_at")] public string? LastPlayedAt { get; init; }
-
-    /// <summary><c>exact</c>, <c>fork</c> ou null (hors salle complete).</summary>
-    [JsonPropertyName("match")] public string? Match { get; init; }
-
-    [JsonPropertyName("holders_present")] public int HoldersPresent { get; init; }
-}
-
-/// <summary>Le choix de branche d'une seance (<c>session/open</c> et <c>session/branch</c>) : une seule des trois entrees.</summary>
-public sealed record AdventureChoixDeBranche(string? Branche = null, string? DepuisLaVersion = null, bool NouvelleBranche = false)
-{
-    public bool Vide => string.IsNullOrEmpty(Branche) && string.IsNullOrEmpty(DepuisLaVersion) && !NouvelleBranche;
-}
-
 /// <summary>Un exemplaire d'une version declare dans l'inventaire (<c>POST {id}/copies</c>).</summary>
 public sealed record AdventureExemplaire(string Version, bool State, bool Save, bool Shot, bool Pinned, AdventureJumelle? Twin = null);
 
@@ -210,7 +191,7 @@ public sealed record AdventureJumelle
 /// <summary>La reponse de <c>POST {id}/copies</c> : les versions a garder (<c>pins</c>) et celles que le site voudrait voir (<c>wanted</c>).</summary>
 public sealed record AdventureInventaireRendu(IReadOnlyList<string> Pins, IReadOnlyList<string> Wanted);
 
-/// <summary>Le sort d'un <c>session/ready</c> ou d'un <c>session/branch</c> : le plan et la barriere tels que le site les rend.</summary>
+/// <summary>Le sort d'un <c>session/ready</c> : le plan et la barriere tels que le site les rend.</summary>
 public sealed record AdventurePlanRendu(bool Ok, string? Raison, AdventurePlan? Plan, AdventurePrep? Prep);
 
 /// <summary>Le sort d'un depot de version en stockage 2 : les detenteurs et le partage ouvert (<c>share.to</c>, poignees).</summary>

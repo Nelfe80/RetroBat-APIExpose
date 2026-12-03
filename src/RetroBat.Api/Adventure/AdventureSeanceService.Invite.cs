@@ -65,7 +65,7 @@ public sealed partial class AdventureSeanceService
         var aventure = new AdventureInfo { Id = id, Game = room.Game, Content = room.Content, Seats = joueurs };
         var sauveur = new AdventureSauveur(_commandes(), _stockage, _file,
             new AdventureSauvegarde(id, nomDeLaRom, fichier, joueurs, coeur, 0, () => PlacesDe(room, plan), null, room.Adventure?.Session,
-                plan?.Branch?.Id, plan?.Chosen?.Version, Local: true, Invite: true),
+                plan?.Chosen?.Version, Local: true, Invite: true),
             _maintenant);
         sauveur.NoterLeDepart();
         _seances[room.Room] = new Seance

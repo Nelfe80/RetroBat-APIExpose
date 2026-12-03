@@ -83,20 +83,12 @@ public interface IAdventureSite
     // ── ADVENTURE v2.1 (03/12, lot C) : stockage local et partage, branches, relais. Chaque methode a un corps par defaut « le site ne
     //    connait pas » : un site d'avant (ou un simulateur d'avant) garde le comportement de la 1.9.237. ──────────────────────────────
 
-    /// <summary>Ouvre une seance avec un choix de branche (<c>branch</c>, <c>from_version</c> ou <c>new_branch</c>) ; sans choix, la regle par defaut du site.</summary>
-    Task<AdventureSeance?> OuvrirSeanceAsync(string aventure, int joueurs, AdventureChoixDeBranche? choix, CancellationToken ct)
-        => OuvrirSeanceAsync(aventure, joueurs, ct);
-
-    /// <summary>Les branches de l'aventure (<c>GET {id}/branches</c>) ; null : site d'avant ou injoignable.</summary>
-    Task<IReadOnlyList<AdventureBrancheInfo>?> BranchesAsync(string aventure, CancellationToken ct) => Task.FromResult<IReadOnlyList<AdventureBrancheInfo>?>(null);
-
-    /// <summary>Cree une branche vide depuis une version PASSEE (« restaurer » : une nouvelle temporalite, rien n'est efface) ; tout participant (<c>POST {id}/branches</c>).</summary>
-    Task<(AdventureBrancheInfo? Branche, string? Raison)> CreerBrancheAsync(string aventure, string depuisLaVersion, string? nom, CancellationToken ct)
-        => Task.FromResult<(AdventureBrancheInfo?, string?)>((null, "unavailable"));
-
-    /// <summary>Change la branche choisie tant que la preparation n'a pas commence (<c>POST {id}/session/branch</c>, ouvreur seulement).</summary>
-    Task<AdventurePlanRendu> ChoisirLaBrancheAsync(string aventure, AdventureChoixDeBranche choix, CancellationToken ct)
-        => Task.FromResult(new AdventurePlanRendu(false, "unavailable", null, null));
+    /// <summary>
+    /// DUPLIQUER (v2.2, <c>POST {id}/duplicate</c>) : une nouvelle aventure a part entiere, partie de la derniere sauvegarde de l'originale, qui ne bouge pas.
+    /// Rend la copie (son id, son titre « Nom (n) »), ou la raison du refus (<c>not_member</c>, <c>no_version</c>, <c>rate_limited</c>...).
+    /// </summary>
+    Task<(AdventureInfo? Copie, string? Raison)> DupliquerAsync(string aventure, string? titre, CancellationToken ct)
+        => Task.FromResult<(AdventureInfo?, string?)>((null, "unavailable"));
 
     /// <summary>L'hote dit que la version choisie est en place chez lui (<c>POST {id}/session/ready</c>) ; <paramref name="version"/> null : partie neuve.</summary>
     Task<AdventurePlanRendu> PreteAsync(string aventure, string? version, bool aLaVersion, CancellationToken ct)
@@ -243,7 +235,6 @@ public sealed class AdventureSiteClient : IAdventureSite
         {
             // v2.1 : l'identite d'une version vue des bornes est son <c>version_ref</c> (champ <c>version</c>) ; a defaut l'identifiant du site.
             Id = Texte(v["version"]) ?? Texte(v["id"]) ?? string.Empty,
-            BranchId = Texte(v["branch"]) is { Length: > 0 } b ? b : null,
             ParentVersionId = Texte(v["parent"]) is { Length: > 0 } pere ? pere : null,
             Adventure = Texte(v["adventure"]) ?? aventure,
             Seq = Entier(v["seq"]) ?? 0,
@@ -323,6 +314,7 @@ public sealed class AdventureSiteClient : IAdventureSite
             LastPlayedUtc = Date(Texte(a["last_played_at"]) ?? Texte(a["last_session_at"]) ?? Texte(a["last_played"])),
             Pseudos = LirePseudos(a),
             Latest = LireVersion(a["latest_version"] ?? a["latest"], id),
+            Parent = Lire<AdventureParente>(a["parent"]) is { Id.Length: > 0 } parent ? parent : null,
         };
     }
 
@@ -393,20 +385,10 @@ public sealed class AdventureSiteClient : IAdventureSite
         return Reussi(r) ? new AdventureDerniere(LireVersion(r!.Value.Corps["version"], aventure), Texte(r.Value.Corps["resume"]) ?? "fresh") : null;
     }
 
-    public Task<AdventureSeance?> OuvrirSeanceAsync(string aventure, int joueurs, CancellationToken ct) => OuvrirSeanceAsync(aventure, joueurs, null, ct);
-
-    public async Task<AdventureSeance?> OuvrirSeanceAsync(string aventure, int joueurs, AdventureChoixDeBranche? choix, CancellationToken ct)
+    public async Task<AdventureSeance?> OuvrirSeanceAsync(string aventure, int joueurs, CancellationToken ct)
     {
         // Le site exige de 2 a « places » joueurs (une salle d'amis ne part jamais a moins de deux, CONTRAT.md §8).
         var corpsDemande = new JsonObject { ["players"] = Math.Max(2, joueurs), ["rtt_ms"] = null, ["panel"] = false };
-        if (choix is { Vide: false })
-        {
-            // v2.1 §V3 : une seule des trois entrees.
-            if (!string.IsNullOrEmpty(choix.Branche)) corpsDemande["branch"] = choix.Branche;
-            else if (!string.IsNullOrEmpty(choix.DepuisLaVersion)) corpsDemande["from_version"] = choix.DepuisLaVersion;
-            else corpsDemande["new_branch"] = true;
-        }
-
         var r = await AppelerAsync(HttpMethod.Post, aventure + "/session/open", corpsDemande, ct).ConfigureAwait(false);
         if (r is null)
         {
@@ -452,26 +434,12 @@ public sealed class AdventureSiteClient : IAdventureSite
         }
     }
 
-    public async Task<IReadOnlyList<AdventureBrancheInfo>?> BranchesAsync(string aventure, CancellationToken ct)
+    public async Task<(AdventureInfo? Copie, string? Raison)> DupliquerAsync(string aventure, string? titre, CancellationToken ct)
     {
-        var r = await AppelerAsync(HttpMethod.Get, aventure + "/branches", null, ct).ConfigureAwait(false);
-        return Reussi(r) ? (r!.Value.Corps["branches"] as JsonArray)?.Select(Lire<AdventureBrancheInfo>).OfType<AdventureBrancheInfo>().ToList() ?? [] : null;
-    }
-
-    public async Task<(AdventureBrancheInfo? Branche, string? Raison)> CreerBrancheAsync(string aventure, string depuisLaVersion, string? nom, CancellationToken ct)
-    {
-        var r = await AppelerAsync(HttpMethod.Post, aventure + "/branches", new { from_version = depuisLaVersion, name = nom }, ct).ConfigureAwait(false);
-        return Reussi(r) ? (Lire<AdventureBrancheInfo>(r!.Value.Corps["branch"]), null) : (null, r is null ? "offline" : Raison(r) ?? "other");
-    }
-
-    public async Task<AdventurePlanRendu> ChoisirLaBrancheAsync(string aventure, AdventureChoixDeBranche choix, CancellationToken ct)
-    {
-        var corps = new JsonObject();
-        if (!string.IsNullOrEmpty(choix.Branche)) corps["branch"] = choix.Branche;
-        else if (!string.IsNullOrEmpty(choix.DepuisLaVersion)) corps["from_version"] = choix.DepuisLaVersion;
-        else corps["new_branch"] = true;
-        var r = await AppelerAsync(HttpMethod.Post, aventure + "/session/branch", corps, ct).ConfigureAwait(false);
-        return PlanRendu(r);
+        // client_ref : la duplication est rejouable (jamais deux copies pour un meme geste du joueur).
+        var r = await AppelerAsync(HttpMethod.Post, aventure + "/duplicate",
+            new { title = titre, client_ref = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant() }, ct).ConfigureAwait(false);
+        return Reussi(r) ? (LireAventure(r!.Value.Corps["adventure"]), null) : (null, r is null ? "offline" : Raison(r) ?? "other");
     }
 
     public async Task<AdventurePlanRendu> PreteAsync(string aventure, string? version, bool aLaVersion, CancellationToken ct)

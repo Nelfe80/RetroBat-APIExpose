@@ -903,13 +903,14 @@ var wsManager = app.Services.GetRequiredService<WebSocketConnectionManager>();
         app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerSessionService>().InviterALAventure = lancement.InviterALAventureAsync;
         app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerSessionService>().DevenirParticipantDeLAventure = lancement.DevenirParticipantAsync;
         app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerSessionService>().ReglerUneSeance = lancement.ReglerLaSeanceAsync;
-        // v2.1 : la touche R du panneau change la branche choisie de la seance (le site decide, l'API relaie le choix).
+        // v2.2 : DUPLIQUER depuis la liste du panneau (touche X sur une ligne) passe par le site d'Adventure.
         var siteDesAventures = app.Services.GetRequiredService<RetroBat.Api.Adventure.IAdventureSite>();
-        app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerPanelService>().ChoisirLaBranche = async (aventure, choix, ct) =>
-        {
-            var rendu = await siteDesAventures.ChoisirLaBrancheAsync(aventure, choix, ct).ConfigureAwait(false);
-            return (rendu.Ok, rendu.Raison);
-        };
+        app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerSessionService>().DupliquerUneAventure =
+            async (aventure, ct) =>
+            {
+                var (copie, raison) = await siteDesAventures.DupliquerAsync(aventure, null, ct).ConfigureAwait(false);
+                return (copie is null ? null : copie.Name ?? copie.Id, raison);
+            };
     }
     // Le Deck dans une room MULTIPLAYER (H-D17) : son decor remplace les panneaux des joueurs pour le joueur local.
     app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerLaunchService>().Deck =

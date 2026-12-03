@@ -148,6 +148,32 @@ public sealed class AdventureStockage
 
     public AdventureVersion? Derniere(string aventure) => Versions(aventure).FirstOrDefault();
 
+    /// <summary>
+    /// UNE COPIE D'AVENTURE reprend le meme <c>version_ref</c> que l'originale (v2.2) : la version locale de l'originale est rangee aussi dans le dossier de la
+    /// copie (<c>Adventure</c> = la copie), sans copier un seul objet (ils sont par empreinte). Rend vrai si la copie a maintenant cette version.
+    /// </summary>
+    public bool AdopterDeLaParente(string copie, string? parente, string? versionRef)
+    {
+        if (!NomSur(copie) || !NomSur(parente) || !NomSur(versionRef) || copie == parente)
+        {
+            return false;
+        }
+
+        if (Versions(copie).Any(v => v.Id == versionRef && v.Source != "twin"))
+        {
+            return true;
+        }
+
+        var origine = Versions(parente!).FirstOrDefault(v => v.Id == versionRef && v.Source != "twin");
+        if (origine is null)
+        {
+            return false;
+        }
+
+        GarderVersion(origine with { Adventure = copie });
+        return true;
+    }
+
     // ── STOCKAGE LOCAL ET PARTAGE (v2.1, lot C) : registre des copies, rotation, objets partages ────────────────────────────
 
     private static readonly HashSet<string> DossiersReserves = new(StringComparer.OrdinalIgnoreCase) { "objects", "saves", "states", "departs" };

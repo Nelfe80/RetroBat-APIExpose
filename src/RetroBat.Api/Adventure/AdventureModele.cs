@@ -89,6 +89,9 @@ public sealed record AdventureInfo
     [JsonPropertyName("latest")]
     public AdventureVersion? Latest { get; init; }
 
+    /// <summary>v2.2 : l'aventure d'origine quand celle-ci est une COPIE (pour « copie de X »), null sinon.</summary>
+    public AdventureParente? Parent { get; init; }
+
     /// <summary>
     /// LA LANGUE DE L'AVENTURE (1.9.223) : celle de son depart a sa creation (« fr »), gardee a chaque reprise (une partie neuve a un
     /// autre nombre de joueurs repart dans la meme langue). Le site la rend s'il la garde (cle <c>language</c>) ; sinon la borne de
@@ -193,12 +196,9 @@ public sealed record AdventureVersion
     public DateTime CreatedUtc { get; init; }
 
     /// <summary>
-    /// STOCKAGE LOCAL ET PARTAGE (v2.1, 03/12) : la branche de la version (celle de la seance qui l'a prise ; null : aventure d'avant les branches) et
-    /// la version dont elle part (<c>version_ref</c> du site). Le site range lui-meme la version dans la branche de la SEANCE.
+    /// STOCKAGE LOCAL ET PARTAGE (v2.1/v2.2, 03/12) : la version dont celle-ci part (<c>version_ref</c> du site). Une COPIE d'aventure reprend le meme
+    /// <c>version_ref</c> que l'originale (v2.2) : aucun envoi cote borne.
     /// </summary>
-    [JsonPropertyName("branch")]
-    public string? BranchId { get; init; }
-
     [JsonPropertyName("parent")]
     public string? ParentVersionId { get; init; }
 

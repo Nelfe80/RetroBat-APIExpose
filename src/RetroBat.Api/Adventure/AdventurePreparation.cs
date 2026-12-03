@@ -96,7 +96,6 @@ public static class AdventurePreparation
             Reason = AdventureRaisons.Reguliere,
             CoreSha256 = coeur,
             CreatedUtc = choisie?.Date ?? DateTime.UtcNow,
-            BranchId = plan?.Branch?.Id,
             Copy = "local",
             Source = "relay",
         };
@@ -105,22 +104,17 @@ public static class AdventurePreparation
     // ── les messages aux joueurs ───────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// La cle de texte du Data Pack pour le code d'une notice du site : <c>branch_continue</c>, <c>branch_fork</c>, <c>branch_restore</c> vont a
-    /// <c>adventure.branch.*</c> ; les autres (<c>older</c>, <c>latest</c>, <c>prep_timeout_fresh</c>...) a <c>adventure.save.*</c>. Pur.
+    /// La cle de texte du Data Pack pour le code d'une notice du site : <c>adventure.save.&lt;code&gt;</c> (<c>auto_copy</c>, <c>copy_failed</c>, <c>older</c>,
+    /// <c>prep_timeout_fresh</c>...) ; <c>resume</c> (reprise ordinaire) dit <c>adventure.save.latest</c>. Pur.
     /// </summary>
     public static string CleDeLaNotice(string? code)
     {
         var propre = new string((code ?? string.Empty).Where(c => char.IsAsciiLetterOrDigit(c) || c == '_').ToArray());
-        if (propre.Length == 0)
-        {
-            return "adventure.save.latest";
-        }
-
-        return propre.StartsWith("branch_", StringComparison.Ordinal) ? "adventure.branch." + propre["branch_".Length..] : "adventure.save." + propre;
+        return propre is "" or "resume" ? "adventure.save.latest" : "adventure.save." + propre;
     }
 
     /// <summary>
-    /// Le texte d'une notice du plan : le modele du Data Pack ou, a defaut, un repli anglais ; les parametres (<c>%branche%</c>, <c>%parent%</c>,
+    /// Le texte d'une notice du plan : le modele du Data Pack ou, a defaut, un repli anglais ; les parametres (<c>%nom%</c>, <c>%original%</c>,
     /// <c>%noms%</c>, <c>%date%</c>, <c>%date2%</c>) sont remplaces, les dates dites au jour (jj/mm/aaaa). Pur.
     /// </summary>
     public static string TexteDeLaNotice(AdventurePlan plan, Func<string, string, string> texte)
@@ -139,8 +133,8 @@ public static class AdventurePreparation
     {
         string Date(string? iso) => AdventurePlan.Date(iso) is { } d ? d.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) : string.Empty;
         return modele
-            .Replace("%branche%", plan.ParametreDeLaNotice("branch") ?? plan.Branch?.Name ?? string.Empty, StringComparison.Ordinal)
-            .Replace("%parent%", plan.ParametreDeLaNotice("parent") ?? string.Empty, StringComparison.Ordinal)
+            .Replace("%nom%", plan.ParametreDeLaNotice("title") ?? plan.Adventure?.Title ?? string.Empty, StringComparison.Ordinal)
+            .Replace("%original%", plan.ParametreDeLaNotice("original") is { Length: > 0 } o ? o : plan.CopiedFrom?.Title ?? string.Empty, StringComparison.Ordinal)
             .Replace("%noms%", plan.ListeDeLaNotice("names") ?? string.Empty, StringComparison.Ordinal)
             .Replace("%date%", Date(plan.ParametreDeLaNotice("date")), StringComparison.Ordinal)
             .Replace("%date2%", Date(plan.ParametreDeLaNotice("date2")), StringComparison.Ordinal);
@@ -149,9 +143,8 @@ public static class AdventurePreparation
     /// <summary>Les textes anglais de repli (le Data Pack porte les langues) ; un code inconnu dit la reprise ordinaire.</summary>
     internal static string RepliAnglais(string? code) => code switch
     {
-        "branch_continue" => "Resuming branch \"%branche%\" (%noms%).",
-        "branch_fork" => "The group has changed: new branch \"%branche%\" from the save of %date%. Branch \"%parent%\" stays untouched.",
-        "branch_restore" => "New branch \"%branche%\" created from the save of %date%. Nothing that followed is erased.",
+        "auto_copy" => "The group is not the one of \"%original%\": the game is played in a copy, \"%nom%\". The original adventure stays untouched for its players.",
+        "copy_failed" => "The copy of the adventure could not be made: the room waits.",
         "older" => "The latest save (%date%) is only on the cabinet of %noms%, who is absent. Resuming the one of %date2%.",
         "legacy" => "Save taken from the site (old storage).",
         "none" => "No save is available on the cabinets present: new game.",
@@ -160,36 +153,6 @@ public static class AdventurePreparation
         "preparing" => "Preparing the adventure save...",
         _ => "Resuming the latest save (%date%).",
     };
-
-    /// <summary>
-    /// La ligne « BRANCHE » du panneau de la salle : le nom de la branche et si on la continue ou si elle est nouvelle ; null sans plan definitif. Pur.
-    /// </summary>
-    public static string? LigneDeLaBranche(AdventurePlan? plan, Func<string, string, string> texte)
-    {
-        if (plan?.Branch is not { } branche || (string.IsNullOrEmpty(branche.Name) && string.IsNullOrEmpty(branche.Id)))
-        {
-            return null;
-        }
-
-        var etat = texte(branche.EstUneFourche ? "adventure.branch.state_new" : "adventure.branch.state_continue", branche.EstUneFourche ? "new" : "continues");
-        return texte("adventure.branch.line", "BRANCH") + " : " + (branche.Name ?? branche.Id[..Math.Min(8, branche.Id.Length)]) + " (" + etat + ")";
-    }
-
-    /// <summary>
-    /// La branche suivante du choix au panneau (touche R) : la liste des alternatives du plan, en rond, apres la branche choisie en ce moment.
-    /// Rend <c>null</c> sans alternative. Pur.
-    /// </summary>
-    public static AdventurePlanAlternative? BrancheSuivante(AdventurePlan? plan, string? derniereChoisie)
-    {
-        var autres = plan?.Alternatives;
-        if (autres is null || autres.Count == 0)
-        {
-            return null;
-        }
-
-        var index = derniereChoisie is null ? -1 : autres.ToList().FindIndex(a => a.Id == derniereChoisie);
-        return autres[(index + 1) % autres.Count];
-    }
 }
 
 /// <summary>
@@ -276,11 +239,15 @@ public static class AdventureRelaisAdresses
 /// </summary>
 public static class AdventureDiabloBranches
 {
-    /// <summary>La branche parente d'une fourche ; null pour une branche d'origine ou une continuation (le site rend alors la branche elle-meme).</summary>
-    public static string? ParenteDe(AdventurePlanBranche? branche)
-        => branche is { EstUneFourche: true, ParentBranch: { Length: > 0 } p } && p != branche.Id ? p : null;
+    /// <summary>L'aventure d'origine d'une copie (<c>parent_branch</c> du coeur) ; null pour une aventure originale. Pur.</summary>
+    public static string? ParenteDe(AdventurePlanAventure? aventure)
+        => aventure is { ParentId: { Length: > 0 } p } && p != aventure.Id ? p : null;
 
-    /// <summary>Les lignes de <c>player.ini</c> propres a la branche (apres <c>id=</c> et <c>name=</c>) pour ce joueur ; vide sans plan definitif ou sans sa place. Pur.</summary>
+    /// <summary>
+    /// Les lignes de <c>player.ini</c> propres a l'aventure (apres <c>id=</c> et <c>name=</c>) pour ce joueur ; vide sans plan definitif ou sans sa place.
+    /// v2.2 : le coeur ne lit <c>branch</c> et <c>parent_branch</c> que par EGALITE : <c>branch</c> = l'id de l'aventure JOUEE (la copie), <c>parent_branch</c> =
+    /// l'id de l'aventure d'ORIGINE d'une copie. Pur.
+    /// </summary>
     public static string LignesDeLaBranche(AdventurePlan? plan, string? maPoignee)
     {
         if (plan is not { Definitif: true } || plan.PlaceDe(maPoignee) is not { } place)
@@ -295,8 +262,8 @@ public static class AdventureDiabloBranches
             texte.Append("takes_over=").Append(Propre(place.HeroOf)).Append('\n');
         }
 
-        texte.Append("branch=").Append(Propre(plan.Branch!.Id)).Append('\n');
-        if (ParenteDe(plan.Branch) is { } parente)
+        texte.Append("branch=").Append(Propre(plan.Adventure!.Id)).Append('\n');
+        if (ParenteDe(plan.Adventure) is { } parente)
         {
             texte.Append("parent_branch=").Append(Propre(parente)).Append('\n');
         }
@@ -335,9 +302,9 @@ public static class AdventureDiabloBranches
         var racine = new JsonObject
         {
             ["adventure"] = aventure,
-            ["branch"] = plan.Branch?.Id,
-            ["parent_branch"] = ParenteDe(plan.Branch),
-            ["fork"] = plan.Branch?.EstUneFourche ?? false,
+            ["branch"] = plan.Adventure?.Id,
+            ["parent_branch"] = ParenteDe(plan.Adventure),
+            ["fork"] = plan.EstUneCopie,
             ["occupied"] = occupees,
             ["absent"] = absentes,
         };

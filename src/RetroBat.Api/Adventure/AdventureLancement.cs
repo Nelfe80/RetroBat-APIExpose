@@ -37,7 +37,7 @@ public static class AdventureChoix
 /// pourquoi (cle de refus <c>content_missing</c>).
 /// </remarks>
 public sealed record AventureLigne(string Id, string Version, int Joueurs, DateTime? Date, bool EnCours, string Titre = "", IReadOnlyList<string>? Pseudos = null,
-    string Createur = "", bool Jouable = true, string? Raison = null);
+    string Createur = "", bool Jouable = true, string? Raison = null, string? CopieDe = null);
 
 /// <summary>Ce que montre l'onglet NEW ADVENTURE : la version et les places de la prochaine aventure, et les aventures qui existent (null : site injoignable).</summary>
 public sealed record AventuresDuJeu(string Version, int Places, IReadOnlyList<AventureLigne>? Lignes);
@@ -167,7 +167,7 @@ public sealed class AdventureLancement
                 return new AventureLigne(a.Id, version(a.Content.Length > 0 ? a.Content : contenuDuJeu),
                     a.Latest?.Players is { } n and > 0 ? n : Math.Max(2, a.Seats), DateDe(a), a.Room is { Length: > 0 },
                     a.Name ?? string.Empty, a.NomsDesJoueurs.Count > 0 ? a.NomsDesJoueurs : a.Pseudos.Count > 0 ? a.Pseudos : a.Participants,
-                    a.CreatorPseudo ?? string.Empty, jouable, jouable ? null : AdventureRefus.ContenuAbsent);
+                    a.CreatorPseudo ?? string.Empty, jouable, jouable ? null : AdventureRefus.ContenuAbsent, a.Parent?.Title is { Length: > 0 } titreOrigine ? titreOrigine : a.Parent?.Id is null ? null : string.Empty);
             })
             .ToList();
 

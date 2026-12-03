@@ -143,7 +143,7 @@ public static class AdventureCopies
 /// <summary>
 /// LA ROTATION LOCALE (v2.1 §V6, lot C), calcul PUR. Regle proposee et documentee : ne sont JAMAIS purgees la tete de chaque branche, chaque version
 /// parente d'une autre (ou d'une branche), chaque version <c>end</c>, chaque version que le site demande de garder (<c>pins</c>) et la plus recente
-/// de l'aventure ; parmi le reste (intermediaires <c>regular</c> et <c>game_save</c>) on garde les 3 dernieres de chaque branche, puis on supprime
+/// de l'aventure ; parmi le reste (intermediaires <c>regular</c> et <c>game_save</c>) on garde les 3 dernieres de l'aventure, puis on supprime
 /// celles de plus de 90 jours, et, au-dela de 2 Go par aventure, les plus anciennes d'abord. Les objets se comptent par references entre TOUTES les
 /// versions de toutes les aventures de la borne (<see cref="AdventureStockage.PurgerLesObjets"/>) : un objet partage n'est jamais retire sous une
 /// version qui le garde.
@@ -165,15 +165,11 @@ public static class AdventureRotation
 
         var parents = versions.Select(v => v.ParentVersionId).Where(p => !string.IsNullOrEmpty(p)).ToHashSet(StringComparer.Ordinal);
         var plusRecente = versions.OrderByDescending(v => v.CreatedUtc).First().Id;
-        var tetes = versions.GroupBy(v => v.BranchId ?? string.Empty).Select(g => g.OrderByDescending(v => v.CreatedUtc).First().Id).ToHashSet(StringComparer.Ordinal);
         bool Protegee(AdventureVersion v)
-            => v.Id == plusRecente || tetes.Contains(v.Id) || parents.Contains(v.Id) || v.Reason == AdventureRaisons.Fin || pins?.Contains(v.Id) == true;
+            => v.Id == plusRecente || parents.Contains(v.Id) || v.Reason == AdventureRaisons.Fin || pins?.Contains(v.Id) == true;
 
-        var candidates = new List<AdventureVersion>();
-        foreach (var branche in versions.GroupBy(v => v.BranchId ?? string.Empty))
-        {
-            candidates.AddRange(branche.OrderByDescending(v => v.CreatedUtc).Where(v => !Protegee(v)).Skip(IntermediairesGardees));
-        }
+        // v2.2 : une aventure = une suite de versions (la lignee d'une copie est une AUTRE aventure, rangee dans son propre dossier).
+        var candidates = versions.OrderByDescending(v => v.CreatedUtc).Where(v => !Protegee(v)).Skip(IntermediairesGardees).ToList();
 
         var aEffacer = new HashSet<string>(candidates.Where(v => maintenantUtc - v.CreatedUtc > AgeMax).Select(v => v.Id), StringComparer.Ordinal);
         if (taille is not null)

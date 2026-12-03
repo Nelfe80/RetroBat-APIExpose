@@ -682,6 +682,37 @@ public sealed partial class MultiplayerPanelService
         Rafraichir();
     }
 
+    private string? _copieFaite;
+
+    /// <summary>X sur une ligne de la liste : DUPLIQUER cette aventure (<c>POST {id}/duplicate</c>), puis la liste se relit et montre « copie de X ».</summary>
+    private async Task DupliquerLAventureAsync()
+    {
+        MultiplayerInstalledGame? jeu;
+        string? aventure;
+        lock (_verrou)
+        {
+            jeu = _jeu;
+            var lignes = jeu is not null && _aventures is { } lu && lu.Jeu == jeu.Game.Id ? lu.Contenu.Lignes : null;
+            aventure = lignes is not null && _modele.Ligne >= 0 && _modele.Ligne < lignes.Count ? lignes[_modele.Ligne].Id : null;
+        }
+
+        if (jeu is null || aventure is null || _session.DupliquerUneAventure is not { } dupliquer)
+        {
+            return;
+        }
+
+        var (nom, raison) = await dupliquer(aventure, CancellationToken.None).ConfigureAwait(false);
+        _journal.LogInformation("ADVENTURE : aventure {Aventure} dupliquee ({Statut})", aventure, raison ?? "ok");
+        lock (_verrou)
+        {
+            _copieFaite = nom;
+            _refus = raison is null ? "adventure_duplicated" : raison;
+        }
+
+        _ = ChargerLesAventuresAsync(jeu);
+        Rafraichir();
+    }
+
     private async Task NouvelleAventureAsync(MultiplayerInstalledGame jeu)
     {
         var refus = await _session.NouvelleAventureAsync(jeu, CancellationToken.None).ConfigureAwait(false);
@@ -707,6 +738,13 @@ public sealed partial class MultiplayerPanelService
     /// </summary>
     public void Joueurs()
     {
+        // ADVENTURE v2.2 : sur une LIGNE de la liste des aventures, X la DUPLIQUE (nouvelle aventure partie de sa derniere sauvegarde ; l'originale ne change pas).
+        if (_modele.ListeDAventures && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForPlayers && _modele.Ligne >= 0)
+        {
+            _ = Task.Run(DupliquerLAventureAsync);
+            return;
+        }
+
         MultiplayerRoom? room;
         lock (_verrou)
         {
@@ -750,62 +788,6 @@ public sealed partial class MultiplayerPanelService
             Rafraichir();
         });
     }
-
-    private string? _brancheChoisie;
-    private string? _derniereBrancheChoisie;
-
-    /// <summary>
-    /// LE CHOIX DE LA BRANCHE (v2.1, touche R) : l'ouvreur de la salle d'une aventure fait passer la branche jouee a la suivante de la liste du plan (tant que
-    /// la salle n'est pas complete : le site refuse ensuite, <c>session_running</c>). La branche par defaut est celle que le site a calculee ; ici on ne
-    /// choisit qu'entre ses alternatives. Rien hors d'une salle d'aventure.
-    /// </summary>
-    public void ChangerLaBranche()
-    {
-        MultiplayerRoom? room;
-        lock (_verrou)
-        {
-            if (_mode != Mode.Panneau || _modele.Etat != MultiplayerPanelModel.Foyer.Panneau
-                || _modele.OngletCourant is not (MultiplayerPanelModel.Onglet.WaitingForPlayers or MultiplayerPanelModel.Onglet.WaitingForFriends))
-            {
-                return;
-            }
-
-            room = RoomDuJeu();
-        }
-
-        if (room?.AdventureId is not { } aventure || room.State is not ("waiting" or "countdown") || ChoisirLaBranche is not { } choisir)
-        {
-            return;
-        }
-
-        var suivante = RetroBat.Api.Adventure.AdventurePreparation.BrancheSuivante(room.Adventure?.Plan, _derniereBrancheChoisie);
-        if (suivante is null)
-        {
-            return;
-        }
-
-        _ = Task.Run(async () =>
-        {
-            var (ok, raison) = await choisir(aventure, new RetroBat.Api.Adventure.AdventureChoixDeBranche(Branche: suivante.Id), CancellationToken.None).ConfigureAwait(false);
-            _journal.LogInformation("ADVENTURE : branche {Branche} choisie au panneau pour {Aventure} ({Statut})", suivante.Name ?? suivante.Id, aventure, ok ? "ok" : raison ?? "-");
-            lock (_verrou)
-            {
-                if (ok)
-                {
-                    _derniereBrancheChoisie = suivante.Id;
-                    _brancheChoisie = suivante.Name ?? suivante.Id;
-                }
-
-                _refus = ok ? "branch_chosen" : raison ?? "other";
-            }
-
-            await _session.SonderAsync(CancellationToken.None).ConfigureAwait(false);
-            Rafraichir();
-        });
-    }
-
-    /// <summary>ADVENTURE v2.1 : change la branche choisie de la seance (route <c>session/branch</c>, ouvreur seulement) ; pose par le demarrage (Program.cs).</summary>
-    public Func<string, RetroBat.Api.Adventure.AdventureChoixDeBranche, CancellationToken, Task<(bool Ok, string? Raison)>>? ChoisirLaBranche { get; set; }
 
     /// <summary>
     /// LE MODE DE LA SALLE (decision du user du 02/12) : sur un jeu de niveau NelfePlay, la touche L fait passer NELFEPLAY a CLASSIC et
@@ -1962,7 +1944,8 @@ public sealed partial class MultiplayerPanelService
             var pseudos = a.Pseudos is { Count: > 0 } p ? string.Join(", ", p) : joueurs.Replace("{n}", a.Joueurs.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
             // LE CREATEUR PAR SON PSEUDO, puis les joueurs par leurs pseudos (28/11) : jamais le code d'une poignee quand le pseudo est connu.
             var createur = a.Createur.Length > 0 ? par.Replace("{player}", a.Createur, StringComparison.Ordinal) : string.Empty;
-            var detail = string.Join(" · ", new[] { date, createur, pseudos, a.EnCours ? enCours : string.Empty }.Where(t => t.Length > 0));
+            var copieDe = a.CopieDe is { Length: > 0 } origine ? texte("adventure.list.copy_of", "copy of {name}").Replace("{name}", origine, StringComparison.Ordinal).Replace("%nom%", origine, StringComparison.Ordinal) : string.Empty;
+            var detail = string.Join(" · ", new[] { copieDe, date, createur, pseudos, a.EnCours ? enCours : string.Empty }.Where(t => t.Length > 0));
             var nom = a.Titre.Length > 0 ? a.Titre : a.Version.Length > 0 ? nomDuJeu + " (" + a.Version + ")" : nomDuJeu;
             // GRISEE quand la borne n'a pas le contenu exact : la raison est dite en dessous, a la place du detail.
             lignes.Add(a.Jouable
@@ -1990,12 +1973,10 @@ public sealed partial class MultiplayerPanelService
     /// ni le texte MULTIPLAYER classique : une aventure ne classe pas). Le user avait pris une salle de Four Swords (4 places) pour celle de
     /// Secret of Mana, faute de nom. Pur.
     /// </summary>
-    internal static string InfoDuJeuAventure(string nomDuJeu, string? version, Func<string, string, string> texte, string? branche = null)
+    internal static string InfoDuJeuAventure(string nomDuJeu, string? version, Func<string, string, string> texte)
     {
         var nom = string.IsNullOrWhiteSpace(version) ? nomDuJeu : nomDuJeu + " (" + version + ")";
-        var ligne = nom + " · " + texte("adventure.info.no_ranking", "ADVENTURE · no ranking");
-        // v2.1 : la branche que la seance va jouer (nom, continuee ou nouvelle), des que le site a calcule le plan.
-        return string.IsNullOrEmpty(branche) ? ligne : ligne + " · " + branche;
+        return nom + " · " + texte("adventure.info.no_ranking", "ADVENTURE · no ranking");
     }
 
     private LeaderboardOverlayService.ContenuMultiplayer ComposerLePanneau(Func<string, string> T)
@@ -2042,25 +2023,26 @@ public sealed partial class MultiplayerPanelService
 
         var message = _refus is "adventure_started" ? Texte("adventure.new.started", "NEW ADVENTURE STARTED")
             : _refus is "adventure_selected" ? Texte("adventure.new.selected", "ADVENTURE SELECTED")
-            : _refus is "branch_chosen" ? Texte("adventure.branch.chosen", "BRANCH CHOSEN") + " : " + _brancheChoisie
+            : _refus is "adventure_duplicated" ? Texte("adventure.duplicate.done", "Adventure \"{name}\" created from the latest save. The original does not change.").Replace("{name}", _copieFaite ?? string.Empty, StringComparison.Ordinal).Replace("%nom%", _copieFaite ?? string.Empty, StringComparison.Ordinal)
             : _refus is { Length: > 0 } refus ? TexteDuRefus(refus, estAventure, T, Texte)
-            // v2.1 : sans refus, la notice du plan (reprise, nouvelle branche, repli) ou la preparation en cours.
-            : estAventure && room?.Adventure is { Plan: { Definitif: true, Notice: not null } plan } aventureDeLaSalle
-                ? (aventureDeLaSalle.Prep?.EnAttente == true ? Texte("adventure.save.preparing", "Preparing the adventure save...") : RetroBat.Api.Adventure.AdventurePreparation.TexteDeLaNotice(plan, Texte))
+            // v2.2 : sans refus, la notice du plan (reprise, copie automatique « auto_copy », copie impossible « copy_failed », repli) ou la preparation en cours.
+            : estAventure && room?.Adventure is { Plan.Notice: not null } aventureDeLaSalle
+                ? (aventureDeLaSalle.Prep?.EnAttente == true ? Texte("adventure.save.preparing", "Preparing the adventure save...") : RetroBat.Api.Adventure.AdventurePreparation.TexteDeLaNotice(aventureDeLaSalle.Plan!, Texte))
                 : string.Empty;
 
         return new LeaderboardOverlayService.ContenuMultiplayer(
             jeu is not null && _session.EstUneAventure(jeu)
                 // ADVENTURE : « reprendre » est la salle de l'aventure, « nouvelle » en commence une autre (A maintenu).
-                ? [MultiplayerPanelModel.Titre(MultiplayerPanelModel.Onglet.InviteFriends), T("adventure.tab.resume"), T("adventure.tab.new")]
+                ? [MultiplayerPanelModel.Titre(MultiplayerPanelModel.Onglet.InviteFriends), T("adventure.tab.resume"),
+                    // v2.2 : l'onglet de la liste s'appelle « MES AVENTURES » des que le joueur en a une, « CREER » sinon (A maintenu en cree une).
+                    _aventures is { } vuesDesOnglets && vuesDesOnglets.Jeu == jeu!.Game.Id && vuesDesOnglets.Contenu.Lignes is { Count: > 0 } ? T("adventure.tab.list") : T("adventure.tab.create")]
                 : MultiplayerPanelModel.Onglets.Select(MultiplayerPanelModel.Titre).ToList(),
             _modele.IndexOnglet,
             _modele.Etat == MultiplayerPanelModel.Foyer.Panneau,
             nouvelle || estAventure ? string.Empty : classique ? T("multiplayer.badge.classic") : string.Empty,
             infoDeLaNouvelle ?? (estAventure ? InfoDuJeuAventure(
                 room is not null ? NomDuJeu(room.Game) : jeu!.Game.Name,
-                _aventures is { } vues && vues.Jeu == (room?.Game ?? jeu!.Game.Id) ? vues.Contenu.Version : null, Texte,
-                RetroBat.Api.Adventure.AdventurePreparation.LigneDeLaBranche(room?.Adventure?.Plan, Texte)) : classique ? T(classe ? "multiplayer.info.classic_ranked" : room is { EstClassic: true } && _jeuOuvert is { } ouvertInfo && _session.ProposeLesDeuxModes(ouvertInfo) ? T("multiplayer.info.classic_mode") : T("multiplayer.info.classic")) : LeRoulement(jeu?.Game, DateTimeOffset.UtcNow, T)),
+                _aventures is { } vues && vues.Jeu == (room?.Game ?? jeu!.Game.Id) ? vues.Contenu.Version : null, Texte) : classique ? T(classe ? "multiplayer.info.classic_ranked" : room is { EstClassic: true } && _jeuOuvert is { } ouvertInfo && _session.ProposeLesDeuxModes(ouvertInfo) ? T("multiplayer.info.classic_mode") : T("multiplayer.info.classic")) : LeRoulement(jeu?.Game, DateTimeOffset.UtcNow, T)),
             nouvelle ? string.Empty : presents + "/" + max,
             room is { State: "countdown", CountdownMs: { } ms } ? DateTime.UtcNow.AddMilliseconds(ms) : null,
             lignes,
@@ -2883,6 +2865,7 @@ public sealed partial class MultiplayerPanelService
             {
                 aides.Add(new("dpad_updown", T("multiplayer.help.choose")));
                 aides.Add(new(_glypheValider, Texte("adventure.help.select", "select")));
+                aides.Add(new("x", Texte("adventure.duplicate", "DUPLICATE")));
             }
         }
         else if (_modele.OngletCourant is MultiplayerPanelModel.Onglet.WaitingForPlayers or MultiplayerPanelModel.Onglet.WaitingForFriends

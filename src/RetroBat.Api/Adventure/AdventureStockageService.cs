@@ -109,7 +109,7 @@ public sealed class AdventureStockageService : BackgroundService
     internal static string Signature(MultiplayerRoom room)
     {
         var a = room.Adventure;
-        return string.Join("|", room.State, a?.Storage, a?.Plan?.Branch?.Id, a?.Plan?.Chosen?.Version, a?.Plan?.HostPick, a?.Plan?.Provisional, a?.Prep?.State,
+        return string.Join("|", room.State, a?.Storage, a?.Plan?.Adventure?.Id, a?.Plan?.Chosen?.Version, a?.Plan?.HostPick, a?.Plan?.Provisional, a?.Prep?.State,
             string.Join(",", a?.RelayRequests?.Select(r => r.Request ?? r.Version) ?? []), string.Join(",", a?.Relay?.Select(r => r.Sha256) ?? []));
     }
 
@@ -162,6 +162,7 @@ public sealed class AdventureStockageService : BackgroundService
 
     private async Task RepondreALaBarriereAsync(MultiplayerRoom room, string id, AdventurePlan plan, AdventurePrep prep, string? moi, bool relaisEchoue, CancellationToken ct)
     {
+        _stockage.AdopterDeLaParente(id, AdventureDiabloBranches.ParenteDe(plan.Adventure), plan.Chosen?.Version);
         var copie = AdventureCopies.Choisir(plan.Chosen?.Version, _stockage.Versions(id), _stockage.ALesObjets, JumellesAdmises(room.Game));
         if (copie.Genre == GenreDeCopie.Relais && plan.Chosen is { } choisie && _adoptions.TryAdd(id + "|" + choisie.Version, 0))
         {
@@ -258,8 +259,7 @@ public sealed class AdventureStockageService : BackgroundService
         {
             if (AdventureCopies.EstUneJumelle(v) && string.IsNullOrEmpty(v.TwinOf))
             {
-                var candidates = registre.Where(r => string.IsNullOrEmpty(v.BranchId) || string.IsNullOrEmpty(r.BranchId) || r.BranchId == v.BranchId)
-                    .Select(r => (r.Id, r.CreatedUtc));
+                var candidates = registre.Select(r => (r.Id, r.CreatedUtc));
                 if (AdventureCopies.Voisine(v.CreatedUtc, candidates) is { } voisine)
                 {
                     var rattachee = v with { TwinOf = voisine.Version, DeltaS = voisine.EcartS };

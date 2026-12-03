@@ -522,18 +522,13 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
                 }
                 else if (appuye && slot is not null && slot == SlotDeLIdentite("x"))
                 {
-                    // FOR FRIENDS : X regle le nombre de joueurs attendus (28/10).
+                    // FOR FRIENDS : X regle le nombre de joueurs attendus (28/10) ; sur une ligne de la LISTE d'aventures, X la DUPLIQUE (v2.2).
                     panneau.Joueurs();
                 }
                 else if (appuye && slot is not null && slot == SlotDeLIdentite("l"))
                 {
                     // LE MODE DE LA SALLE (02/12) : L passe NELFEPLAY a CLASSIC, pour un jeu de niveau NelfePlay.
                     panneau.ChangerLeMode();
-                }
-                else if (appuye && slot is not null && slot == SlotDeLIdentite("r"))
-                {
-                    // LA BRANCHE D'UNE AVENTURE (v2.1, 03/12) : R passe a la branche suivante du plan, avant que la salle soit complete.
-                    panneau.ChangerLaBranche();
                 }
                 else if (slot is not null && slot == SlotDeLIdentite("y"))
                 {

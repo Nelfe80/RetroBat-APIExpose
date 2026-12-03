@@ -832,6 +832,10 @@ public sealed record MultiplayerAventure
     [JsonPropertyName("storage")]
     public int? Storage { get; init; }
 
+    /// <summary>v2.2 : l'aventure d'origine quand la salle joue une COPIE (copie automatique ou duplication) ; null pour une originale.</summary>
+    [JsonPropertyName("parent")]
+    public RetroBat.Api.Adventure.AdventureParente? Parent { get; init; }
+
     [JsonPropertyName("plan")]
     public RetroBat.Api.Adventure.AdventurePlan? Plan { get; init; }
 
