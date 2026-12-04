@@ -91,7 +91,9 @@ public sealed partial class LeaderboardOverlayService
         EcranDeFin? Fin = null,
         EcranDeLancement? Lancement = null,
         string? Logo = null,
-        string Consigne = "");
+        string Consigne = "",
+        IReadOnlyList<LigneDeDefi>? ListeDAventures = null,
+        IReadOnlyList<string>? ColonnesDeLaListe = null);
 
     /// <summary>Un jeu de « Votre selection » : son nom, le compte de ses joueurs, et s'il est celui du panneau.</summary>
     public sealed record JeuDeMaSelection(string Nom, string Compte, bool Courant);
@@ -265,6 +267,12 @@ public sealed partial class LeaderboardOverlayService
                 using var encre = new SolidBrush(Teinte(s.TextColor));
                 using var gauche = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center };
                 g.DrawString(c.Message.ToUpperInvariant(), policeTexte, encre, new RectangleF(marge, y, Width - 2 * marge, tailleTexte * 1.5f), gauche);
+            }
+            else if (c.ListeDAventures is { Count: > 0 } aventures)
+            {
+                // LES AVENTURES D'UN JEU EN LIGNES (04/12) : le dessin des defis, toutes visibles par le defilement (les cartes n'en montraient que 2).
+                DessinerUneListeDeLignes(g, s, policeTexte, policeGras, policeGras, policePetite, tailleTexte, tailleTexte, marge, y, basDesJoueurs, aventures,
+                    c.ColonnesDeLaListe ?? [], c.LigneCourante, c.NousAvonsLaMain, -1, new FormeDeListe(0.2f, 0.3f, false, true));
             }
             else if (c.Disposition == DispositionDesJoueurs.Liste)
             {

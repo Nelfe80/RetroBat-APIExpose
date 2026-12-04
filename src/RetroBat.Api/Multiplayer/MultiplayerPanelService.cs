@@ -2031,6 +2031,39 @@ public sealed partial class MultiplayerPanelService
         return (lignes, ligneDuHaut);
     }
 
+    /// <summary>Au plus ce nombre de caracteres de pseudos dans la colonne JOUEURS de la liste ; au-dela, leur nombre (« 4 joueurs »).</summary>
+    internal const int PseudosAuPlus = 24;
+
+    /// <summary>
+    /// Pur (04/12) : les aventures de ce jeu en LIGNES pour le dessin des defis : nom, colonne 1 = date de la derniere partie (« 03/12 21:30 », ou
+    /// « EN COURS » quand une seance est ouverte), colonne 2 = les pseudos (virgules) tant qu'ils tiennent en <see cref="PseudosAuPlus"/> caracteres, leur nombre sinon.
+    /// Une aventure que cette borne ne peut pas jouer est grisee, sa raison en colonne 2. Meme ordre que les lignes choisies du modele. Null : rien a lister
+    /// (chargement, hors ligne, aucune aventure : les consignes habituelles).
+    /// </summary>
+    internal static List<LeaderboardOverlayService.LigneDeDefi>? LesLignesDeLaListe(RetroBat.Api.Adventure.AventuresDuJeu? etat, string nomDuJeu, Func<string, string, string> texte)
+    {
+        if (etat?.Lignes is not { Count: > 0 } aventures)
+        {
+            return null;
+        }
+
+        var nombre = texte("adventure.new.players", "{n} players");
+        var enCours = texte("adventure.new.in_progress", "IN PROGRESS");
+        var lignes = new List<LeaderboardOverlayService.LigneDeDefi>();
+        foreach (var a in aventures)
+        {
+            var date = a.Date is { } d ? d.ToLocalTime().ToString("dd/MM HH:mm", CultureInfo.InvariantCulture) : string.Empty;
+            var pseudos = a.Pseudos is { Count: > 0 } p ? string.Join(", ", p) : string.Empty;
+            var joueurs = pseudos.Length > 0 && pseudos.Length <= PseudosAuPlus ? pseudos : nombre.Replace("{n}", a.Joueurs.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            var nom = a.Titre.Length > 0 ? a.Titre : a.Version.Length > 0 ? nomDuJeu + " (" + a.Version + ")" : nomDuJeu;
+            lignes.Add(a.Jouable
+                ? new(nom, a.EnCours ? enCours : date, joueurs)
+                : new(nom, date, RetroBat.Api.Adventure.AdventureRefus.Texte(a.Raison, texte), Grise: true));
+        }
+
+        return lignes;
+    }
+
     /// <summary>Pur : l'onglet ADVENTURE (la salle) est retire quand il n'y a ni salle ni offre, sauf juste apres une aventure commencee ou choisie (la salle arrive).</summary>
     internal static bool OngletDeSalleAbsent(bool salle, bool offre, string? refus)
         => !salle && !offre && refus is not ("adventure_started" or "adventure_selected");
@@ -2187,7 +2220,9 @@ public sealed partial class MultiplayerPanelService
             TitreDeMaSelection: estAventure ? Texte("adventure.selection", "YOUR ADVENTURES") : T("multiplayer.selection"),
             // Un jeu vu depuis la collection ADVENTURE (ou la seance d'une aventure) porte le logo d'ADVENTURE, pas celui de MULTIPLAYER.
             Logo: jeu is not null && _session.EstUneAventure(jeu) ? RetroBat.Api.Adventure.AdventureCollection.Logo : null,
-            Consigne: consigne);
+            Consigne: consigne,
+            ListeDAventures: nouvelle && consigne.Length == 0 ? LesLignesDeLaListe(_aventures is { } lues2 && lues2.Jeu == jeu!.Game.Id ? lues2.Contenu : null, jeu!.Game.Name, Texte) : null,
+            ColonnesDeLaListe: nouvelle ? [Texte("adventure.column.date", "DATE"), Texte("adventure.column.players", "PLAYERS")] : null);
     }
 
     /// <summary>

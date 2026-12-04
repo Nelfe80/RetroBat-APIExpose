@@ -24,7 +24,8 @@ public sealed partial class LeaderboardOverlayService
         string Regle = "",
         string Mesure = "",
         string? Image = null,
-        string Badge = "");
+        string Badge = "",
+        bool Grise = false);
 
     /// <summary>
     /// Un champ de la fiche. <paramref name="Large"/> (15/11, demande du user) : toute la largeur et jusqu'a
@@ -33,6 +34,18 @@ public sealed partial class LeaderboardOverlayService
     public sealed record ChampDeFiche(string Etiquette, string Valeur, bool Large = false);
 
     internal const int LignesDUnChampLarge = 3;
+
+    /// <summary>
+    /// Pur : la premiere ligne a dessiner pour que la ligne courante (et la suivante, pour qu'on voie qu'il y en a encore) tienne dans
+    /// <paramref name="place"/>. Les hauteurs sont celles de chaque ligne (surtitres compris). Le calcul que les defis faisaient en ligne.
+    /// </summary>
+    internal static int PremiereLigneVisible(IReadOnlyList<float> hauteurs, int courante, float place)
+    {
+        var premiere = 0;
+        float Etendue(int de, int a) { var h = 0f; for (var i = de; i <= a; i++) h += hauteurs[i]; return h; }
+        while (premiere < courante && Etendue(premiere, Math.Min(courante + 1, hauteurs.Count - 1)) > place) premiere++;
+        return premiere;
+    }
 
     /// <summary>Une ligne du selecteur de reglages : son nom, sa valeur, et si elle joue (inactive : grisee).</summary>
     public sealed record LigneDeReglage(string Etiquette, string Valeur, bool Active = true);
@@ -315,41 +328,67 @@ public sealed partial class LeaderboardOverlayService
         /// </summary>
         private void DessinerLaListeDesDefis(Graphics g, ContenuDefis d, EsMenuStyle s, Font police, Font gras, Font groupe, Font petite,
             float taille, float tailleGroupe, float marge, float y, float bas)
+            => DessinerUneListeDeLignes(g, s, police, gras, groupe, petite, taille, tailleGroupe, marge, y, bas, d.Lignes, d.Colonnes,
+                d.LigneCourante, d.NousAvonsLaMain, d.LigneEpinglee is { } e && e >= 0 && e < d.Lignes.Count ? e : -1,
+                new FormeDeListe(0.17f, 0.17f, true, false));
+
+        /// <summary>
+        /// Les reglages du dessin d'une liste de lignes : largeur des deux colonnes de droite (part de la largeur du panneau),
+        /// place laissee a la coche devant le nom, et colonnes coupees proprement a leur largeur (pseudos des aventures).
+        /// </summary>
+        internal readonly record struct FormeDeListe(float LargeurColonne1, float LargeurColonne2, bool PlaceDeLaMarque, bool CouperLesColonnes);
+
+        /// <summary>
+        /// LE DESSIN COMMUN DES LISTES EN LIGNES (04/12) : les defis (speedruns, training, records) et la liste des aventures
+        /// d'un jeu d'Adventure. Lignes de hauteur fixe, nom a gauche coupe proprement, deux colonnes alignees a droite avec leurs
+        /// titres au-dessus, bandeau en degrade sur la ligne choisie quand le panneau a la main, police grasse sur elle, defilement
+        /// qui garde la ligne courante visible, barre de defilement a droite. La ligne epinglee reste en bas tant qu'elle est hors vue.
+        /// </summary>
+        private void DessinerUneListeDeLignes(Graphics g, EsMenuStyle s, Font police, Font gras, Font groupe, Font petite,
+            float taille, float tailleGroupe, float marge, float y, float bas, IReadOnlyList<LigneDeDefi> lignes, IReadOnlyList<string> colonnes,
+            int courante, bool nousAvonsLaMain, int epinglee, FormeDeListe forme)
         {
             var hauteur = taille * 1.5f;
             var hauteurGroupe = tailleGroupe * 2.0f;
-            var largeurColonne = Width * 0.17f;
+            var largeur1 = Width * forme.LargeurColonne1;
+            var largeur2 = Width * forme.LargeurColonne2;
             var couleurTexte = Teinte(s.TextColor);
             var couleurChoisi = Teinte(s.SelectedTextColor);
             using var aGauche = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.Character, FormatFlags = StringFormatFlags.NoWrap };
             using var aDroite = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
 
-            if (d.Colonnes.Count > 0)
+            void Colonne(string texte, Font f, Brush encre, RectangleF zone)
+            {
+                if (forme.CouperLesColonnes) DessinerCoupe(g, texte, f, encre, zone, aDroite);
+                else g.DrawString(texte, f, encre, zone, aDroite);
+            }
+
+            if (colonnes.Count > 0)
             {
                 using var etiquette = new SolidBrush(Teinte(s.GroupColor));
-                for (var i = 0; i < d.Colonnes.Count && i < 2; i++)
+                var largeurDe = new[] { largeur1, largeur2 };
+                for (var i = 0; i < colonnes.Count && i < 2; i++)
                 {
-                    var droite = Width - marge - (1 - i) * largeurColonne;
-                    g.DrawString(d.Colonnes[i], petite, etiquette, new RectangleF(droite - largeurColonne, y, largeurColonne, taille), aDroite);
+                    var droite = i == 0 ? Width - marge - largeur2 : Width - marge;
+                    Colonne(colonnes[i], petite, etiquette, new RectangleF(droite - largeurDe[i], y, largeurDe[i], taille));
                 }
 
                 y += taille;
             }
 
             // La ligne du joueur garde sa place en bas tant que la liste ne la montre pas.
-            var epinglee = d.LigneEpinglee is { } e && e >= 0 && e < d.Lignes.Count ? e : -1;
             var basDeLaListe = epinglee >= 0 ? bas - hauteur * 1.15f : bas;
 
             float HauteurDe(LigneDeDefi l) => l.Groupe ? hauteurGroupe : hauteur;
-            var premiere = 0;
-            float Etendue(int de, int a) { var h = 0f; for (var i = de; i <= a; i++) h += HauteurDe(d.Lignes[i]); return h; }
-            while (premiere < d.LigneCourante && Etendue(premiere, Math.Min(d.LigneCourante + 1, d.Lignes.Count - 1)) > basDeLaListe - y) premiere++;
+            var premiere = PremiereLigneVisible(lignes.Select(HauteurDe).ToList(), courante, basDeLaListe - y);
+            var xNom = marge + (forme.PlaceDeLaMarque ? taille * 1.3f : 0f);
+            var largeurDuNom = Width - marge - largeur1 - largeur2 - xNom;
 
             var yDepart = y;
             var derniere = premiere - 1;
-            for (var i = premiere; i < d.Lignes.Count && y + HauteurDe(d.Lignes[i]) <= basDeLaListe; i++)
+            for (var i = premiere; i < lignes.Count && y + HauteurDe(lignes[i]) <= basDeLaListe; i++)
             {
-                var l = d.Lignes[i];
+                var l = lignes[i];
                 derniere = i;
                 if (l.Groupe)
                 {
@@ -360,35 +399,37 @@ public sealed partial class LeaderboardOverlayService
                     continue;
                 }
 
-                var choisie = i == d.LigneCourante && d.NousAvonsLaMain;
+                var choisie = i == courante && nousAvonsLaMain;
                 if (choisie)
                 {
                     using var degrade = new LinearGradientBrush(new RectangleF(0, y, Width, hauteur), Teinte(s.SelectorColor), Teinte(s.SelectorColorEnd), 0f);
                     g.FillRectangle(degrade, 0, y, Width, hauteur);
                 }
 
-                var xNom = marge + taille * 1.3f;
-                DessinerLaMarque(g, l.Marque, s, new RectangleF(marge, y, taille * 1.1f, hauteur), taille);
-                using var encre = new SolidBrush(choisie ? couleurChoisi : couleurTexte);
+                if (forme.PlaceDeLaMarque)
+                {
+                    DessinerLaMarque(g, l.Marque, s, new RectangleF(marge, y, taille * 1.1f, hauteur), taille);
+                }
+
+                using var encre = new SolidBrush(l.Grise ? Color.FromArgb(120, choisie ? couleurChoisi : couleurTexte) : choisie ? couleurChoisi : couleurTexte);
                 var police2 = choisie ? gras : police;
-                DessinerCoupe(g, l.Nom.ToUpperInvariant(), police2, encre, new RectangleF(xNom, y, Width - marge - 2 * largeurColonne - xNom, hauteur), aGauche);
-                g.DrawString(l.Colonne1, police2, encre, new RectangleF(Width - marge - 2 * largeurColonne, y, largeurColonne, hauteur), aDroite);
-                g.DrawString(l.Colonne2, police2, encre, new RectangleF(Width - marge - largeurColonne, y, largeurColonne, hauteur), aDroite);
+                DessinerCoupe(g, l.Nom.ToUpperInvariant(), police2, encre, new RectangleF(xNom, y, largeurDuNom, hauteur), aGauche);
+                Colonne(l.Colonne1, police2, encre, new RectangleF(Width - marge - largeur2 - largeur1, y, largeur1, hauteur));
+                Colonne(l.Colonne2, police2, encre, new RectangleF(Width - marge - largeur2, y, largeur2, hauteur));
                 y += hauteur;
             }
 
-            DessinerLaBarreDeDefilement(g, s, d.Lignes.Count, premiere, derniere, d.LigneCourante, yDepart, basDeLaListe, taille);
+            DessinerLaBarreDeDefilement(g, s, lignes.Count, premiere, derniere, courante, yDepart, basDeLaListe, taille);
 
             if (epinglee >= 0 && (epinglee < premiere || epinglee > derniere))
             {
-                var l = d.Lignes[epinglee];
+                var l = lignes[epinglee];
                 var zone = new RectangleF(0, bas - hauteur, Width, hauteur);
                 Aplat(g, Color.FromArgb(150, 8, 10, 14), zone);
                 using var encre = new SolidBrush(Teinte(s.TitleColor));
-                var xNom = marge + taille * 1.3f;
-                DessinerCoupe(g, l.Nom.ToUpperInvariant(), gras, encre, new RectangleF(xNom, zone.Y, Width - marge - 2 * largeurColonne - xNom, hauteur), aGauche);
-                g.DrawString(l.Colonne1, gras, encre, new RectangleF(Width - marge - 2 * largeurColonne, zone.Y, largeurColonne, hauteur), aDroite);
-                g.DrawString(l.Colonne2, gras, encre, new RectangleF(Width - marge - largeurColonne, zone.Y, largeurColonne, hauteur), aDroite);
+                DessinerCoupe(g, l.Nom.ToUpperInvariant(), gras, encre, new RectangleF(xNom, zone.Y, largeurDuNom, hauteur), aGauche);
+                Colonne(l.Colonne1, gras, encre, new RectangleF(Width - marge - largeur2 - largeur1, zone.Y, largeur1, hauteur));
+                Colonne(l.Colonne2, gras, encre, new RectangleF(Width - marge - largeur2, zone.Y, largeur2, hauteur));
             }
         }
 

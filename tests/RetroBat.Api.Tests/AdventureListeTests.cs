@@ -346,4 +346,57 @@ public sealed class AdventureListeTests
             Assert.Equal(toutQuitter, textes.GetProperty("multiplayer.help.leave_all").GetString());
         }
     }
+
+    [Fact]
+    public void La_liste_en_lignes_donne_nom_date_et_joueurs_et_garde_l_ordre_des_lignes_choisies()
+    {
+        var t = new DateTime(2026, 12, 3, 20, 30, 0, DateTimeKind.Utc);
+        var local = t.ToLocalTime().ToString("dd/MM HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        var etat = new AventuresDuJeu("Europe", 4,
+        [
+            new AventureLigne("a1", "Europe", 3, t, false, "Kirby #2", ["alice", "bob", "carl"]),
+            new AventureLigne("a2", "Europe", 4, t, false, "Kirby #1", ["alexandrine", "bartholomew", "constantin", "dominique"]),
+            new AventureLigne("a3", "USA", 2, null, true),
+            new AventureLigne("a4", "Europe", 2, t, false, "Kirby #4", ["alice", "bob"], Jouable: false, Raison: "content_missing"),
+        ]);
+        var lignes = MultiplayerPanelService.LesLignesDeLaListe(etat, "Kirby", Texte)!;
+        Assert.Equal(4, lignes.Count);
+        Assert.Equal(new LeaderboardOverlayService.LigneDeDefi("Kirby #2", local, "alice, bob, carl"), lignes[0]);
+        // Trop de pseudos pour la colonne : leur nombre, jamais un texte coupe en plein pseudo.
+        Assert.Equal("4 players", lignes[1].Colonne2);
+        // Sans titre : le jeu et sa version ; une seance ouverte remplace la date.
+        Assert.Equal("Kirby (USA)", lignes[2].Nom);
+        Assert.Equal("IN PROGRESS", lignes[2].Colonne1);
+        Assert.Equal("2 players", lignes[2].Colonne2);
+        // Une aventure que la borne ne peut pas jouer : grisee, avec sa raison.
+        Assert.True(lignes[3].Grise);
+        Assert.False(lignes[3].Colonne2.Length == 0);
+        Assert.All(lignes.Take(3), l => Assert.False(l.Grise || l.Groupe));
+        // Rien a lister : chargement, hors ligne, aucune aventure.
+        Assert.Null(MultiplayerPanelService.LesLignesDeLaListe(null, "Kirby", Texte));
+        Assert.Null(MultiplayerPanelService.LesLignesDeLaListe(new AventuresDuJeu("", 4, null), "Kirby", Texte));
+        Assert.Null(MultiplayerPanelService.LesLignesDeLaListe(new AventuresDuJeu("Europe", 4, []), "Kirby", Texte));
+    }
+
+    [Fact]
+    public void Le_defilement_garde_la_ligne_courante_visible_comme_dans_les_defis()
+    {
+        float[] cinq = [10, 10, 10, 10, 10];
+        // 3 lignes tiennent : la liste reste en haut tant que la ligne choisie et la suivante tiennent.
+        Assert.Equal(0, LeaderboardOverlayService.PremiereLigneVisible(cinq, -1, 30));
+        Assert.Equal(0, LeaderboardOverlayService.PremiereLigneVisible(cinq, 1, 30));
+        // La 3e ligne (index 2) avec la suivante exige 4 lignes sur 30 : on descend d'une.
+        Assert.Equal(1, LeaderboardOverlayService.PremiereLigneVisible(cinq, 2, 30));
+        Assert.Equal(2, LeaderboardOverlayService.PremiereLigneVisible(cinq, 3, 30));
+        // La derniere : pas de suivante a montrer.
+        Assert.Equal(2, LeaderboardOverlayService.PremiereLigneVisible(cinq, 4, 30));
+        // Des surtitres plus hauts comptent dans la place.
+        Assert.Equal(1, LeaderboardOverlayService.PremiereLigneVisible([20f, 10, 10, 10], 2, 30));
+        // Toujours une ligne courante visible, quelle que soit la place.
+        for (var c = 0; c < cinq.Length; c++)
+        {
+            var premiere = LeaderboardOverlayService.PremiereLigneVisible(cinq, c, 25);
+            Assert.InRange(c, premiere, cinq.Length - 1);
+        }
+    }
 }
