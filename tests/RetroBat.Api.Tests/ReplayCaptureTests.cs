@@ -368,14 +368,14 @@ public sealed class ReplayCaptureTests
     }
 
     [Fact]
-    public void Un_film_de_moins_de_vingt_secondes_ne_part_pas()
+    public void Un_film_de_moins_de_soixante_secondes_ne_part_pas()
     {
-        // 07/11 a 10 s, 20 s depuis le 08/11 : 19,9 s a 60 i/s non, 20 s oui ; cadence inconnue = 60 i/s.
-        Assert.True(ReplayVideoPublisher.TropCourt(1_000, 2_194, 60));
-        Assert.False(ReplayVideoPublisher.TropCourt(1_000, 2_200, 60));
-        Assert.True(ReplayVideoPublisher.TropCourt(0, 1_100, 0));
-        Assert.False(ReplayVideoPublisher.TropCourt(0, 1_203, 60.0988));
-        Assert.True(ReplayVideoPublisher.TropCourt(0, 1_100, 60.0988));
+        // 07/11 a 10 s, 20 s le 08/11, 60 s depuis le 04/12 : 59,9 s a 60 i/s non, 60 s oui ; cadence inconnue = 60 i/s.
+        Assert.True(ReplayVideoPublisher.TropCourt(1_000, 4_594, 60));
+        Assert.False(ReplayVideoPublisher.TropCourt(1_000, 4_600, 60));
+        Assert.True(ReplayVideoPublisher.TropCourt(0, 3_500, 0));
+        Assert.False(ReplayVideoPublisher.TropCourt(0, 3_606, 60.0988));
+        Assert.True(ReplayVideoPublisher.TropCourt(0, 3_500, 60.0988));
     }
 
     [Fact]

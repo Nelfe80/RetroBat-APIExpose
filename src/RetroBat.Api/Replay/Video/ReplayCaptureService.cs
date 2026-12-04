@@ -244,6 +244,22 @@ public sealed class ReplayCaptureService : BackgroundService
     }
 
     /// <summary>
+    /// La sequence d'un film de score portee a <see cref="ReplayVideoPublisher.DureeMinimaleS"/> quand la partie le permet
+    /// (04/12) : le debut ne passe jamais avant le depart du run (<paramref name="runDebut"/>, frames du replay, sinon le
+    /// debut de la sequence reste libre), la fin avance jusqu'a la fin du film (<paramref name="dureeS"/>). Pur.
+    /// </summary>
+    internal static (double DebutS, double FinS) ElargirLaSequence(double debutS, double finS, long debutFilm, long? runDebut,
+        double fps, double? dureeS)
+    {
+        var debutMin = runDebut is long d && fps > 1 && d > debutFilm ? (d - debutFilm) / fps : 0;
+        // Un debut deja avant le depart du run y est ramene (jamais la demo), la fin compense.
+        if (debutS < debutMin && debutMin < finS) debutS = debutMin;
+        var finMax = dureeS is double m && m > finS ? m : finS;
+        var (debut, fin) = ReplayVideoPublisher.ElargirALaDuree(debutS, finS, debutMin, finMax, ReplayVideoPublisher.DureeMinimaleS);
+        return (Math.Round(debut, 2), Math.Round(fin, 2));
+    }
+
+    /// <summary>
     /// LE FILM D'UNE EPREUVE (speedrun, challenge ; 08/11). Le relevé du 08/11 : 1-1 de SMB en 4 s pour 29,77 s de run, Green
     /// Hill 1 en 15 s pour 39,78 s. <see cref="SequenceDuRecord"/> part de 90 % du score de fin, et le score d'un jeu saute a
     /// l'arrivee (drapeau et decompte du temps, bilan de fin d'acte, bilan de mission) : il ne restait que la fin. Le film
@@ -379,8 +395,8 @@ public sealed class ReplayCaptureService : BackgroundService
         }
         if (fin <= debut) return (null, "portion vide");
         var duree = fin - debut;
-        if (!complete && duree < ReplayVideoPublisher.DureeMinimaleS)
-            return (null, "moins de " + ReplayVideoPublisher.DureeMinimaleS + " s sans fin lue");
+        if (!complete && duree < ReplayVideoPublisher.DureeMinimaleRencontreS)
+            return (null, "moins de " + ReplayVideoPublisher.DureeMinimaleRencontreS + " s sans fin lue");
         if (duree > DureeMaxDUneRencontreS) return (null, "plus de " + DureeMaxDUneRencontreS / 60 + " min");
         return (new PortionDeRencontre(Math.Round(debut, 2), Math.Round(fin, 2), complete), "rencontre");
     }
@@ -1477,9 +1493,11 @@ public sealed class ReplayCaptureService : BackgroundService
                     else if (finRunS is double finDuRunS)
                     {
                         var (debutS, finS) = SequenceDuRecord(courante.Courbe, finDuRunS);
+                        // Au moins 60 s (04/12) : jamais avant le depart du run que le site designe, puis la fin avance.
+                        (debutS, finS) = ElargirLaSequence(debutS, finS, courante.DebutFilm, voulue.RunDebutFrame, fps, courante.DureeS);
                         courante = courante with { DebutSequenceS = debutS, FinSequenceS = finS };
                     }
-                    // Moins de 20 s (07/11, 20 s depuis le 08/11) : ni sur le site ni sur YouTube ; la capture s'oublie, rien ne
+                    // Moins de 60 s (07/11, 20 s le 08/11, 60 s le 04/12) : ni sur le site ni sur YouTube ; la capture s'oublie, rien ne
                     // part. Sauf une epreuve, coupee du depart a l'arrivee de son run : elle part quelle que soit sa duree.
                     var dureeDuFilmS = courante.DebutSequenceS is double ds && courante.FinSequenceS is double fs ? fs - ds : courante.DureeS;
                     if (!voulue.Epreuve && dureeDuFilmS is double duree && duree < ReplayVideoPublisher.DureeMinimaleS)
