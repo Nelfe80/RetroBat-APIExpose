@@ -45,8 +45,8 @@ public class MultiplayerPanelModelTests
         m.Gauche();
         Assert.Equal(M.Effet.ChargerLOnglet, m.Droite());
         Assert.Equal(M.Onglet.WaitingForPlayers, m.OngletCourant);
-        Assert.Equal(M.Effet.RendreLeFocus, m.Droite());
-        Assert.Equal(M.Foyer.MenuEs, m.Etat);
+        Assert.Equal(M.Effet.Fermer, m.Droite());   // un seul geste ferme (04/12) : plus de panneau affiche sans la main
+        Assert.Equal(M.Foyer.Ferme, m.Etat);
         Assert.Equal(M.Effet.Rien, m.Droite());
     }
 
@@ -103,32 +103,66 @@ public class MultiplayerPanelModelTests
     }
 
     [Fact]
-    public void B_rend_la_main_puis_ferme_et_b_maintenu_quitte()
+    public void Un_seul_b_ferme_le_panneau_et_rend_la_main()
     {
         var m = new M();
         m.Ouvrir();
         m.Gauche();
-        Assert.Equal(M.Effet.RendreLeFocus, m.Annuler());
+        Assert.Equal(M.Foyer.Panneau, m.Etat);
         Assert.Equal(M.Effet.Fermer, m.Annuler());
-        Assert.Equal(M.Foyer.Ferme, m.Etat);
+        Assert.Equal(M.Foyer.Ferme, m.Etat);          // plus d'etat « affiche sans la main » apres un B
+        Assert.Equal(M.Effet.Rien, m.Annuler());
 
-        // Main au panneau : B maintenu quitte la salle du jeu affiche.
+        // Panneau seulement affiche (ouverture, ES a la main) : B ferme aussi.
+        m.Ouvrir();
+        Assert.Equal(M.Foyer.MenuEs, m.Etat);
+        Assert.Equal(M.Effet.Fermer, m.Annuler());
+    }
+
+    [Fact]
+    public void B_maintenu_avec_la_main_quitte_la_salle_et_ne_quitte_plus_tout_sans_la_main()
+    {
+        var m = new M();
         m.Ouvrir();
         m.Gauche();
-        Assert.Equal(M.Foyer.Panneau, m.Etat);
         Assert.Equal(M.Effet.QuitterLaGameroom, m.AnnulerMaintenu());
         Assert.Equal(M.Foyer.Ferme, m.Etat);
         Assert.Equal(M.Effet.Rien, m.AnnulerMaintenu());
 
-        // Panneau affiche SANS la main (ES la garde, ou une fenetre l'a reprise) : B maintenu quitte toute la selection (04/12).
+        // Sans la main : plus d'effet « tout quitter », le panneau se ferme seulement.
         m.Ouvrir();
-        Assert.Equal(M.Foyer.MenuEs, m.Etat);
-        Assert.Equal(M.Effet.QuitterTouteLaSelection, m.AnnulerMaintenu());
+        Assert.Equal(M.Effet.Fermer, m.AnnulerMaintenu());
         Assert.Equal(M.Foyer.Ferme, m.Etat);
         m.Ouvrir();
         m.Gauche();
         Assert.True(m.RendreLaMain());
-        Assert.Equal(M.Effet.QuitterTouteLaSelection, m.AnnulerMaintenu());
+        Assert.NotEqual(M.Effet.QuitterTouteLaSelection, m.AnnulerMaintenu());
+    }
+
+    [Fact]
+    public void R_maintenu_quitte_toute_la_selection_seulement_avec_la_main()
+    {
+        var m = new M();
+        Assert.Equal(M.Effet.Rien, m.ToutQuitterMaintenu());   // ferme
+        m.Ouvrir();
+        Assert.Equal(M.Effet.Rien, m.ToutQuitterMaintenu());   // affiche sans la main
+        Assert.Equal(M.Foyer.MenuEs, m.Etat);
+        m.Gauche();
+        Assert.Equal(M.Effet.QuitterTouteLaSelection, m.ToutQuitterMaintenu());
+        Assert.Equal(M.Foyer.Ferme, m.Etat);
+    }
+
+    [Fact]
+    public void L_onglet_de_salle_cache_est_saute_dans_les_deux_sens()
+    {
+        var m = new M { OngletDeSalleCache = true };
+        m.Ouvrir();
+        m.Gauche();
+        Assert.Equal(M.Onglet.WaitingForPlayers, m.OngletCourant);
+        Assert.Equal(M.Effet.ChargerLOnglet, m.Gauche());
+        Assert.Equal(M.Onglet.InviteFriends, m.OngletCourant);   // WAITING FOR FRIENDS (la salle) saute
+        Assert.Equal(M.Effet.ChargerLOnglet, m.Droite());
+        Assert.Equal(M.Onglet.WaitingForPlayers, m.OngletCourant);
     }
 
     [Fact]
@@ -260,7 +294,7 @@ public class MultiplayerPanelModelTests
         Assert.Equal(M.Effet.ChargerLOnglet, m.Gauche());   // WAITING FOR FRIENDS
         Assert.Equal(M.Effet.ChargerLOnglet, m.Droite());   // FOR PLAYERS… : on y reste, ES n'a pas la main
         Assert.Equal(M.Foyer.Panneau, m.Etat);
-        Assert.Equal(M.Effet.RendreLeFocus, m.Droite());    // comportement voulu : droite sur le dernier onglet rend la main
-        Assert.Equal(M.Foyer.MenuEs, m.Etat);
+        Assert.Equal(M.Effet.Fermer, m.Droite());           // droite sur le dernier onglet ferme le panneau et rend la main (04/12)
+        Assert.Equal(M.Foyer.Ferme, m.Etat);
     }
 }

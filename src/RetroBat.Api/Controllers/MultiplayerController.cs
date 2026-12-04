@@ -115,7 +115,7 @@ public sealed class MultiplayerController : ControllerBase
         var onglets = MultiplayerPanelModel.Onglets.Select(MultiplayerPanelModel.Titre).ToList();
         var aides = new List<LeaderboardOverlayService.Aide>
         {
-            new("dpad_leftright", T("multiplayer.help.tab")), new("button_b", T("multiplayer.help.back")), new("button_b", T("multiplayer.help.leave")),
+            new("dpad_leftright", T("multiplayer.help.tab")), new("button_b", T("multiplayer.help.close")), new("button_b", T("multiplayer.help.leave")),
         };
         LeaderboardOverlayService.JoueurMultiplayer Joueur(string nom, string pays, string couleur, bool hote, bool moi, bool present, int? barres, string etat)
             => new(nom, pays, couleur, hote, moi, present, barres, etat, T("multiplayer.host"));

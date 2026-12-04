@@ -131,10 +131,12 @@ public sealed partial class MultiplayerPanelService
     private string? _refus;
     private DateTime? _validerDepuis;
     private DateTime? _annulerDepuis;
+    private DateTime? _toutQuitterDepuis;
     private string _glypheValider = "button_a";
     private string _glypheAnnuler = "button_b";
     private string _glypheX = "button_x";
     private string _glypheL = "button_l";
+    private string _glypheR = "button_r";
     private string _langue = "";
 
     /// <summary>Un passage d'une gameroom a l'autre a la fois (FOR PLAYERS… et FOR FRIENDS, 28/10).</summary>
@@ -500,7 +502,7 @@ public sealed partial class MultiplayerPanelService
     /// Rend faux quand le jeu n'est pas MULTIPLAYER sur cette borne.
     /// </summary>
     public async Task<bool> OuvrirAsync(string cheminDuJeu, string glypheValider, string glypheAnnuler, CancellationToken ct, bool rejoindre = true,
-        string glypheX = "", string glypheL = "")
+        string glypheX = "", string glypheL = "", string glypheR = "")
     {
         var jeu = _session.JeuDe(cheminDuJeu);
         if (jeu is null)
@@ -562,6 +564,7 @@ public sealed partial class MultiplayerPanelService
             _glypheAnnuler = glypheAnnuler.Length > 0 ? glypheAnnuler : _glypheAnnuler;
             _glypheX = glypheX.Length > 0 ? glypheX : _glypheX;
             _glypheL = glypheL.Length > 0 ? glypheL : _glypheL;
+            _glypheR = glypheR.Length > 0 ? glypheR : _glypheR;
             _langue = "";
             _mode = Mode.Panneau;
             _retour?.Cancel();
@@ -895,6 +898,7 @@ public sealed partial class MultiplayerPanelService
             _fermeDepuisUtc = DateTime.UtcNow;
             _validerDepuis = null;
             _annulerDepuis = null;
+            _toutQuitterDepuis = null;
             _retour?.Cancel();
         }
 
@@ -995,7 +999,7 @@ public sealed partial class MultiplayerPanelService
         => rooms.Where(r => r.State is "waiting" or "countdown" && (r.AdventureId is not null) == aventure);
 
     /// <summary>
-    /// B MAINTENU SANS LA MAIN (04/12) : les salles de la selection du panneau a quitter. Jamais celle dont le jeu demarre sur
+    /// R MAINTENU DANS LE PANNEAU (04/12, un seul B ferme) : les salles de la selection du panneau a quitter. Jamais celle dont le jeu demarre sur
     /// cette borne (<paramref name="lancementEnCours"/>, meme garde que QuitterAsync). Pur.
     /// </summary>
     internal static IReadOnlyList<MultiplayerRoom> SallesAQuitter(IEnumerable<MultiplayerRoom> rooms, bool aventure, string? lancementEnCours)
@@ -1013,17 +1017,17 @@ public sealed partial class MultiplayerPanelService
             {
                 if (enLancement is not null && room.Room == enLancement)
                 {
-                    _journal.LogInformation("MULTIPLAYER : B maintenu ignore, {Room} est en cours de lancement", room.Room);
+                    _journal.LogInformation("MULTIPLAYER : R maintenu ignore, {Room} est en cours de lancement", room.Room);
                     continue;
                 }
 
                 await _session.QuitterAsync(room.Room).ConfigureAwait(false);
-                _journal.LogInformation("MULTIPLAYER : gameroom {Room} de {Jeu} quittee (B maintenu sans la main, toute la selection)", room.Room, room.Game);
+                _journal.LogInformation("MULTIPLAYER : gameroom {Room} de {Jeu} quittee (R maintenu, toute la selection)", room.Room, room.Game);
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            _journal.LogWarning(ex, "MULTIPLAYER : B maintenu sans la main, sortie de la selection echouee");
+            _journal.LogWarning(ex, "MULTIPLAYER : R maintenu, sortie de la selection echouee");
         }
     }
 
@@ -1321,6 +1325,9 @@ public sealed partial class MultiplayerPanelService
                 PoserLaPorteDeLEntree();
             }
 
+            // L'onglet de la salle se decide sur l'etat DU MOMENT (salle, offre, refus), pas sur celui du dernier dessin : une offre arrivee
+            // entre deux images (lecture des aventures du site) ou une salle partie ne doit pas fausser le saut d'onglet (04/12).
+            RecalculerLOngletDeSalle();
             foyerAvant = _modele.Etat;
             ongletAvant = _modele.IndexOnglet;
             effet = sens switch
@@ -1336,6 +1343,11 @@ public sealed partial class MultiplayerPanelService
         NoterLeGeste("direction " + sens, effet, foyerAvant, ongletAvant);
         Appliquer(effet);
     }
+
+    /// <summary>Pose le drapeau de l'onglet de la salle d'un jeu d'Adventure (ni salle, ni offre, ni aventure qui vient de s'ouvrir : cache). Sous le verrou.</summary>
+    private void RecalculerLOngletDeSalle()
+        => _modele.OngletDeSalleCache = _jeu is { } jeuAffiche && _session.EstUneAventure(jeuAffiche)
+            && OngletDeSalleAbsent(RoomDuJeu() is not null, OffreCourante() is not null, _refus);
 
     private void PoserLaPorteDeLEntree()
         => _modele.PoserLaPorte(_jeu is { } aventureDeLaPorte && _session.EstUneAventure(aventureDeLaPorte)
@@ -1361,6 +1373,7 @@ public sealed partial class MultiplayerPanelService
                 return false;
             }
 
+            RecalculerLOngletDeSalle();
             PoserLaPorteDeLEntree();
             foyerAvant = _modele.Etat;
             ongletAvant = _modele.IndexOnglet;
@@ -1388,6 +1401,11 @@ public sealed partial class MultiplayerPanelService
             foyerApres = _modele.Etat;
             ongletApres = _modele.IndexOnglet;
             salle = RoomDuJeu() is { } room ? (room.EntreAmis ? "amis" : "publique") : "aucune";
+            if (_modele.ListeDAventures)
+            {
+                // Adventure : de quoi relire pourquoi l'onglet de la salle etait cache ou non (04/12).
+                salle += ", onglet de salle " + (_modele.OngletDeSalleCache ? "cache" : "affiche") + ", offre " + (OffreCourante()?.Texte ?? "aucune") + ", refus " + (_refus ?? "aucun");
+            }
         }
 
         _journal?.LogInformation("MULTIPLAYER : geste {Geste} -> {Effet}, onglet {Avant} -> {Apres}, foyer {FoyerAvant} -> {FoyerApres}, salle {Salle}",
@@ -1487,6 +1505,37 @@ public sealed partial class MultiplayerPanelService
             return;
         }
 
+        Appliquer(effet);
+    }
+
+    /// <summary>
+    /// R (04/12) : maintenu avec la main au panneau, il quitte toutes les salles de la selection (la garde du lancement en cours
+    /// est dans QuitterToutAsync). Court, ou sans la main : rien.
+    /// </summary>
+    public void ToutQuitter(bool appuye)
+    {
+        MultiplayerPanelModel.Effet effet;
+        (string Nom, MultiplayerPanelModel.Foyer Foyer, int Onglet) geste;
+        lock (_verrou)
+        {
+            if (appuye)
+            {
+                _toutQuitterDepuis = DateTime.UtcNow;
+                return;
+            }
+
+            var maintenu = Maintenu(_toutQuitterDepuis);
+            _toutQuitterDepuis = null;
+            if (!maintenu || _mode != Mode.Panneau)
+            {
+                return;
+            }
+
+            geste = ("R maintenu", _modele.Etat, _modele.IndexOnglet);
+            effet = _modele.ToutQuitterMaintenu();
+        }
+
+        NoterLeGeste(geste.Nom, effet, geste.Foyer, geste.Onglet);
         Appliquer(effet);
     }
 
@@ -3188,13 +3237,8 @@ public sealed partial class MultiplayerPanelService
     {
         if (_modele.Etat != MultiplayerPanelModel.Foyer.Panneau)
         {
-            var ouverte = new List<LeaderboardOverlayService.Aide> { new("dpad_left", T("multiplayer.help.open")), new(_glypheAnnuler, T("multiplayer.help.close")) };
-            if (SelectionDuPanneau(_session.Etat.Rooms, _jeu is { } affiche && _session.EstUneAventure(affiche)).Any())
-            {
-                ouverte.Add(new(_glypheAnnuler, Texte("multiplayer.help.leave_all", "hold: leave all")));
-            }
-
-            return ouverte;
+            // Panneau affiche SANS la main (ouverture) : plus de B maintenu ici (04/12), tout quitter est a R dans le panneau.
+            return [new("dpad_left", T("multiplayer.help.open")), new(_glypheAnnuler, T("multiplayer.help.close"))];
         }
 
         var aides = new List<LeaderboardOverlayService.Aide> { new("dpad_leftright", T("multiplayer.help.tab")) };
@@ -3243,8 +3287,14 @@ public sealed partial class MultiplayerPanelService
             aides.Add(new(_glypheL, Texte(enClassic ? "multiplayer.help.mode_nelfeplay" : "multiplayer.help.mode_classic", enClassic ? "NelfePlay mode" : "classic mode")));
         }
 
-        aides.Add(new(_glypheAnnuler, T("multiplayer.help.back")));
+        // UN SEUL B FERME (04/12) : B ferme le panneau et rend la main, B maintenu quitte la salle du jeu, R maintenu quitte toute la selection.
+        aides.Add(new(_glypheAnnuler, T("multiplayer.help.close")));
         aides.Add(new(_glypheAnnuler, T("multiplayer.help.leave")));
+        if (SelectionDuPanneau(_session.Etat.Rooms, _jeu is { } affiche && _session.EstUneAventure(affiche)).Any())
+        {
+            aides.Add(new(_glypheR, Texte("multiplayer.help.leave_all", "hold: leave all")));
+        }
+
         return aides;
     }
 

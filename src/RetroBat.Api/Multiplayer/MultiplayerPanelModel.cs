@@ -55,7 +55,7 @@ public sealed class MultiplayerPanelModel
         ChargerLOnglet,
         AgirSurLaLigne,
         QuitterLaGameroom,
-        /// <summary>B maintenu panneau affiche SANS la main (04/12) : toutes les salles de la selection en attente.</summary>
+        /// <summary>R maintenu avec la main au panneau (04/12, un seul B ferme) : toutes les salles de la selection en attente.</summary>
         QuitterTouteLaSelection,
     }
 
@@ -220,8 +220,9 @@ public sealed class MultiplayerPanelModel
         _aNavigue = true;
         if (_onglet == Onglets.Count - 1)
         {
-            Etat = Foyer.MenuEs;
-            return Effet.RendreLeFocus;
+            // UN SEUL GESTE FERME (04/12) : un panneau laisse affiche sans la main faisait revenir ES au carrousel au B suivant.
+            Fermer();
+            return Effet.Fermer;
         }
 
         _onglet += OngletDeSalleCache && _onglet + 1 == IndexDe(Onglet.WaitingForFriends) ? 2 : 1;
@@ -262,10 +263,9 @@ public sealed class MultiplayerPanelModel
         switch (Etat)
         {
             case Foyer.Panneau:
-                Etat = Foyer.MenuEs;
-                return Effet.RendreLeFocus;
             case Foyer.MenuEs:
-                // Fermer le panneau veut dire attendre depuis « Votre selection » (V24-09).
+                // UN SEUL B FERME (04/12) : avec la main, le panneau se ferme et la rend a ES d'un coup (le B est deja relache,
+                // ES ne le voit pas). Fermer le panneau veut dire attendre depuis « Votre selection » (V24-09).
                 Fermer();
                 return Effet.Fermer;
             default:
@@ -289,18 +289,33 @@ public sealed class MultiplayerPanelModel
     }
 
     /// <summary>
-    /// B maintenu : avec la main au panneau, le joueur quitte la gameroom du jeu affiche ; sans la main (panneau seulement
-    /// affiche, ES la garde), il quitte TOUTES les salles de la selection en attente (decision du user du 04/12). Le panneau se ferme.
+    /// B maintenu : avec la main au panneau, le joueur quitte la gameroom du jeu affiche. Panneau seulement affiche (ES a la
+    /// main) : comme un B court, il se ferme. Tout quitter est a R (<see cref="ToutQuitterMaintenu"/>, 04/12).
     /// </summary>
     public Effet AnnulerMaintenu()
     {
-        if (Etat == Foyer.Ferme)
+        switch (Etat)
+        {
+            case Foyer.Panneau:
+                Fermer();
+                return Effet.QuitterLaGameroom;
+            case Foyer.MenuEs:
+                Fermer();
+                return Effet.Fermer;
+            default:
+                return Effet.Rien;
+        }
+    }
+
+    /// <summary>R maintenu, avec la main au panneau seulement : quitter toutes les salles de la selection (decision du user du 04/12).</summary>
+    public Effet ToutQuitterMaintenu()
+    {
+        if (Etat != Foyer.Panneau)
         {
             return Effet.Rien;
         }
 
-        var sansLaMain = Etat == Foyer.MenuEs;
         Fermer();
-        return sansLaMain ? Effet.QuitterTouteLaSelection : Effet.QuitterLaGameroom;
+        return Effet.QuitterTouteLaSelection;
     }
 }

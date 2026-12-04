@@ -530,6 +530,11 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
                     // LE MODE DE LA SALLE (02/12) : L passe NELFEPLAY a CLASSIC, pour un jeu de niveau NelfePlay.
                     panneau.ChangerLeMode();
                 }
+                else if (slot is not null && slot == SlotDeLIdentite("r"))
+                {
+                    // TOUT QUITTER (04/12) : R MAINTENU avec la main au panneau quitte toutes les salles de la selection.
+                    panneau.ToutQuitter(appuye);
+                }
                 else if (slot is not null && slot == SlotDeLIdentite("y"))
                 {
                     // LE VOCAL (lot B, 12/11) : Y rejoint le vocal propose ou coupe le micro ; maintenu, coupe le son.
@@ -877,7 +882,7 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
             _systemeAffiche = systeme;
             _ouvertureUtc = DateTime.UtcNow;
             _entrerA = _ouvertureUtc + EntreeAutomatique;
-            await _multiplayer.OuvrirAsync(cheminDuJeu, Glyphe(SlotValider), Glyphe(SlotAnnuler), ct, glypheX: Glyphe(SlotDeLIdentite("x")), glypheL: Glyphe(SlotDeLIdentite("l"))).ConfigureAwait(false);
+            await _multiplayer.OuvrirAsync(cheminDuJeu, Glyphe(SlotValider), Glyphe(SlotAnnuler), ct, glypheX: Glyphe(SlotDeLIdentite("x")), glypheL: Glyphe(SlotDeLIdentite("l")), glypheR: Glyphe(SlotDeLIdentite("r"))).ConfigureAwait(false);
             return;
         }
 
