@@ -215,9 +215,10 @@ public class MultiplayerPanelModelTests
         Assert.Equal(M.Effet.ChargerLOnglet, m.Droite());
         Assert.Equal(M.Onglet.WaitingForPlayers, m.OngletCourant);
 
-        // Rendu a ES depuis FOR FRIENDS, on y rentre par la porte posee par le service (la gameroom ou l'on attend).
+        // Ferme depuis FOR FRIENDS (un seul B), puis rouvert : on y rentre par la porte posee par le service (la gameroom ou l'on attend).
         m.Gauche();
-        Assert.Equal(M.Effet.RendreLeFocus, m.Annuler());
+        Assert.Equal(M.Effet.Fermer, m.Annuler());
+        m.Ouvrir();
         m.PoserLaPorte(M.Onglet.WaitingForFriends);
         m.Gauche();
         Assert.Equal(M.Onglet.WaitingForFriends, m.OngletCourant);
