@@ -903,8 +903,12 @@ public sealed partial class MultiplayerPanelService
         }
 
         _session.PanneauOuvert = false;
+        // L'ORDRE (04/12, la « saute » a la fermeture) : le premier plan est rendu a ES PENDANT que le panneau est encore dessine, puis le
+        // panneau se cache (LeaderboardOverlayService.Fermer). La carte « YOUR SELECTION » est une AUTRE fenetre toujours au-dessus : la montrer
+        // dans la meme seconde ajoutait un second changement d'affichage devant un ES plein ecran (le panneau du World Scoring n'en a pas). Elle
+        // revient donc apres ES et le panneau, 700 ms plus tard.
         _overlay.Fermer();
-        MettreAJourLeBandeau();
+        RafraichirLesCartesApres(TimeSpan.FromMilliseconds(700));
         _ = Task.Run(() => QuitterLesSallesSeulesAsync(null));
     }
 

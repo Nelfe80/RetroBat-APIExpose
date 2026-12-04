@@ -339,7 +339,46 @@ public static class EmulatorForeground
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr FindWindowW(string? className, string? windowName);
 
-    public static bool FocusEmulationStation() => Focus("emulationstation");
+    public static bool FocusEmulationStation() => FocusEmulationStationDetail().Ok;
+
+    /// <summary>Comment le premier plan a ete rendu (une ligne de journal par retour, 04/12).</summary>
+    public sealed record RetourDuPremierPlan(bool Ok, string Chemin, int Essais, long Ms);
+
+    /// <summary>Les chemins possibles, dans l'ordre ou on les tente. Pur (le nom sert au journal et aux tests).</summary>
+    internal static string NomDuChemin(bool dejaDevant, bool restauree, int essais, bool topmost, bool ok)
+        => dejaDevant ? "deja devant"
+            : !ok ? "echec" + (topmost ? " (apres bascule topmost)" : "")
+            : topmost ? "bascule topmost de dernier recours"
+            : essais > 1 ? "SetForegroundWindow apres " + essais + " essais" + (restauree ? ", fenetre restauree" : "")
+            : restauree ? "fenetre reduite restauree" : "SetForegroundWindow direct";
+
+    /// <summary>
+    /// Rend le premier plan a EmulationStation SANS bascule topmost : face a une fenetre plein ecran elle fait clignoter l'ecran
+    /// (note du 25/10, la « saute » du 04/12). Repli : essais espaces de 40 ms avec attache aux files de l'ecran de devant ET de la cible.
+    /// </summary>
+    public static RetourDuPremierPlan FocusEmulationStationDetail()
+    {
+        var debut = Environment.TickCount64;
+        try
+        {
+            foreach (var process in Processus("emulationstation"))
+            {
+                if (process.MainWindowHandle == IntPtr.Zero)
+                {
+                    continue;
+                }
+
+                var r = Imposer(process.MainWindowHandle, autoriserTopmost: false);
+                return new RetourDuPremierPlan(r.Ok, r.Chemin, r.Essais, Environment.TickCount64 - debut);
+            }
+        }
+        catch (Exception)
+        {
+            // Un ecran qui refuse le premier plan ne doit jamais faire echouer une partie.
+        }
+
+        return new RetourDuPremierPlan(false, "echec (aucune fenetre d'EmulationStation)", 0, Environment.TickCount64 - debut);
+    }
 
     /// <summary>
     /// Ramène ce processus au premier plan. Vrai seulement s'il Y EST : une fenêtre trouvée
@@ -351,7 +390,7 @@ public static class EmulatorForeground
         {
             foreach (var process in Processus(processName))
             {
-                if (process.MainWindowHandle != IntPtr.Zero && Imposer(process.MainWindowHandle))
+                if (process.MainWindowHandle != IntPtr.Zero && Imposer(process.MainWindowHandle, autoriserTopmost: true).Ok)
                 {
                     return true;
                 }
@@ -568,32 +607,67 @@ public static class EmulatorForeground
     /// état d'entrée, et la demande est accordée. Le détachement est en <c>finally</c> —
     /// laisser deux files attachées perturberait le clavier des deux applications.
     /// </summary>
-    private static bool Imposer(IntPtr fenetre)
+    private static (bool Ok, string Chemin, int Essais) Imposer(IntPtr fenetre, bool autoriserTopmost)
     {
         if (GetForegroundWindow() == fenetre)
         {
-            return true;
+            return (true, NomDuChemin(true, false, 0, false, true), 0);
         }
 
-        var devant = GetForegroundWindow();
-        var filDevant = devant == IntPtr.Zero ? 0 : GetWindowThreadProcessId(devant, out _);
+        var restauree = false;
+        var topmost = false;
+        var essais = 0;
         var monFil = GetCurrentThreadId();
-        var attache = filDevant != 0 && filDevant != monFil && AttachThreadInput(filDevant, monFil, true);
-
         try
         {
             if (IsIconic(fenetre))
             {
                 ShowWindow(fenetre, SwRestore);   // une fenêtre réduite ne peut pas passer devant
+                restauree = true;
             }
-            BringWindowToTop(fenetre);
-            SetForegroundWindow(fenetre);
 
-            if (GetForegroundWindow() != fenetre)
+            // Jusqu'a 3 essais (un seul quand la fenetre est autorisee a la bascule) : chacun s'attache a la file de ce qui est devant et
+            // a celle de la cible, demande, relache. Entre deux essais, 40 ms : le temps que Windows termine le changement en cours.
+            for (var essai = 1; essai <= 3 && GetForegroundWindow() != fenetre; essai++)
             {
-                // Dernier recours : un passage ECLAIR par « toujours au-dessus » la remonte
+                essais = essai;
+                var devant = GetForegroundWindow();
+                var filDevant = devant == IntPtr.Zero ? 0 : GetWindowThreadProcessId(devant, out _);
+                var filCible = GetWindowThreadProcessId(fenetre, out _);
+                var attache = filDevant != 0 && filDevant != monFil && AttachThreadInput(filDevant, monFil, true);
+                var attacheCible = filCible != 0 && filCible != monFil && filCible != filDevant && AttachThreadInput(filCible, monFil, true);
+                try
+                {
+                    BringWindowToTop(fenetre);
+                    SetForegroundWindow(fenetre);
+                }
+                finally
+                {
+                    if (attacheCible)
+                    {
+                        AttachThreadInput(filCible, monFil, false);
+                    }
+
+                    if (attache)
+                    {
+                        AttachThreadInput(filDevant, monFil, false);
+                    }
+                }
+
+                if (GetForegroundWindow() == fenetre || autoriserTopmost)
+                {
+                    break;
+                }
+
+                System.Threading.Thread.Sleep(40);
+            }
+
+            if (autoriserTopmost && GetForegroundWindow() != fenetre)
+            {
+                // Dernier recours (autres fenetres que ES) : un passage ECLAIR par « toujours au-dessus » la remonte
                 // dans la pile. On le retire aussitôt : lui laisser ce rang la ferait passer
                 // par-dessus tout le reste du système, ce qui n'est pas demandé.
+                topmost = true;
                 SetWindowPos(fenetre, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
                 SetWindowPos(fenetre, HwndNoTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
                 SetForegroundWindow(fenetre);
@@ -601,17 +675,11 @@ public static class EmulatorForeground
         }
         catch (Exception)
         {
-            return false;
-        }
-        finally
-        {
-            if (attache)
-            {
-                AttachThreadInput(filDevant, monFil, false);
-            }
+            return (false, "echec (exception)", essais);
         }
 
-        return GetForegroundWindow() == fenetre;
+        var ok = GetForegroundWindow() == fenetre;
+        return (ok, NomDuChemin(false, restauree, essais, topmost, ok), essais);
     }
 
     [DllImport("user32.dll")]

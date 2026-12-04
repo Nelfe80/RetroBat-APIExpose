@@ -319,7 +319,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
             if (!Affiche) return;
             Affiche = false;
         }
-        if (ANousLaMain) RendreLeFocus();
+        if (ANousLaMain) RendreLeFocus("fermeture");
         _forme?.Cacher();
         _forme?.SEtendre(false);
         lock (_gate)
@@ -391,13 +391,22 @@ public sealed partial class LeaderboardOverlayService : IDisposable
     }
 
     /// <summary>Rend la manette a EmulationStation. Verifie, et reessaye.</summary>
-    public bool RendreLeFocus()
+    public bool RendreLeFocus(string contexte = "geste")
     {
         ANousLaMain = false;
         _forme?.RefuserLActivation();
         for (var essai = 0; essai < 3; essai++)
         {
-            if (EmulatorForeground.FocusEmulationStation()) return true;
+            var r = EmulatorForeground.FocusEmulationStationDetail();
+            if (r.Ok)
+            {
+                // UNE ligne par retour (04/12, la « saute » a la fermeture) : le chemin pris, les essais, la duree, et l'ordre reel : le premier
+                // plan est rendu PENDANT que le panneau est encore dessine (« fermeture »), il se cache juste apres, sans recomposition a vide.
+                _logger.LogInformation("Classement : premier plan rendu a EmulationStation ({Chemin}), {Essais} essai(s), {Ms} ms, tour {Tour}/3, contexte {Contexte}, panneau {Etat}",
+                    r.Chemin, r.Essais, r.Ms, essai + 1, contexte, contexte == "fermeture" ? "encore dessine, cache apres" : Affiche ? "affiche" : "cache");
+                return true;
+            }
+
             Thread.Sleep(120);
         }
         _logger.LogError("Classement : EmulationStation n'a pas repris le premier plan. Le joueur peut se retrouver sans controle.");
