@@ -586,9 +586,13 @@ public sealed partial class MultiplayerPanelService
             {
                 _refus = refus;
                 // L'appui long l'a mene dans une gameroom d'amis (la sienne, ou celle d'un ami qui l'attend) : FOR FRIENDS.
+                // Jamais un joueur qui a deja navigue (defaut du 04/12) : seule la porte change alors.
                 if (RoomDuJeu() is { EntreAmis: true } && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForPlayers)
                 {
-                    _modele.PlacerSurLOnglet(MultiplayerPanelModel.Onglet.WaitingForFriends);
+                    var avant = _modele.IndexOnglet;
+                    var deplace = _modele.PlacerSiPasNavigue(MultiplayerPanelModel.Onglet.WaitingForFriends);
+                    _journal.LogInformation("MULTIPLAYER : placement tardif sur WAITING FOR FRIENDS ({Suite}, onglet {Avant} -> {Apres})",
+                        deplace ? "fait" : "ignore, le joueur a deja navigue", avant, _modele.IndexOnglet);
                 }
             }
         }
@@ -1294,6 +1298,8 @@ public sealed partial class MultiplayerPanelService
     {
         MultiplayerPanelModel.Effet effet;
         var sens = (identite ?? string.Empty).ToLowerInvariant();
+        MultiplayerPanelModel.Foyer foyerAvant;
+        int ongletAvant;
         lock (_verrou)
         {
             if (_mode != Mode.Panneau)
@@ -1312,13 +1318,11 @@ public sealed partial class MultiplayerPanelService
             // On entre par l'onglet de la gameroom ou l'on attend : WAITING FOR FRIENDS pour une gameroom d'amis (28/10).
             if (sens == "left" && _modele.Etat == MultiplayerPanelModel.Foyer.MenuEs)
             {
-                _modele.PoserLaPorte(_jeu is { } aventureDeLaPorte && _session.EstUneAventure(aventureDeLaPorte)
-                    ? OngletDEntreeAventure(RoomDuJeu() is not null)
-                    : RoomDuJeu() is { EntreAmis: true }
-                        ? MultiplayerPanelModel.Onglet.WaitingForFriends
-                        : MultiplayerPanelModel.Onglet.WaitingForPlayers);
+                PoserLaPorteDeLEntree();
             }
 
+            foyerAvant = _modele.Etat;
+            ongletAvant = _modele.IndexOnglet;
             effet = sens switch
             {
                 "left" => _modele.Gauche(),
@@ -1329,7 +1333,65 @@ public sealed partial class MultiplayerPanelService
             };
         }
 
+        NoterLeGeste("direction " + sens, effet, foyerAvant, ongletAvant);
         Appliquer(effet);
+    }
+
+    private void PoserLaPorteDeLEntree()
+        => _modele.PoserLaPorte(_jeu is { } aventureDeLaPorte && _session.EstUneAventure(aventureDeLaPorte)
+            ? OngletDEntreeAventure(RoomDuJeu() is not null)
+            : RoomDuJeu() is { EntreAmis: true }
+                ? MultiplayerPanelModel.Onglet.WaitingForFriends
+                : MultiplayerPanelModel.Onglet.WaitingForPlayers);
+
+    /// <summary>
+    /// L'ENTREE AUTOMATIQUE (le « gauche » de l'API quand le joueur n'a pas bouge) : sous le meme verrou que les gestes du joueur, elle ne joue rien
+    /// s'il est deja entre (avant, le test et le geste etaient separes : un gauche du joueur arrive entre les deux se doublait, le panneau
+    /// passait sur un autre onglet que celui que le joueur croyait voir). Vrai si elle est entree.
+    /// </summary>
+    public bool EntrerAutomatiquement()
+    {
+        MultiplayerPanelModel.Effet effet;
+        MultiplayerPanelModel.Foyer foyerAvant;
+        int ongletAvant;
+        lock (_verrou)
+        {
+            if (_mode != Mode.Panneau || _modele.Etat != MultiplayerPanelModel.Foyer.MenuEs)
+            {
+                return false;
+            }
+
+            PoserLaPorteDeLEntree();
+            foyerAvant = _modele.Etat;
+            ongletAvant = _modele.IndexOnglet;
+            effet = _modele.EntrerAutomatiquement();
+        }
+
+        NoterLeGeste("entree automatique", effet, foyerAvant, ongletAvant);
+        if (effet == MultiplayerPanelModel.Effet.Rien)
+        {
+            return false;
+        }
+
+        Appliquer(effet);
+        return true;
+    }
+
+    /// <summary>Une ligne par geste dans le panneau (jamais par image) : de quoi relire un cas au journal (geste, effet, onglet et foyer avant et apres).</summary>
+    private void NoterLeGeste(string geste, MultiplayerPanelModel.Effet effet, MultiplayerPanelModel.Foyer foyerAvant, int ongletAvant)
+    {
+        MultiplayerPanelModel.Foyer foyerApres;
+        int ongletApres;
+        string salle;
+        lock (_verrou)
+        {
+            foyerApres = _modele.Etat;
+            ongletApres = _modele.IndexOnglet;
+            salle = RoomDuJeu() is { } room ? (room.EntreAmis ? "amis" : "publique") : "aucune";
+        }
+
+        _journal?.LogInformation("MULTIPLAYER : geste {Geste} -> {Effet}, onglet {Avant} -> {Apres}, foyer {FoyerAvant} -> {FoyerApres}, salle {Salle}",
+            geste, effet, ongletAvant, ongletApres, foyerAvant, foyerApres, salle);
     }
 
     /// <summary>Le joueur est-il au choix de son personnage (onglet d'attente, la main, gameroom ouverte) ? La gameroom et le jeu.</summary>
@@ -1432,6 +1494,7 @@ public sealed partial class MultiplayerPanelService
     public void Annuler(bool appuye)
     {
         MultiplayerPanelModel.Effet effet;
+        (string Nom, MultiplayerPanelModel.Foyer Foyer, int Onglet)? geste = null;
         lock (_verrou)
         {
             if (appuye)
@@ -1458,6 +1521,7 @@ public sealed partial class MultiplayerPanelService
             }
             else if (_mode == Mode.Panneau)
             {
+                geste = (maintenu ? "B maintenu" : "B", _modele.Etat, _modele.IndexOnglet);
                 effet = maintenu ? _modele.AnnulerMaintenu() : _modele.Annuler();
             }
             else
@@ -1470,6 +1534,11 @@ public sealed partial class MultiplayerPanelService
 
                 return;
             }
+        }
+
+        if (geste is { } note)
+        {
+            NoterLeGeste(note.Nom, effet, note.Foyer, note.Onglet);
         }
 
         Appliquer(effet);
@@ -1776,6 +1845,9 @@ public sealed partial class MultiplayerPanelService
             return;
         }
 
+        // Un contenu compose plus tot ne passe jamais apres un plus recent (defaut du 04/12 : une recomposition lancee par la fin d'un changement de
+        // gameroom, retardee, pouvait s'afficher apres celle du geste suivant : le panneau montrait un onglet que le modele avait deja quitte).
+        var serie = Interlocked.Increment(ref _serieAffichage);
         var contenu = Composer();
         string? roomDuResultat;
         lock (_verrou)
@@ -1789,8 +1861,21 @@ public sealed partial class MultiplayerPanelService
             _cartesDuFilm?.NoterLaFin(roomDuResultat, contenu, _cartesDuFilm is null ? null : ComposerLaFinDuFilm());
         }
 
-        _overlay.MontrerMultiplayer(contenu);
+        lock (_verrouAffichage)
+        {
+            if (serie < _derniereSerieMontree)
+            {
+                return;
+            }
+
+            _derniereSerieMontree = serie;
+            _overlay.MontrerMultiplayer(contenu);
+        }
     }
+
+    private readonly object _verrouAffichage = new();
+    private long _serieAffichage;
+    private long _derniereSerieMontree;
 
     /// <summary>
     /// Les cartes du haut d'ES, quand le panneau est ferme (retour du user du 22/10 : petites, discretes, en

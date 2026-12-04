@@ -69,6 +69,12 @@ public sealed class MultiplayerPanelModel
     private int _ligne = -1;
     private int _lignes;
 
+    // Le joueur a-t-il lui-meme navigue depuis l'ouverture (entree par sa manette, ◄ ou ►) ? L'entree automatique ne compte pas.
+    // Sert a ne rien rejouer ni deplacer apres lui (defaut du 04/12 : premiere ouverture d'un jeu, onglets qui sautent).
+    private bool _aNavigue;
+
+    public bool ANavigue => _aNavigue;
+
     public Foyer Etat { get; private set; } = Foyer.Ferme;
 
     public Onglet OngletCourant => Onglets[_onglet];
@@ -93,6 +99,7 @@ public sealed class MultiplayerPanelModel
         _onglet = Onglets.Count - 1;
         _porte = _onglet;
         _ligne = -1;
+        _aNavigue = false;
     }
 
     public void Fermer()
@@ -110,6 +117,38 @@ public sealed class MultiplayerPanelModel
         _onglet = Math.Max(0, IndexDe(onglet));
         _porte = _onglet;
         _ligne = -1;
+    }
+
+    /// <summary>
+    /// Le placement TARDIF de l'ouverture (apres l'attente de la gameroom) : il ne deplace jamais un joueur qui a deja navigue ni un panneau
+    /// ferme ; la porte est alors seule mise a jour. Rend vrai si l'onglet a ete deplace.
+    /// </summary>
+    public bool PlacerSiPasNavigue(Onglet onglet)
+    {
+        if (_aNavigue || Etat == Foyer.Ferme)
+        {
+            PoserLaPorte(onglet);
+            return false;
+        }
+
+        PlacerSurLOnglet(onglet);
+        return true;
+    }
+
+    /// <summary>
+    /// L'ENTREE AUTOMATIQUE (le « gauche » joue par l'API quand le joueur n'a pas bouge) : elle n'entre que depuis le menu d'ES, et ne joue JAMAIS
+    /// un gauche de plus si le joueur est deja entre (verification et geste sous le meme verrou, defaut du 04/12). Elle ne compte pas comme navigation.
+    /// </summary>
+    public Effet EntrerAutomatiquement()
+    {
+        if (Etat != Foyer.MenuEs || _aNavigue)
+        {
+            return Effet.Rien;
+        }
+
+        var effet = Gauche();
+        _aNavigue = false;
+        return effet;
     }
 
     /// <summary>L'onglet ou ◄ fera entrer depuis ES : celui de la gameroom ou le joueur attend (28/10).</summary>
@@ -159,10 +198,12 @@ public sealed class MultiplayerPanelModel
                 Etat = Foyer.Panneau;
                 _onglet = _porte;
                 _ligne = -1;
+                _aNavigue = true;
                 return Effet.PrendreLeFocus;
             case Foyer.Panneau when _onglet > (OngletDeSalleCache && _onglet - 1 == IndexDe(Onglet.WaitingForFriends) ? 1 : 0):
                 _onglet -= OngletDeSalleCache && _onglet - 1 == IndexDe(Onglet.WaitingForFriends) ? 2 : 1;
                 _ligne = -1;
+                _aNavigue = true;
                 return Effet.ChargerLOnglet;
             default:
                 return Effet.Rien;   // le mur : ES ne reboucle pas non plus
@@ -176,6 +217,7 @@ public sealed class MultiplayerPanelModel
             return Effet.Rien;
         }
 
+        _aNavigue = true;
         if (_onglet == Onglets.Count - 1)
         {
             Etat = Foyer.MenuEs;

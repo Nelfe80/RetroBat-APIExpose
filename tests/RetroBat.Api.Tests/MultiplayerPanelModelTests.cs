@@ -199,4 +199,68 @@ public class MultiplayerPanelModelTests
     [InlineData(2, 3, 4, 3)]   // un ancien reglage sous les presents remonte a eux
     public void X_fait_tourner_le_nombre_de_joueurs_attendus(int actuelle, int presents, int maxDuJeu, int suivante)
         => Assert.Equal(suivante, M.TailleSuivante(actuelle, presents, maxDuJeu));
+
+    // ── Defaut du 04/12 : premiere ouverture d'un jeu, gauche, droite, B : l'ecran noircit (ES a recu le B) et le panneau se ferme ──
+
+    [Fact]
+    public void Entree_automatique_ne_rejoue_pas_un_gauche_si_le_joueur_est_deja_entre()
+    {
+        var m = new M();
+        m.Ouvrir();
+        Assert.Equal(M.Effet.PrendreLeFocus, m.Gauche());   // le joueur entre lui-meme, juste avant l'API
+        Assert.Equal(M.Onglet.WaitingForPlayers, m.OngletCourant);
+
+        Assert.Equal(M.Effet.Rien, m.EntrerAutomatiquement());   // avant : un gauche de plus, le panneau passait sur WAITING FOR FRIENDS
+        Assert.Equal(M.Onglet.WaitingForPlayers, m.OngletCourant);
+    }
+
+    [Fact]
+    public void Entree_automatique_entre_une_fois_et_ne_compte_pas_comme_navigation()
+    {
+        var m = new M();
+        m.Ouvrir();
+        Assert.Equal(M.Effet.PrendreLeFocus, m.EntrerAutomatiquement());
+        Assert.Equal(M.Foyer.Panneau, m.Etat);
+        Assert.False(m.ANavigue);
+        Assert.Equal(M.Effet.Rien, m.EntrerAutomatiquement());   // deja entre
+    }
+
+    [Fact]
+    public void Placement_tardif_ne_deplace_pas_un_joueur_qui_a_deja_navigue()
+    {
+        var m = new M();
+        m.Ouvrir();
+        m.EntrerAutomatiquement();                                   // onglet FOR PLAYERS
+        Assert.Equal(M.Effet.ChargerLOnglet, m.Gauche());            // le joueur : WAITING FOR FRIENDS
+        Assert.Equal(M.Effet.ChargerLOnglet, m.Gauche());            // INVITE
+        Assert.False(m.PlacerSiPasNavigue(M.Onglet.WaitingForFriends));
+        Assert.Equal(M.Onglet.InviteFriends, m.OngletCourant);       // il n'a pas bouge
+        Assert.Equal(M.Effet.ChargerLOnglet, m.Droite());            // droite : vers WAITING FOR FRIENDS, pas la main rendue a ES
+        Assert.Equal(M.Onglet.WaitingForFriends, m.OngletCourant);
+        Assert.Equal(M.Foyer.Panneau, m.Etat);
+    }
+
+    [Fact]
+    public void Placement_tardif_place_un_joueur_qui_n_a_pas_navigue_apres_l_entree_automatique()
+    {
+        var m = new M();
+        m.Ouvrir();
+        m.EntrerAutomatiquement();
+        Assert.True(m.PlacerSiPasNavigue(M.Onglet.WaitingForFriends));
+        Assert.Equal(M.Onglet.WaitingForFriends, m.OngletCourant);
+        Assert.False(m.ANavigue);
+    }
+
+    [Fact]
+    public void Gauche_droite_B_apres_l_entree_automatique_ne_rend_la_main_qu_au_dernier_onglet_affiche()
+    {
+        var m = new M();
+        m.Ouvrir();
+        m.EntrerAutomatiquement();
+        Assert.Equal(M.Effet.ChargerLOnglet, m.Gauche());   // WAITING FOR FRIENDS
+        Assert.Equal(M.Effet.ChargerLOnglet, m.Droite());   // FOR PLAYERS… : on y reste, ES n'a pas la main
+        Assert.Equal(M.Foyer.Panneau, m.Etat);
+        Assert.Equal(M.Effet.RendreLeFocus, m.Droite());    // comportement voulu : droite sur le dernier onglet rend la main
+        Assert.Equal(M.Foyer.MenuEs, m.Etat);
+    }
 }

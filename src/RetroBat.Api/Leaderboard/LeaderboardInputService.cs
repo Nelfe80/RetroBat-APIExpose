@@ -684,10 +684,10 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
         }
         if (_multiplayer is { Ouvert: true } multiplayer)
         {
-            if (multiplayer.AttendQuOnEntre)
+            // Verification et geste sous le meme verrou : un gauche du joueur arrive entre les deux ne se double plus (defaut du 04/12).
+            if (multiplayer.EntrerAutomatiquement())
             {
                 _logger.LogInformation("MULTIPLAYER : entree automatique dans le panneau (gauche joue par l'API).");
-                multiplayer.Direction("left");
             }
             return;
         }
