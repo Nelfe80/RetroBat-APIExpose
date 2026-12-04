@@ -93,7 +93,10 @@ public sealed partial class LeaderboardOverlayService
         string? Logo = null,
         string Consigne = "",
         IReadOnlyList<LigneDeDefi>? ListeDAventures = null,
-        IReadOnlyList<string>? ColonnesDeLaListe = null);
+        IReadOnlyList<string>? ColonnesDeLaListe = null,
+        IReadOnlyList<ChampDeFiche>? FicheDeLAventure = null,
+        string? CleDeLaCapture = null,
+        byte[]? CaptureDeLAventure = null);
 
     /// <summary>Un jeu de « Votre selection » : son nom, le compte de ses joueurs, et s'il est celui du panneau.</summary>
     public sealed record JeuDeMaSelection(string Nom, string Compte, bool Courant);
@@ -271,7 +274,17 @@ public sealed partial class LeaderboardOverlayService
             else if (c.ListeDAventures is { Count: > 0 } aventures)
             {
                 // LES AVENTURES D'UN JEU EN LIGNES (04/12) : le dessin des defis, toutes visibles par le defilement (les cartes n'en montraient que 2).
-                DessinerUneListeDeLignes(g, s, policeTexte, policeGras, policeGras, policePetite, tailleTexte, tailleTexte, marge, y, basDesJoueurs, aventures,
+                var basDeLaListe = basDesJoueurs;
+                if (c.FicheDeLAventure is { Count: > 0 } champsDeLaFiche)
+                {
+                    // LA FICHE DE L'AVENTURE CHOISIE (04/12) : en bas, de hauteur FIXE (la liste ne saute pas d'une ligne a l'autre), au-dessus de l'aide.
+                    var hauteurFiche = Math.Min(tailleTexte * 13.2f, (basDesJoueurs - y) * 0.5f);
+                    var fiche = new RectangleF(marge, basDesJoueurs - hauteurFiche, Width - 2 * marge, hauteurFiche);
+                    DessinerLaFicheDUneAventure(g, s, champsDeLaFiche, c.CleDeLaCapture, c.CaptureDeLAventure, policePetite, policeTexte, tailleTexte, fiche);
+                    basDeLaListe = fiche.Y - tailleTexte * 0.4f;
+                }
+
+                DessinerUneListeDeLignes(g, s, policeTexte, policeGras, policeGras, policePetite, tailleTexte, tailleTexte, marge, y, basDeLaListe, aventures,
                     c.ColonnesDeLaListe ?? [], c.LigneCourante, c.NousAvonsLaMain, -1, new FormeDeListe(0.2f, 0.3f, false, true));
             }
             else if (c.Disposition == DispositionDesJoueurs.Liste)
@@ -1501,6 +1514,76 @@ public sealed partial class LeaderboardOverlayService
             {
                 return null;
             }
+        }
+
+        private string? _cleDeLaCapture;
+
+        private Image? _captureDecodee;
+
+        /// <summary>La capture du dernier arret decodee UNE fois par empreinte (PNG de RetroArch) ; null sans octets ou si le PNG est illisible.</summary>
+        private Image? ImageDeLaCapture(string? cle, byte[]? png)
+        {
+            if (cle is null || png is null)
+            {
+                return null;
+            }
+
+            if (_captureDecodee is not null && string.Equals(_cleDeLaCapture, cle, StringComparison.Ordinal))
+            {
+                return _captureDecodee;
+            }
+
+            try
+            {
+                var image = System.Drawing.Image.FromStream(new MemoryStream(png));
+                _captureDecodee?.Dispose();
+                _captureDecodee = image;
+                _cleDeLaCapture = cle;
+                return image;
+            }
+            catch (Exception ex) when (ex is ArgumentException or OutOfMemoryException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// La fiche d'une aventure (04/12) : la capture du dernier arret dans un cadre a gauche (vide et discret tant qu'elle n'est pas la), les champs
+        /// de la fiche des defis a droite.
+        /// </summary>
+        private void DessinerLaFicheDUneAventure(Graphics g, EsMenuStyle s, IReadOnlyList<ChampDeFiche> champs, string? cle, byte[]? png, Font etiquette, Font valeur, float taille, RectangleF zone)
+        {
+            var cadre = new RectangleF(zone.X, zone.Y, Math.Min(zone.Height * 1.35f, zone.Width * 0.38f), zone.Height);
+            using (var forme = FormesDesEcrans.Arrondi(cadre, taille * 0.3f))
+            using (var fond = new SolidBrush(Color.FromArgb(150, 8, 10, 14)))
+            {
+                g.FillPath(fond, forme);
+            }
+
+            if (ImageDeLaCapture(cle, png) is { } capture && capture.Width > 0 && capture.Height > 0)
+            {
+                var place = RectangleF.Inflate(cadre, -taille * 0.35f, -taille * 0.35f);
+                var echelle = Math.Min(place.Width / capture.Width, place.Height / capture.Height);
+                var image = new RectangleF(place.X + (place.Width - capture.Width * echelle) / 2f, place.Y + (place.Height - capture.Height * echelle) / 2f, capture.Width * echelle, capture.Height * echelle);
+                var etat = g.Save();
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                g.DrawImage(capture, image);
+                g.Restore(etat);
+                using var trait = new Pen(Color.FromArgb(120, Teinte(s.GroupColor)), Math.Max(1f, taille * 0.06f));
+                g.DrawRectangle(trait, image.X, image.Y, image.Width, image.Height);
+            }
+            else
+            {
+                using var trait = new Pen(Color.FromArgb(70, Teinte(s.GroupColor)), Math.Max(1f, taille * 0.06f)) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dash };
+                g.DrawRectangle(trait, cadre.X + taille * 0.35f, cadre.Y + taille * 0.35f, cadre.Width - taille * 0.7f, cadre.Height - taille * 0.7f);
+            }
+
+            var droite = new RectangleF(cadre.Right + taille * 0.4f, zone.Y, zone.Right - cadre.Right - taille * 0.4f, zone.Height);
+            var gardee = g.Save();
+            g.SetClip(droite);
+            DessinerLaFiche(g, champs, s, etiquette, valeur, taille, droite);
+            g.Restore(gardee);
         }
 
         private static System.Drawing.Imaging.ImageAttributes Transparence(float opacite)

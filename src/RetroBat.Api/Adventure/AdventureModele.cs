@@ -115,6 +115,18 @@ public sealed record AdventureInfo
     [JsonPropertyName("player_names")]
     public IReadOnlyList<string> Pseudos { get; init; } = [];
 
+    /// <summary>La date de creation de l'aventure (UTC) : <c>created_at</c> du detail du site (le resume d'une liste ne la rend pas encore).</summary>
+    public DateTime? CreatedUtc { get; init; }
+
+    /// <summary>Le temps de jeu TOTAL de l'aventure, en secondes : <c>duration_s</c> du resume du site (le cumul), sinon celui de la derniere version. Null : inconnu.</summary>
+    public long? TotalDurationS { get; init; }
+
+    /// <summary>Le nombre de seances jouees : <c>sessions_count</c> (CHAMP A AJOUTER COTE SITE, voir la carte). Null : le site ne le rend pas, la fiche n'affiche rien.</summary>
+    public int? SessionsCount { get; init; }
+
+    /// <summary>La capture du dernier arret (empreinte) : <c>shot</c> du resume d'une liste du site, quand la derniere version ne la porte pas elle-meme.</summary>
+    public string? ShotSha256 { get; init; }
+
     /// <summary>Le brouillon n'est pas une aventure pour le joueur : il n'apparait dans aucune liste.</summary>
     public bool EstUnBrouillon => string.Equals(State, "draft", StringComparison.OrdinalIgnoreCase);
 }
@@ -187,6 +199,13 @@ public sealed record AdventureVersion
 
     [JsonPropertyName("reason")]
     public string Reason { get; init; } = AdventureRaisons.Reguliere;
+
+    /// <summary>
+    /// LE NIVEAU OU LE MONDE (04/12, fiche de l'aventure) : un court texte DEJA LISIBLE (« Monde 3 : Moonlight Mansion », « Niveau 12 ») que la borne
+    /// releve a la sauvegarde, jeu par jeu (lot suivant). Cle JSON <c>progress</c> de la derniere version. Null : inconnu, la fiche omet le champ.
+    /// </summary>
+    [JsonPropertyName("progress")]
+    public string? Progress { get; init; }
 
     /// <summary>L'empreinte de la dll du coeur qui a pris l'etat.</summary>
     [JsonPropertyName("core_sha256")]

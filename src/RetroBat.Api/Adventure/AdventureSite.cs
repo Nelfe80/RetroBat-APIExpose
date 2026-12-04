@@ -243,6 +243,7 @@ public sealed class AdventureSiteClient : IAdventureSite
             SaveSha256 = Empreinte(v["save"]) ?? Texte(v["save_sha256"]),
             CaptureSha256 = Empreinte(v["shot"]) ?? Texte(v["shot_sha256"]),
             Players = Entier(v["players"]) ?? 0,
+            Progress = Texte(v["progress"]) is { Length: > 0 } niveau ? niveau : null,
             Seats = (v["seats"] as JsonArray)?.OfType<JsonObject>()
                 .Select(p => new AdventurePlace { Seat = Entier(p["seat"]) ?? 0, Handle = Texte(p["handle"]) }).ToList() ?? [],
 
@@ -314,6 +315,10 @@ public sealed class AdventureSiteClient : IAdventureSite
             LastPlayedUtc = Date(Texte(a["last_played_at"]) ?? Texte(a["last_session_at"]) ?? Texte(a["last_played"])),
             Pseudos = LirePseudos(a),
             Latest = LireVersion(a["latest_version"] ?? a["latest"], id),
+            CreatedUtc = Date(Texte(a["created_at"])),
+            TotalDurationS = a["duration_s"] is JsonValue total && total.TryGetValue<long>(out var cumul) && cumul > 0 ? cumul : null,
+            SessionsCount = Entier(a["sessions_count"]) is { } seances and > 0 ? seances : null,
+            ShotSha256 = Empreinte(a["shot"]),
             Parent = Lire<AdventureParente>(a["parent"]) is { Id.Length: > 0 } parent ? parent : null,
         };
     }

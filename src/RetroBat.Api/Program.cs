@@ -895,6 +895,9 @@ var wsManager = app.Services.GetRequiredService<WebSocketConnectionManager>();
             catalogue: app.Services.GetRequiredService<RetroBat.Api.Adventure.AdventureCatalogueStore>())
         {
             PossedeLeContenu = (jeu, contenu) => aventures.Games.Any(g => g.Game.Id == jeu && string.Equals(g.ContentKey, contenu, StringComparison.OrdinalIgnoreCase)),
+            // La fiche de l'aventure choisie (places, capture, niveau) lit la derniere version gardee sur la borne.
+            DerniereLocale = aventure => RetroBat.Api.Adventure.AdventureStockage.NomSur(aventure)
+                ? app.Services.GetRequiredService<RetroBat.Api.Adventure.AdventureStockage>().Derniere(aventure) : null,
         };
         app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerSessionService>().JeuxSupplementaires = () => aventures.Games;
         app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerSessionService>().RejoindreUneAventure = lancement.RejoindreAsync;

@@ -34,10 +34,13 @@ public static class AdventureChoix
 /// <remarks>
 /// 28/11 : <c>Pseudos</c> = les joueurs PAR PSEUDO d'affichage (jamais une poignee quand le pseudo est connu), <c>Createur</c> = le pseudo du
 /// createur. <c>Jouable</c> faux = cette borne n'a pas le contenu exact (la version) de l'aventure : la ligne se grise et <c>Raison</c> dit
-/// pourquoi (cle de refus <c>content_missing</c>).
+/// pourquoi (cle de refus <c>content_missing</c>). 04/12 (fiche) : <c>PseudosParPlace</c> = le pseudo de chaque place a la derniere sauvegarde (index 0 = P1, vide si
+/// inconnu), <c>Capture</c> = l'empreinte de la capture du dernier arret, <c>Niveau</c> = <c>latest.progress</c>, <c>DureeS</c> = le temps de jeu total (0 : inconnu).
 /// </remarks>
 public sealed record AventureLigne(string Id, string Version, int Joueurs, DateTime? Date, bool EnCours, string Titre = "", IReadOnlyList<string>? Pseudos = null,
-    string Createur = "", bool Jouable = true, string? Raison = null, string? CopieDe = null);
+    string Createur = "", bool Jouable = true, string? Raison = null, string? CopieDe = null,
+    string? Niveau = null, string? Capture = null, IReadOnlyList<string>? PseudosParPlace = null, long DureeS = 0, int? Seances = null,
+    DateTime? Creee = null, string Langue = "");
 
 /// <summary>Ce que montre l'onglet NEW ADVENTURE : la version et les places de la prochaine aventure, et les aventures qui existent (null : site injoignable).</summary>
 public sealed record AventuresDuJeu(string Version, int Places, IReadOnlyList<AventureLigne>? Lignes);
@@ -58,6 +61,9 @@ public sealed class AdventureLancement
 
     /// <summary>Cette borne possede-t-elle ce jeu sur ce contenu (toutes versions, montrees ou non par la collection) ?</summary>
     public Func<string, string, bool>? PossedeLeContenu { get; set; }
+
+    /// <summary>La derniere version gardee sur cette borne pour une aventure (places, capture, niveau de la fiche), ou null.</summary>
+    public Func<string, AdventureVersion?>? DerniereLocale { get; set; }
 
     public AdventureLancement(IAdventureSite site, Func<string?, string?>? empreinteDuCoeur = null, ILogger<AdventureLancement>? journal = null,
         AdventureCatalogueStore? catalogue = null)
@@ -100,7 +106,7 @@ public sealed class AdventureLancement
         string Version(string? contenu) => spec?.VersionDuContenu(contenu) is { } v ? v.Label ?? v.Key : string.Empty;
         var miennes = await _site.MesAventuresAsync(ct).ConfigureAwait(false);
         var aventures = miennes is null ? null : await EnrichirAsync(miennes.Aventures.Where(a => string.Equals(a.Game, jeu.Game.Id, StringComparison.Ordinal) && !a.EstUnBrouillon).ToList(), ct).ConfigureAwait(false);
-        var lignes = aventures is null ? null : LesLignes(aventures, jeu.Game.Id, Version, jeu.ContentKey, PossedeLeContenu);
+        var lignes = aventures is null ? null : LesLignes(aventures, jeu.Game.Id, Version, jeu.ContentKey, PossedeLeContenu, DerniereLocale);
         return new AventuresDuJeu(Version(jeu.ContentKey), Math.Max(2, jeu.Game.Players), lignes);
     }
 
@@ -150,6 +156,9 @@ public sealed class AdventureLancement
             Content = liste.Content.Length > 0 ? liste.Content : detail.Content,
             CreatorPseudo = liste.CreatorPseudo is { Length: > 0 } ? liste.CreatorPseudo : detail.CreatorPseudo,
             NomsDesJoueurs = liste.NomsDesJoueurs.Count > 0 ? liste.NomsDesJoueurs : detail.NomsDesJoueurs,
+            Participants = liste.Participants.Count > 0 ? liste.Participants : detail.Participants,
+            CreatedUtc = liste.CreatedUtc ?? detail.CreatedUtc,
+            SessionsCount = liste.SessionsCount ?? detail.SessionsCount,
         };
 
     /// <summary>
@@ -158,16 +167,22 @@ public sealed class AdventureLancement
     /// <c>Jouable</c> (<paramref name="possede"/> : jeu, contenu).
     /// </summary>
     internal static List<AventureLigne> LesLignes(IEnumerable<AdventureInfo> aventures, string jeu, Func<string?, string> version, string contenuDuJeu,
-        Func<string, string, bool>? possede = null)
+        Func<string, string, bool>? possede = null, Func<string, AdventureVersion?>? derniereLocale = null)
         => aventures.Where(a => string.Equals(a.Game, jeu, StringComparison.Ordinal) && !a.EstUnBrouillon)
             .OrderByDescending(a => DateDe(a) ?? DateTime.MinValue)
             .Select(a =>
             {
                 var jouable = a.Content.Length == 0 || possede is null || possede(jeu, a.Content);
+                var locale = derniereLocale?.Invoke(a.Id);
+                var places = locale is { Seats.Count: > 0 } ? locale.Seats : a.Latest?.Seats ?? [];
                 return new AventureLigne(a.Id, version(a.Content.Length > 0 ? a.Content : contenuDuJeu),
                     a.Latest?.Players is { } n and > 0 ? n : Math.Max(2, a.Seats), DateDe(a), a.Room is { Length: > 0 },
                     a.Name ?? string.Empty, a.NomsDesJoueurs.Count > 0 ? a.NomsDesJoueurs : a.Pseudos.Count > 0 ? a.Pseudos : a.Participants,
-                    a.CreatorPseudo ?? string.Empty, jouable, jouable ? null : AdventureRefus.ContenuAbsent, a.Parent?.Title is { Length: > 0 } titreOrigine ? titreOrigine : a.Parent?.Id is null ? null : string.Empty);
+                    a.CreatorPseudo ?? string.Empty, jouable, jouable ? null : AdventureRefus.ContenuAbsent, a.Parent?.Title is { Length: > 0 } titreOrigine ? titreOrigine : a.Parent?.Id is null ? null : string.Empty,
+                    Niveau: a.Latest?.Progress ?? (locale?.Progress),
+                    Capture: AdventureFiche.ChoisirLaCapture(a.Latest?.CaptureSha256 ?? a.ShotSha256, a.Latest?.CreatedUtc, locale?.CaptureSha256, locale?.CreatedUtc),
+                    PseudosParPlace: AdventureFiche.PseudosParPlace(places, a.Pseudos.Count > 0 ? a.Pseudos : a.Participants, a.NomsDesJoueurs),
+                    DureeS: a.TotalDurationS ?? (a.Latest?.DurationS is { } d and > 0 ? d : 0), Seances: a.SessionsCount, Creee: a.CreatedUtc, Langue: a.Language ?? string.Empty);
             })
             .ToList();
 

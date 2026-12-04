@@ -2258,6 +2258,7 @@ public sealed partial class MultiplayerPanelService
             _modele.PoserLesLignes(lignes.Count(ligne => !ligne.Libre));
         }
 
+        var laFiche = LaFicheDeLaLigne(jeu?.Game.Id, nouvelle && consigne.Length == 0, Texte);
         var (selection, selectionCourante) = surUneSalle ? LaBandeDesPersonnages() : (null, -1);
 
         var message = _refus is "adventure_started" ? Texte("adventure.new.started", "NEW ADVENTURE STARTED")
@@ -2307,7 +2308,102 @@ public sealed partial class MultiplayerPanelService
             Logo: jeu is not null && _session.EstUneAventure(jeu) ? RetroBat.Api.Adventure.AdventureCollection.Logo : null,
             Consigne: consigne,
             ListeDAventures: nouvelle && consigne.Length == 0 ? LesLignesDeLaListe(_aventures is { } lues2 && lues2.Jeu == jeu!.Game.Id ? lues2.Contenu : null, jeu!.Game.Name, Texte) : null,
-            ColonnesDeLaListe: nouvelle ? [Texte("adventure.column.date", "DATE"), Texte("adventure.column.players", "PLAYERS")] : null);
+            ColonnesDeLaListe: nouvelle ? [Texte("adventure.column.date", "DATE"), Texte("adventure.column.players", "PLAYERS")] : null,
+            FicheDeLAventure: laFiche.Champs,
+            CleDeLaCapture: laFiche.Sha,
+            CaptureDeLAventure: laFiche.Capture);
+    }
+
+    // ── LA FICHE DE L'AVENTURE CHOISIE (04/12) ─────────────────────────────────────────────────────
+
+    /// <summary>Les captures d'arret deja lues (PNG, au plus <see cref="CapturesGardees"/>) : jamais relues ni redecodees a chaque image.</summary>
+    private readonly Dictionary<string, byte[]> _captures = new(StringComparer.Ordinal);
+
+    private readonly Dictionary<string, DateTime> _capturesEnEchec = new(StringComparer.Ordinal);
+
+    private readonly HashSet<string> _capturesEnCours = new(StringComparer.Ordinal);
+
+    internal const int CapturesGardees = 6;
+
+    private static readonly TimeSpan AttenteAvantNouvelEssai = TimeSpan.FromSeconds(60);
+
+    /// <summary>Le png d'une capture si elle est deja en memoire ; sinon null et son chargement part EN TACHE DE FOND (disque, puis site), le panneau se redessine a l'arrivee.</summary>
+    private byte[]? LaCapture(string sha, string aventure)
+    {
+        lock (_captures)
+        {
+            if (_captures.TryGetValue(sha, out var gardee))
+            {
+                return gardee;
+            }
+
+            if (_capturesEnCours.Contains(sha) || (_capturesEnEchec.TryGetValue(sha, out var echec) && DateTime.UtcNow - echec < AttenteAvantNouvelEssai))
+            {
+                return null;
+            }
+
+            _capturesEnCours.Add(sha);
+        }
+
+        _ = Task.Run(async () =>
+        {
+            byte[]? octets = null;
+            try
+            {
+                var stockage = _services?.GetService(typeof(RetroBat.Api.Adventure.AdventureStockage)) as RetroBat.Api.Adventure.AdventureStockage;
+                octets = stockage?.LireObjet(sha);
+                if (octets is null && stockage is not null && RetroBat.Api.Adventure.AdventureStockage.NomSur(aventure)
+                    && _services?.GetService(typeof(RetroBat.Api.Adventure.IAdventureSite)) is RetroBat.Api.Adventure.IAdventureSite site)
+                {
+                    // Le meme chemin que les autres objets d'une aventure partagee ; verifie contre son empreinte avant d'etre gardee.
+                    using var delai = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    var recu = await site.TelechargerObjetAsync(aventure, sha, delai.Token).ConfigureAwait(false);
+                    if (recu is { Length: > 0 and <= 4_000_000 } && string.Equals(RetroBat.Api.Adventure.AdventureStockage.Empreinte(recu), sha, StringComparison.OrdinalIgnoreCase))
+                    {
+                        stockage.PoserObjet(recu);
+                        octets = recu;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _journal.LogDebug(ex, "ADVENTURE : capture {Sha} non lue", sha);
+            }
+
+            lock (_captures)
+            {
+                _capturesEnCours.Remove(sha);
+                if (octets is null)
+                {
+                    _capturesEnEchec[sha] = DateTime.UtcNow;
+                    return;
+                }
+
+                if (_captures.Count >= CapturesGardees)
+                {
+                    _captures.Clear();
+                }
+
+                _captures[sha] = octets;
+            }
+
+            Rafraichir();
+        });
+        return null;
+    }
+
+    /// <summary>La fiche de la ligne choisie de la liste : ses champs, l'empreinte de sa capture et le png s'il est deja la. Rien sans liste ni ligne choisie.</summary>
+    private (IReadOnlyList<LeaderboardOverlayService.ChampDeFiche>? Champs, string? Sha, byte[]? Capture) LaFicheDeLaLigne(string? jeu, bool liste, Func<string, string, string> texte)
+    {
+        if (!liste || jeu is null || _aventures is not { } vues || vues.Jeu != jeu || vues.Contenu.Lignes is not { Count: > 0 } lignes
+            || _modele.Ligne < 0 || _modele.Ligne >= lignes.Count)
+        {
+            return (null, null, null);
+        }
+
+        var ligne = lignes[_modele.Ligne];
+        var champs = RetroBat.Api.Adventure.AdventureFiche.Champs(ligne, texte, ligne.Jouable ? string.Empty : RetroBat.Api.Adventure.AdventureRefus.Texte(ligne.Raison, texte));
+        return (champs, ligne.Capture, ligne.Capture is { Length: > 0 } sha ? LaCapture(sha, ligne.Id) : null);
     }
 
     /// <summary>
