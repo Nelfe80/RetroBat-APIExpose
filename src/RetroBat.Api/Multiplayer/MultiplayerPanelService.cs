@@ -570,6 +570,12 @@ public sealed partial class MultiplayerPanelService
             _mode = Mode.Panneau;
             _retour?.Cancel();
             _modele.Ouvrir();
+            // ADVENTURE (04/12) : l'onglet par defaut est la salle si le joueur y est, MY ADVENTURES s'il a une invitation ou une aventure, NEW ADVENTURE sinon.
+            if (_session.EstUneAventure(jeu))
+            {
+                var aventuresLues = _aventures is { } lueALOuverture && lueALOuverture.Jeu == jeu.Game.Id ? lueALOuverture.Contenu.Lignes?.Count ?? 0 : 0;
+                _modele.PlacerSurLOnglet(OngletDEntreeAventure(RoomDuJeu() is not null, InvitationsDAventureDuJeu(jeu.Game.Id).Count, aventuresLues));
+            }
         }
 
         _session.PanneauOuvert = true;
@@ -776,6 +782,49 @@ public sealed partial class MultiplayerPanelService
         }
 
         _ = ChargerLesAventuresAsync(jeu);
+        Rafraichir();
+    }
+
+    /// <summary>
+    /// PARTIR (04/12) : A maintenu sur l'onglet du milieu. Sans salle, la salle d'une aventure NEUVE s'ouvre (brouillon et seance) et les amis invites
+    /// y prennent place ; avec une salle d'amis en attente dont le joueur est l'ouvreur, les presents (deux au moins) font le nombre de joueurs, ce qui
+    /// lance la partie. Le site n'a pas de route de depart a un seul joueur : seul ou en attente, le joueur voit « attente des autres ».
+    /// </summary>
+    private async Task PartirAsync(MultiplayerInstalledGame jeu)
+    {
+        var room = RoomDuJeu();
+        if (room is null)
+        {
+            _journal.LogInformation("ADVENTURE : A maintenu sans salle, la salle d'une aventure neuve s'ouvre ({Jeu})", jeu.Game.Id);
+            await NouvelleAventureAsync(jeu).ConfigureAwait(false);
+            return;
+        }
+
+        var presents = room.Players.Count(j => j.Present);
+        if (room.State is not ("waiting" or "countdown") || !room.Owner || presents < 2)
+        {
+            lock (_verrou)
+            {
+                _refus = room.State is not ("waiting" or "countdown") ? "session_running" : !room.Owner ? "not_owner" : "waiting_players";
+            }
+
+            _journal.LogInformation("ADVENTURE : A maintenu, depart impossible (etat {Etat}, ouvreur {Ouvreur}, presents {Presents})", room.State, room.Owner, presents);
+            Rafraichir();
+            return;
+        }
+
+        if (presents >= room.Max)
+        {
+            return;   // la salle est complete : le decompte part tout seul
+        }
+
+        var refus = await _session.ReglerAsync(room.Room, presents).ConfigureAwait(false);
+        _journal.LogInformation("ADVENTURE : A maintenu, depart a {Joueurs} joueurs ({Statut})", presents, refus ?? "ok");
+        lock (_verrou)
+        {
+            _refus = refus;
+        }
+
         Rafraichir();
     }
 
@@ -1010,32 +1059,6 @@ public sealed partial class MultiplayerPanelService
 
     /// <summary>Cette borne a-t-elle ce jeu sur ce contenu exact (version) ? Pour griser ce qu'elle ne peut pas rejoindre.</summary>
     private bool PossedeLeContenu(string jeu, string contenu) => _session.JeuCompatible(jeu, contenu, aventure: true) is not null;
-
-    private OffreDEntree? OffreCourante()
-    {
-        lock (_verrou)
-        {
-            if (_jeu is not { } jeu || !_session.EstUneAventure(jeu)) return null;
-            return OffreDEntreeAventure(_aventures is { } lu && lu.Jeu == jeu.Game.Id ? lu.Contenu : null, RoomDuJeu() is not null, Texte);
-        }
-    }
-
-    private async Task EntrerParLOffreAsync(OffreDEntree offre, MultiplayerInstalledGame jeu)
-    {
-        if (!offre.Jouable)
-        {
-            lock (_verrou) _refus = offre.Raison ?? RetroBat.Api.Adventure.AdventureRefus.ContenuAbsent;
-            Rafraichir();
-            return;
-        }
-
-        if (offre.Aventure is { } aventure)
-        {
-            var refus = await _session.ChoisirAventureAsync(jeu, aventure).ConfigureAwait(false);
-            lock (_verrou) _refus = refus;
-            Rafraichir();
-        }
-    }
 
     /// <summary>
     /// LES SALLES D'AVENTURE OU PERSONNE N'EST VENU (27/11) : en attente, le joueur seul dedans, jamais celle de <paramref name="sauf"/> (le jeu
@@ -1396,12 +1419,11 @@ public sealed partial class MultiplayerPanelService
 
     /// <summary>Pose le drapeau de l'onglet de la salle d'un jeu d'Adventure (ni salle, ni offre, ni aventure qui vient de s'ouvrir : cache). Sous le verrou.</summary>
     private void RecalculerLOngletDeSalle()
-        => _modele.OngletDeSalleCache = _jeu is { } jeuAffiche && _session.EstUneAventure(jeuAffiche)
-            && OngletDeSalleAbsent(RoomDuJeu() is not null, OffreCourante() is not null, _refus);
+        => _modele.OngletDeSalleCache = false;   // 04/12 : trois onglets fixes, l'onglet du milieu est toujours la
 
     private void PoserLaPorteDeLEntree()
         => _modele.PoserLaPorte(_jeu is { } aventureDeLaPorte && _session.EstUneAventure(aventureDeLaPorte)
-            ? OngletDEntreeAventure(RoomDuJeu() is not null)
+            ? OngletDEntreeAventure(RoomDuJeu() is not null, InvitationsDAventureDuJeu(aventureDeLaPorte.Game.Id).Count, _aventures is { } lueDeLaPorte && lueDeLaPorte.Jeu == aventureDeLaPorte.Game.Id ? lueDeLaPorte.Contenu.Lignes?.Count ?? 0 : 0)
             : RoomDuJeu() is { EntreAmis: true }
                 ? MultiplayerPanelModel.Onglet.WaitingForFriends
                 : MultiplayerPanelModel.Onglet.WaitingForPlayers);
@@ -1454,7 +1476,7 @@ public sealed partial class MultiplayerPanelService
             if (_modele.ListeDAventures)
             {
                 // Adventure : de quoi relire pourquoi l'onglet de la salle etait cache ou non (04/12).
-                salle += ", onglet de salle " + (_modele.OngletDeSalleCache ? "cache" : "affiche") + ", offre " + (OffreCourante()?.Texte ?? "aucune") + ", refus " + (_refus ?? "aucun");
+                salle += ", trois onglets fixes, refus " + (_refus ?? "aucun");
             }
         }
 
@@ -1519,22 +1541,13 @@ public sealed partial class MultiplayerPanelService
                 return;
             }
 
-            // NELFEPLAY ADVENTURE : A maintenu sur l'onglet « nouvelle aventure » en commence une (jamais au simple passage : on ne cree pas
-            // une aventure en parcourant les onglets).
-            // 04/12 : A MAINTENU en commence une, QUELLE QUE SOIT la ligne choisie (la barre du bas le dit) ; A court sur une ligne l'ouvre.
-            // L'invitation qui attend passe avant (plus haut).
-            if (_mode == Mode.Panneau && _jeu is { } pourAventure && _session.EstUneAventure(pourAventure)
-                && AMaintenuCree(maintenu, _modele.OngletCourant))
+            // NELFEPLAY ADVENTURE (04/12, trois onglets fixes) : A MAINTENU sur l'onglet du milieu (NEW ADVENTURE, ou le nom de l'aventure de la salle) =
+            // PARTIR. On ne cree plus d'aventure depuis la liste MY ADVENTURES, ni au simple passage sur un onglet : la salle ne se cree qu'ici ou en
+            // invitant un ami.
+            if (_mode == Mode.Panneau && _modele.Etat == MultiplayerPanelModel.Foyer.Panneau && _jeu is { } pourAventure && _session.EstUneAventure(pourAventure)
+                && ADepartSurLOnglet(maintenu, _modele.OngletCourant))
             {
-                _ = Task.Run(() => NouvelleAventureAsync(pourAventure));
-                return;
-            }
-
-            // ADVENTURE : A sur l'onglet ADVENTURE sans salle, avec une offre (invitation, ami qui attend) en tete : il y entre.
-            if (!maintenu && _mode == Mode.Panneau && _jeu is { } pourOffre && _session.EstUneAventure(pourOffre)
-                && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForFriends && OffreCourante() is { } offre)
-            {
-                _ = Task.Run(() => EntrerParLOffreAsync(offre, pourOffre));
+                _ = Task.Run(() => PartirAsync(pourAventure));
                 return;
             }
 
@@ -2353,25 +2366,28 @@ public sealed partial class MultiplayerPanelService
         return ligne.Refusee ? base_ + " (" + texte("adventure.invitation.declined", "DECLINED") + ")" : base_;
     }
 
-    /// <summary>Pur : l'onglet ADVENTURE (la salle) est retire quand il n'y a ni salle ni offre, sauf juste apres une aventure commencee ou choisie (la salle arrive).</summary>
-    internal static bool OngletDeSalleAbsent(bool salle, bool offre, string? refus)
-        => !salle && !offre && refus is not ("adventure_started" or "adventure_selected");
+    /// <summary>Pur : A maintenu PART, sur l'onglet du milieu seulement (jamais depuis la liste MY ADVENTURES : on n'y cree plus d'aventure).</summary>
+    internal static bool ADepartSurLOnglet(bool maintenu, MultiplayerPanelModel.Onglet onglet)
+        => maintenu && onglet == MultiplayerPanelModel.Onglet.WaitingForFriends;
 
-    /// <summary>Pur : A maintenu sur l'onglet de la liste d'un jeu d'Adventure commence une aventure, sur n'importe quelle ligne.</summary>
-    internal static bool AMaintenuCree(bool maintenu, MultiplayerPanelModel.Onglet onglet)
-        => maintenu && onglet == MultiplayerPanelModel.Onglet.WaitingForPlayers;
-
-    /// <summary>Pur : la barre du bas porte « HOLD A : NEW ADVENTURE » sur l'onglet de la liste d'un jeu d'Adventure, et seulement la.</summary>
-    internal static bool AfficheLaTouchePourCreer(bool listeDAventures, MultiplayerPanelModel.Onglet onglet)
-        => listeDAventures && onglet == MultiplayerPanelModel.Onglet.WaitingForPlayers;
+    /// <summary>Pur : la barre du bas porte « HOLD A : START » sur l'onglet du milieu d'un jeu d'Adventure, et seulement la.</summary>
+    internal static bool AfficheLaTouchePourPartir(bool jeuDAventure, MultiplayerPanelModel.Onglet onglet)
+        => jeuDAventure && onglet == MultiplayerPanelModel.Onglet.WaitingForFriends;
 
     /// <summary>Pur : le panneau d'un jeu d'Adventure s'ouvre s'il y a une salle ou une offre a rejoindre, ou si l'on peut creer (le site a repondu).</summary>
     internal static bool PeutOuvrirLePanneauAventure(RetroBat.Api.Adventure.AventuresDuJeu? lu, bool salle, bool offre)
         => salle || offre || lu?.Lignes is not null;
 
-    /// <summary>Pur : l'onglet ou l'on entre (◄) pour un jeu d'Adventure : la salle de l'aventure si elle existe, sinon la liste (CREATE ou MY ADVENTURES), jamais un onglet vide.</summary>
-    internal static MultiplayerPanelModel.Onglet OngletDEntreeAventure(bool salle)
-        => salle ? MultiplayerPanelModel.Onglet.WaitingForFriends : MultiplayerPanelModel.Onglet.WaitingForPlayers;
+    /// <summary>
+    /// Pur : l'onglet par defaut a l'ouverture d'un jeu d'Adventure (04/12) : la salle (onglet du milieu) si le joueur y est deja ; sinon MY ADVENTURES
+    /// s'il a une invitation ou une aventure enregistree ; sinon NEW ADVENTURE (le milieu).
+    /// </summary>
+    internal static MultiplayerPanelModel.Onglet OngletDEntreeAventure(bool salle, int invitations = 0, int aventures = 0)
+        => salle || (invitations == 0 && aventures == 0) ? MultiplayerPanelModel.Onglet.WaitingForFriends : MultiplayerPanelModel.Onglet.WaitingForPlayers;
+
+    /// <summary>Pur : les trois onglets d'un jeu d'Adventure, toujours presents, dans l'ordre : INVITE, le milieu (nom de l'aventure de la salle, NEW ADVENTURE sinon), MY ADVENTURES.</summary>
+    internal static IReadOnlyList<string> OngletsAventure(string titreInvite, string? nomDeLaSalle, string titreNouvelle, string titreListe)
+        => [titreInvite, InvitationsCiblees.TitreDeLOngletDeSalle(nomDeLaSalle, titreNouvelle), titreListe];
 
     /// <summary>Pur : la consigne a poser AU CENTRE de l'onglet CREATE (le joueur n'a aucune aventure pour ce jeu), vide sinon (liste, chargement, hors ligne).</summary>
     internal static string ConsigneAuCentre(RetroBat.Api.Adventure.AventuresDuJeu? etat, string ligneDuHaut)
@@ -2405,7 +2421,11 @@ public sealed partial class MultiplayerPanelService
         var jeu = _jeu;
         // LES DEUX GAMEROOMS (28/10) : FOR PLAYERS… montre la gameroom publique, WAITING FOR FRIENDS celle des amis ; pendant
         // le passage de l'une a l'autre, l'onglet n'en montre aucune.
-        var surUneSalle = _modele.OngletCourant is MultiplayerPanelModel.Onglet.WaitingForPlayers or MultiplayerPanelModel.Onglet.WaitingForFriends;
+        // ADVENTURE (04/12, trois onglets fixes) : seul l'onglet du milieu est une salle (une grille) ; MY ADVENTURES est une liste.
+        var estAventure = jeu is not null && _session.EstUneAventure(jeu);
+        var surUneSalle = estAventure
+            ? _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForFriends
+            : _modele.OngletCourant is MultiplayerPanelModel.Onglet.WaitingForPlayers or MultiplayerPanelModel.Onglet.WaitingForFriends;
         var room = RoomDuJeu() is { } salle && (!surUneSalle
             || salle.EntreAmis == (_modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForFriends)) ? salle : null;
         var classique = (room?.NiveauEffectif ?? jeu?.Game.Level) != MultiplayerLevels.NelfePlay;
@@ -2415,7 +2435,6 @@ public sealed partial class MultiplayerPanelService
 
         // L'ONGLET NEW ADVENTURE (27/11) : jamais vide. Ce qui va se passer (A maintenu sur la ligne du haut), puis une LIGNE par aventure de ce jeu
         // (▲▼ puis A en choisit une), ou « NO ADVENTURE YET ».
-        var estAventure = jeu is not null && _session.EstUneAventure(jeu);
         var nouvelle = estAventure && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForPlayers;
         _modele.ListeDAventures = estAventure;
         // LES INVITATIONS (04/12) : celles du genre de CE panneau, la plus recente d'abord ; celle d'un autre genre pour ce jeu dit ou aller.
@@ -2424,22 +2443,11 @@ public sealed partial class MultiplayerPanelService
         var invitations = jeu is null ? [] : InvitationsCiblees.PourLePanneau(toutes, jeu.Game.Id, genreDuPanneau);
         var ailleurs = jeu is null ? null : InvitationsCiblees.Ailleurs(toutes, jeu.Game.Id, genreDuPanneau);
         NoterLesInvitationsAffichees(invitations, ailleurs, genreDuPanneau);
-        // L'onglet ADVENTURE (la salle) n'existe que s'il y a une salle, une offre d'entree, ou une aventure qui vient de s'ouvrir ; sinon il est retire.
-        _modele.OngletDeSalleCache = estAventure && OngletDeSalleAbsent(RoomDuJeu() is not null, OffreCourante() is not null, _refus);
-        if (_modele.OngletDeSalleCache && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForFriends)
-        {
-            _modele.PlacerSurLOnglet(MultiplayerPanelModel.Onglet.WaitingForPlayers);
-            nouvelle = true;
-        }
+        // Les trois onglets d'Adventure sont toujours la : l'onglet du milieu ne se cache plus.
+        _modele.OngletDeSalleCache = false;
         IReadOnlyList<LeaderboardOverlayService.JoueurMultiplayer> lignes = surUneSalle
-            ? LesPlaces(room, max, T)
+            ? LesPlaces(room, max, T, estAventure)
             : Invitables().Select(ami => Ami(ami, T)).ToList();
-        // L'offre d'entree (invitation, ami qui attend) en tete de l'onglet ADVENTURE, tant que le joueur n'est dans aucune salle.
-        if (estAventure && surUneSalle && !nouvelle && OffreCourante() is { } offreEnTete)
-        {
-            lignes = [new LeaderboardOverlayService.JoueurMultiplayer(offreEnTete.Texte, string.Empty, CouleurDe(offreEnTete.Invitation ?? offreEnTete.Aventure ?? "?"),
-                false, false, offreEnTete.Jouable, null, offreEnTete.Jouable ? string.Empty : RetroBat.Api.Adventure.AdventureRefus.Texte(offreEnTete.Raison, Texte)), .. lignes];
-        }
 
         string? infoDeLaNouvelle = null;
         var consigne = string.Empty;
@@ -2453,12 +2461,13 @@ public sealed partial class MultiplayerPanelService
         {
             (lignes, infoDeLaNouvelle) = LesAventures(jeu!, T);
             // Aucune aventure : la consigne passe AU CENTRE, en gros, a la place de la carte « NO ADVENTURE YET » ; le bandeau du haut dit le jeu.
+            // 04/12 : la liste ne cree plus rien (c'est NEW ADVENTURE), son bandeau n'annonce donc plus « HOLD A : START A NEW ADVENTURE ».
             var contenuLu = _aventures is { } vuesNeuves && vuesNeuves.Jeu == jeu!.Game.Id ? vuesNeuves.Contenu : null;
-            consigne = invitations.Count > 0 ? string.Empty : ConsigneAuCentre(contenuLu, infoDeLaNouvelle);
+            infoDeLaNouvelle = InfoDuJeuAventure(jeu!.Game.Name, contenuLu?.Version, Texte);
+            consigne = invitations.Count > 0 ? string.Empty : ConsigneAuCentre(contenuLu, Texte("adventure.new.none", "NO ADVENTURE YET FOR THIS GAME"));
             if (consigne.Length > 0)
             {
                 lignes = [];
-                infoDeLaNouvelle = InfoDuJeuAventure(jeu!.Game.Name, contenuLu!.Version, Texte);
             }
             // Les lignes de « chargement », « hors ligne » et « aucune aventure » ne se choisissent pas.
             _modele.PoserLesLignes(invitations.Count + (_aventures is { } lues && lues.Jeu == jeu!.Game.Id ? lues.Contenu.Lignes?.Count ?? 0 : 0));
@@ -2492,10 +2501,9 @@ public sealed partial class MultiplayerPanelService
         return new LeaderboardOverlayService.ContenuMultiplayer(
             jeu is not null && _session.EstUneAventure(jeu)
                 // ADVENTURE : « reprendre » est la salle de l'aventure (retiree sans salle), « nouvelle » en commence une autre (A maintenu).
-                // 04/12 : l'onglet de la salle porte le NOM DE L'AVENTURE de la salle (coupe), « ADVENTURE » tant qu'il est inconnu.
-                ? [MultiplayerPanelModel.Titre(MultiplayerPanelModel.Onglet.InviteFriends), .. _modele.OngletDeSalleCache ? Array.Empty<string>() : [InvitationsCiblees.TitreDeLOngletDeSalle(NomDeLAventureDeLaSalle(RoomDuJeu()), T("adventure.tab.resume"))],
-                    // v2.2 : l'onglet de la liste s'appelle « MES AVENTURES » des que le joueur en a une OU une invitation (04/12), « CREER » sinon (A maintenu en cree une).
-                    InvitationsCiblees.OngletEstMesAventures(_aventures is { } vuesDesOnglets && vuesDesOnglets.Jeu == jeu!.Game.Id ? vuesDesOnglets.Contenu.Lignes?.Count ?? 0 : 0, invitations.Count) ? T("adventure.tab.list") : T("adventure.tab.create")]
+                // 04/12 : trois onglets FIXES. Celui du milieu est la grille de la salle : NEW ADVENTURE, ou le NOM DE L'AVENTURE de la salle (coupe).
+                ? OngletsAventure(MultiplayerPanelModel.Titre(MultiplayerPanelModel.Onglet.InviteFriends), NomDeLAventureDeLaSalle(RoomDuJeu()),
+                    Texte("adventure.tab.new", "NEW ADVENTURE"), T("adventure.tab.list"))
                 : MultiplayerPanelModel.Onglets.Select(MultiplayerPanelModel.Titre).ToList(),
             _modele.IndexAffiche,
             _modele.Etat == MultiplayerPanelModel.Foyer.Panneau,
@@ -2653,8 +2661,13 @@ public sealed partial class MultiplayerPanelService
     /// Une carte par place, numerotee comme la manette du netplay : les joueurs dans l'ordre d'arrivee, puis les places
     /// libres jusqu'au nombre de joueurs du jeu (retour du user du 22/10).
     /// </summary>
-    private List<LeaderboardOverlayService.JoueurMultiplayer> LesPlaces(MultiplayerRoom? room, int max, Func<string, string> T)
+    private List<LeaderboardOverlayService.JoueurMultiplayer> LesPlaces(MultiplayerRoom? room, int max, Func<string, string> T, bool aventure = false)
     {
+        if (room is null && aventure)
+        {
+            return LaGrilleDUneAventureNeuve(max, T);
+        }
+
         // ▲▼ change son propre personnage tant que la gameroom attend ou decompte : sa carte le montre par des fleches.
         var choixOuvert = room?.State is "waiting" or "countdown" && _jeu is { ChoixOuverts: true };
         var lignes = (room?.Players ?? [])
@@ -2675,6 +2688,29 @@ public sealed partial class MultiplayerPanelService
         }
 
         return lignes;
+    }
+
+    /// <summary>
+    /// LA GRILLE DE NEW ADVENTURE sans salle (04/12) : ta carte « prete », puis les places libres selon les joueurs du jeu. Ouvrir le panneau n'assoit
+    /// personne : la salle ne se cree sur le site qu'a l'invitation d'un ami ou a A maintenu. Ta carte reprend ton identite vue dans une salle
+    /// precedente (pseudo, avatar), « YOU » tant que la borne n'en a vu aucune.
+    /// </summary>
+    private List<LeaderboardOverlayService.JoueurMultiplayer> LaGrilleDUneAventureNeuve(int max, Func<string, string> T)
+    {
+        var moi = _connues.Values.SelectMany(r => r.Players).FirstOrDefault(j => j.You);
+        var cartes = new List<LeaderboardOverlayService.JoueurMultiplayer>
+        {
+            moi is null
+                ? new LeaderboardOverlayService.JoueurMultiplayer(Texte("adventure.new.you", "YOU"), string.Empty, CouleurDe("moi"), true, true, true, null, T("multiplayer.ready"), T("multiplayer.host"), Place: 1)
+                : Joueur(moi, T("multiplayer.ready"), T) with { Place = 1, Hote = true },
+        };
+        for (var place = 2; place <= Math.Max(2, max); place++)
+        {
+            cartes.Add(new LeaderboardOverlayService.JoueurMultiplayer(T("multiplayer.seat.free"), string.Empty, string.Empty, false, false, false,
+                null, Texte("multiplayer.seat.waiting_friend", "waiting for a friend"), Place: place, Libre: true));
+        }
+
+        return cartes;
     }
 
     /// <summary>NIVEAU NELFEPLAY : tous les personnages du jeu en portraits, le choix du joueur en avant (▲▼).</summary>
@@ -3442,10 +3478,6 @@ public sealed partial class MultiplayerPanelService
                 }
             }
 
-            if (AfficheLaTouchePourCreer(_modele.ListeDAventures, _modele.OngletCourant))
-            {
-                aides.Add(new(_glypheValider, Texte("adventure.help.create", "hold: new adventure")));
-            }
         }
         else if (_modele.OngletCourant is MultiplayerPanelModel.Onglet.WaitingForPlayers or MultiplayerPanelModel.Onglet.WaitingForFriends
                  && _jeu is { ChoixOuverts: true })
@@ -3455,6 +3487,12 @@ public sealed partial class MultiplayerPanelService
             {
                 aides.Add(new(_glypheValider, Texte("multiplayer.help.next_pick", "next")));
             }
+        }
+
+        // ADVENTURE (04/12) : A maintenu PART, sur l'onglet du milieu (la grille).
+        if (_modele.Etat == MultiplayerPanelModel.Foyer.Panneau && AfficheLaTouchePourPartir(_modele.ListeDAventures, _modele.OngletCourant))
+        {
+            aides.Add(new(_glypheValider, Texte("adventure.help.start", "hold: start")));
         }
 
         // X, chez l'ouvreur de la gameroom d'amis : le nombre de joueurs attendus (28/10).
