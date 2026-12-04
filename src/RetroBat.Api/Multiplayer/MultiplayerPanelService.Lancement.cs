@@ -44,6 +44,38 @@ public sealed partial class MultiplayerPanelService
     private DateTime _attenteRelanceeA;
     private DateTime? _departDuLancement;
     private int _ligneDuJournalAuLancement;
+    private bool _inviteARejoint;
+
+    /// <summary>
+    /// CETTE BORNE A-T-ELLE REJOINT LA PARTIE EN LIGNE depuis son lancement ? Le journal de RetroArch le dit (meme lecture que l'ecran de tenue). Sert a
+    /// arreter la frappe du mot de passe (04/12) : elle ne se relit plus une fois vraie.
+    /// </summary>
+    public bool InviteARejoint()
+    {
+        int ligne;
+        lock (_verrou)
+        {
+            if (_inviteARejoint)
+            {
+                return true;
+            }
+
+            ligne = _ligneDuJournalAuLancement;
+        }
+
+        var journal = MultiplayerAttenteDesInvites.CheminDuJournal;
+        if (!MultiplayerAttenteDesInvites.LeJournalExiste(journal) || !MultiplayerAttenteDesInvites.ARejoint(journal, ligne))
+        {
+            return false;
+        }
+
+        lock (_verrou)
+        {
+            _inviteARejoint = true;
+        }
+
+        return true;
+    }
     private CancellationTokenSource? _suiteDuLancement;
     private ProgressionDuLancement? _progression;
     private string? _salleDeLaProgression;
@@ -105,6 +137,7 @@ public sealed partial class MultiplayerPanelService
             _jeuArrive = false;
             _departDuLancement = null;
             _ligneDuJournalAuLancement = ligneDuJournal;
+            _inviteARejoint = false;
             _etatsAuLancement.Clear();
             foreach (var joueur in room.Players.Where(j => j.Seat is not null))
             {

@@ -442,6 +442,9 @@ public sealed class MultiplayerSessionService : BackgroundService
     /// <summary>ADVENTURE v2.2 : DUPLIQUER une aventure de la liste (le site cree la copie) ; rend (nom de la copie, raison du refus).</summary>
     public Func<string, CancellationToken, Task<(string? Nom, string? Raison)>>? DupliquerUneAventure { get; set; }
 
+    /// <summary>INVITATIONS CIBLEES (04/12) : le nom d'une aventure invitee (notification d'ES, ligne du panneau) ; null si le site ne le dit pas.</summary>
+    public Func<string, CancellationToken, Task<string?>>? NomDeLAventure { get; set; }
+
     private MultiplayerRoom? RoomParId(string room) => Etat.Rooms.FirstOrDefault(r => r.Room == room);
 
     /// <summary>FOR FRIENDS, touche X (28/10) : le nombre de joueurs que l'ouvreur attend. Rend la raison d'un refus, ou null.</summary>
@@ -788,6 +791,10 @@ public sealed class MultiplayerSessionService : BackgroundService
     /// <summary>Le nom d'un jeu du catalogue, jamais traduit ; son identifiant s'il n'est pas sur cette borne.</summary>
     public string NomDuJeu(string id)
         => TousLesJeux().FirstOrDefault(jeu => jeu.Game.Id == id)?.Game.Name ?? id;
+
+    /// <summary>Les places d'un jeu du catalogue (0 s'il n'est pas sur cette borne).</summary>
+    public int PlacesDuJeu(string id)
+        => TousLesJeux().FirstOrDefault(jeu => jeu.Game.Id == id)?.Game.Players ?? 0;
 
     /// <summary>Ce jeu concourt-il au 1CC MULTI (MultiplayerScoring.Concourt) ? Faux pour un jeu que la borne ne connait pas.</summary>
     public bool Concourt(string id)

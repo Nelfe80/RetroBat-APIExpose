@@ -1101,7 +1101,7 @@ public sealed class MultiplayerLaunchService : IHostedService
 
                     await _panneau.FonduAuNoirAsync().ConfigureAwait(false);
                     await RetroArchInvite.FermerPourDeBonAsync().ConfigureAwait(false);
-                }, _journal));
+                }, _journal, CancellationToken.None, _panneau.InviteARejoint));
             RelayerLaManette(jeu.Game, room.Launch.Seat, PlacesDe(room));
             var duree = await AttendreLaFinAsync(partie).ConfigureAwait(false);
             dureeJouee = duree;

@@ -53,7 +53,7 @@ internal static class RetroArchInvite
     /// si la connexion tombe alors que RetroArch tourne encore.
     /// </summary>
     public static async Task SuivreAsync(string relais, int port, string motDePasse, Func<Task> connexionPerdue,
-        ILogger logger, CancellationToken ct = default)
+        ILogger logger, CancellationToken ct = default, Func<bool>? dejaRejoint = null)
     {
         if (port <= 0) return;
         try
@@ -78,6 +78,14 @@ internal static class RetroArchInvite
                 {
                     // 31/10 : une coupure pendant ces 15 s ne se voyait qu'a l'essai suivant, l'invite restait fige.
                     if (!await ResteConnecteAsync(adresses, port, connexion + Essais[i], ct).ConfigureAwait(false)) break;
+                    // 04/12 : la jonction lue dans le journal de RetroArch, la saisie est faite ; taper encore (essais 3 a 5, 21:07:25 a 21:07:35)
+                    // jetait des caracteres dans la fenetre du jeu deja rejoint.
+                    if (ArreterLaFrappe(dejaRejoint))
+                    {
+                        logger.LogInformation("Netplay : partie en ligne rejointe, la frappe du mot de passe s'arrete (apres {Essais} essai(s)).", i);
+                        break;
+                    }
+
                     if (Taper(motDePasse))
                     {
                         logger.LogInformation("Netplay : mot de passe tape dans RetroArch (essai {Essai}/{Total}).", i + 1, Essais.Length);
@@ -211,6 +219,19 @@ internal static class RetroArchInvite
                 return null;
             }
         };
+    }
+
+    /// <summary>Pur : la frappe s'arrete des que la jonction de la partie en ligne est lue (04/12). Sans lecteur de jonction, elle suit ses cinq essais.</summary>
+    internal static bool ArreterLaFrappe(Func<bool>? dejaRejoint)
+    {
+        try
+        {
+            return dejaRejoint?.Invoke() == true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Les caracteres postes a la fenetre de RetroArch : le mot de passe, puis Entree.</summary>

@@ -120,28 +120,18 @@ public sealed class AdventureRejoindreTests
     }
 
     [Fact]
-    public void Une_invitation_vers_une_version_qu_on_n_a_pas_est_grisee_et_une_aventure_en_cours_jouable_passe_avant()
+    public void Une_aventure_en_cours_jouable_passe_avant_celle_qu_on_ne_peut_pas_rejoindre()
     {
-        var invitation = new MultiplayerInvitation { Invitation = "i1", Game = "gba/kirby", Content = "md5usa", Adventure = "a1", From = new MultiplayerJoueur { Pseudo = "RetroLife" } };
-        var offre = MultiplayerPanelService.OffreDEntreeAventure([invitation], "gba/kirby", null, false, Texte, (jeu, contenu) => contenu == "md5eu");
-        Assert.NotNull(offre);
-        Assert.False(offre.Jouable);
-        Assert.Equal("content_missing", offre.Raison);
-        Assert.Equal("Invitation from RetroLife: A to join", offre.Texte);
-
-        var jouable = MultiplayerPanelService.OffreDEntreeAventure([invitation with { Content = "md5eu" }], "gba/kirby", null, false, Texte, (jeu, contenu) => contenu == "md5eu");
-        Assert.True(jouable!.Jouable);
-
         var aventures = new AventuresDuJeu("Europe", 4,
         [
             new AventureLigne("usa", "USA", 2, null, true, "U", ["RetroLife"], "RetroLife", false, "content_missing"),
             new AventureLigne("eu", "Europe", 2, null, true, "E", ["Nelfe80"], "Nelfe80"),
         ]);
-        var attend = MultiplayerPanelService.OffreDEntreeAventure([], "gba/kirby", aventures, false, Texte);
+        var attend = MultiplayerPanelService.OffreDEntreeAventure(aventures, false, Texte);
         Assert.Equal("eu", attend!.Aventure);
         Assert.True(attend.Jouable);
         // Seule une aventure non jouable attend : l'offre existe, grisee.
-        var seule = MultiplayerPanelService.OffreDEntreeAventure([], "gba/kirby", aventures with { Lignes = [aventures.Lignes![0]] }, false, Texte);
+        var seule = MultiplayerPanelService.OffreDEntreeAventure(aventures with { Lignes = [aventures.Lignes![0]] }, false, Texte);
         Assert.False(seule!.Jouable);
     }
 

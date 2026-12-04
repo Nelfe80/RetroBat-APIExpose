@@ -224,13 +224,14 @@ public sealed class AdventureListeTests
     }
 
     [Fact]
-    public void A_maintenu_cree_sur_n_importe_quelle_ligne_et_A_court_ouvre_la_ligne()
+    public void A_maintenu_part_depuis_l_onglet_du_milieu_jamais_depuis_la_liste_et_A_court_ouvre_la_ligne()
     {
         var liste = MultiplayerPanelModel.Onglet.WaitingForPlayers;
-        Assert.True(MultiplayerPanelService.AMaintenuCree(true, liste));
-        Assert.False(MultiplayerPanelService.AMaintenuCree(false, liste));
-        Assert.False(MultiplayerPanelService.AMaintenuCree(true, MultiplayerPanelModel.Onglet.InviteFriends));
-        Assert.False(MultiplayerPanelService.AMaintenuCree(true, MultiplayerPanelModel.Onglet.WaitingForFriends));
+        // 04/12 : plus de creation depuis MY ADVENTURES ; A maintenu part sur l'onglet du milieu seulement.
+        Assert.False(MultiplayerPanelService.ADepartSurLOnglet(true, liste));
+        Assert.True(MultiplayerPanelService.ADepartSurLOnglet(true, MultiplayerPanelModel.Onglet.WaitingForFriends));
+        Assert.False(MultiplayerPanelService.ADepartSurLOnglet(false, MultiplayerPanelModel.Onglet.WaitingForFriends));
+        Assert.False(MultiplayerPanelService.ADepartSurLOnglet(true, MultiplayerPanelModel.Onglet.InviteFriends));
         // A court sur une ligne choisie ouvre cette ligne (effet du modele), A court sans ligne ne fait rien.
         var m = new MultiplayerPanelModel();
         m.Ouvrir();
@@ -243,19 +244,37 @@ public sealed class AdventureListeTests
     }
 
     [Fact]
-    public void La_barre_du_bas_montre_la_touche_de_creation_sur_l_onglet_de_la_liste_seulement()
+    public void La_barre_du_bas_montre_la_touche_pour_partir_sur_l_onglet_du_milieu_seulement()
     {
-        Assert.True(MultiplayerPanelService.AfficheLaTouchePourCreer(true, MultiplayerPanelModel.Onglet.WaitingForPlayers));
-        Assert.False(MultiplayerPanelService.AfficheLaTouchePourCreer(true, MultiplayerPanelModel.Onglet.WaitingForFriends));
-        Assert.False(MultiplayerPanelService.AfficheLaTouchePourCreer(true, MultiplayerPanelModel.Onglet.InviteFriends));
-        Assert.False(MultiplayerPanelService.AfficheLaTouchePourCreer(false, MultiplayerPanelModel.Onglet.WaitingForPlayers));
+        Assert.True(MultiplayerPanelService.AfficheLaTouchePourPartir(true, MultiplayerPanelModel.Onglet.WaitingForFriends));
+        Assert.False(MultiplayerPanelService.AfficheLaTouchePourPartir(true, MultiplayerPanelModel.Onglet.WaitingForPlayers));
+        Assert.False(MultiplayerPanelService.AfficheLaTouchePourPartir(true, MultiplayerPanelModel.Onglet.InviteFriends));
+        Assert.False(MultiplayerPanelService.AfficheLaTouchePourPartir(false, MultiplayerPanelModel.Onglet.WaitingForFriends));
     }
 
     [Fact]
-    public void Le_panneau_s_ouvre_sur_la_liste_sans_salle_sur_la_salle_avec_et_pas_du_tout_sans_rien()
+    public void Les_trois_onglets_d_Adventure_sont_toujours_la_et_celui_du_milieu_prend_le_nom_de_l_aventure_de_la_salle()
     {
-        Assert.Equal(MultiplayerPanelModel.Onglet.WaitingForPlayers, MultiplayerPanelService.OngletDEntreeAventure(false));
-        Assert.Equal(MultiplayerPanelModel.Onglet.WaitingForFriends, MultiplayerPanelService.OngletDEntreeAventure(true));
+        var sans = MultiplayerPanelService.OngletsAventure("INVITE", null, "NEW ADVENTURE", "MY ADVENTURES");
+        Assert.Equal(["INVITE", "NEW ADVENTURE", "MY ADVENTURES"], sans);
+        // Dans la salle d'une aventure enregistree : son nom, coupe a 16 caracteres ; en la quittant, NEW ADVENTURE revient.
+        var avec = MultiplayerPanelService.OngletsAventure("INVITE", "Les heros de la vallee", "NEW ADVENTURE", "MY ADVENTURES");
+        Assert.Equal(3, avec.Count);
+        Assert.InRange(avec[1].Length, 1, InvitationsCiblees.OngletAuPlus);   // points de suspension compris
+        Assert.EndsWith("...", avec[1]);
+        Assert.Equal("Diablo #2", MultiplayerPanelService.OngletsAventure("INVITE", "Diablo #2", "NEW ADVENTURE", "MY ADVENTURES")[1]);
+        Assert.DoesNotContain("CREATE", avec);
+    }
+
+    [Fact]
+    public void Le_panneau_s_ouvre_sur_la_salle_si_on_y_est_sur_MY_ADVENTURES_avec_une_invitation_ou_une_aventure_sinon_sur_NEW_ADVENTURE()
+    {
+        var milieu = MultiplayerPanelModel.Onglet.WaitingForFriends;
+        var liste = MultiplayerPanelModel.Onglet.WaitingForPlayers;
+        Assert.Equal(milieu, MultiplayerPanelService.OngletDEntreeAventure(false));
+        Assert.Equal(milieu, MultiplayerPanelService.OngletDEntreeAventure(true, 2, 3));
+        Assert.Equal(liste, MultiplayerPanelService.OngletDEntreeAventure(false, 1, 0));
+        Assert.Equal(liste, MultiplayerPanelService.OngletDEntreeAventure(false, 0, 2));
         var vide = new AventuresDuJeu("Europe", 4, []);
         Assert.True(MultiplayerPanelService.PeutOuvrirLePanneauAventure(vide, false, false));
         Assert.True(MultiplayerPanelService.PeutOuvrirLePanneauAventure(new AventuresDuJeu("", 4, null), true, false));
@@ -267,11 +286,6 @@ public sealed class AdventureListeTests
     [Fact]
     public void L_onglet_ADVENTURE_est_absent_sans_salle_et_la_navigation_le_saute()
     {
-        Assert.True(MultiplayerPanelService.OngletDeSalleAbsent(false, false, null));
-        Assert.False(MultiplayerPanelService.OngletDeSalleAbsent(true, false, null));
-        Assert.False(MultiplayerPanelService.OngletDeSalleAbsent(false, true, null));
-        Assert.False(MultiplayerPanelService.OngletDeSalleAbsent(false, false, "adventure_started"));
-
         var m = new MultiplayerPanelModel { OngletDeSalleCache = true };
         m.Ouvrir();
         m.Gauche();   // entre sur la liste (derniere)

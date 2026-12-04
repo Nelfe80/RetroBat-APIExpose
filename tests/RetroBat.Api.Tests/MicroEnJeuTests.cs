@@ -215,18 +215,18 @@ public sealed class MicroEnJeuTests
         => new("", 4, [new AventureLigne("adv1", "", 2, null, enCours, "", ["Bob"])]);
 
     [Fact]
-    public void Une_invitation_recue_est_montree_en_tete_et_passe_avant()
+    public void Une_invitation_recue_n_est_plus_une_offre_mais_une_ligne_de_la_liste()
     {
-        var offre = MultiplayerPanelService.OffreDEntreeAventure([Invitation("mana", "adv9")], "mana", Aventures(true), false, T);
-        Assert.Equal("Invitation from Alice: A to join", offre!.Texte);
-        Assert.Equal("inv1", offre.Invitation);
-        Assert.Null(offre.Aventure);
+        // 04/12 : l'offre d'entree ne porte plus que l'aventure dont la salle attend ; l'invitation est une ligne de MY ADVENTURES.
+        var offre = MultiplayerPanelService.OffreDEntreeAventure(Aventures(true), false, T);
+        Assert.Null(offre!.Invitation);
+        Assert.Equal("adv1", offre.Aventure);
     }
 
     [Fact]
     public void Une_aventure_dont_la_salle_attend_est_montree_en_tete()
     {
-        var offre = MultiplayerPanelService.OffreDEntreeAventure([], "mana", Aventures(true), false, T);
+        var offre = MultiplayerPanelService.OffreDEntreeAventure(Aventures(true), false, T);
         Assert.Equal("Bob is waiting for you: A to join", offre!.Texte);
         Assert.Equal("adv1", offre.Aventure);
     }
@@ -234,8 +234,8 @@ public sealed class MicroEnJeuTests
     [Fact]
     public void Ouvrir_le_panneau_seul_ne_propose_aucune_entree()
     {
-        Assert.Null(MultiplayerPanelService.OffreDEntreeAventure([], "mana", Aventures(false), false, T));
-        Assert.Null(MultiplayerPanelService.OffreDEntreeAventure([Invitation("kirby", "adv2"), Invitation("mana", null)], "mana", null, false, T));
-        Assert.Null(MultiplayerPanelService.OffreDEntreeAventure([Invitation("mana", "adv9")], "mana", Aventures(true), true, T));
+        Assert.Null(MultiplayerPanelService.OffreDEntreeAventure(Aventures(false), false, T));
+        Assert.Null(MultiplayerPanelService.OffreDEntreeAventure(null, false, T));
+        Assert.Null(MultiplayerPanelService.OffreDEntreeAventure(Aventures(true), true, T));
     }
 }

@@ -110,6 +110,27 @@ public sealed class AdventureLancement
         return new AventuresDuJeu(Version(jeu.ContentKey), Math.Max(2, jeu.Game.Players), lignes);
     }
 
+    /// <summary>
+    /// LE NOM D'UNE AVENTURE (04/12, invitations ciblees) : la notification d'ES dit « RetroLife t'invite en ADVENTURE : Diablo · nom ». Le titre de
+    /// l'invitation du site d'abord (<c>mine.invitations[].title</c>, l'invite n'est pas encore membre), puis la liste des aventures, puis le detail.
+    /// Null quand le site ne le dit pas : le texte s'ecrit alors sans nom.
+    /// </summary>
+    public async Task<string?> NomDeLAventureAsync(string aventure, CancellationToken ct)
+    {
+        var miennes = await _site.MesAventuresAsync(ct).ConfigureAwait(false);
+        if (miennes?.Invitations.FirstOrDefault(i => string.Equals(i.Adventure, aventure, StringComparison.Ordinal))?.Title is { Length: > 0 } titre)
+        {
+            return titre;
+        }
+
+        if (miennes?.Aventures.FirstOrDefault(a => string.Equals(a.Id, aventure, StringComparison.Ordinal))?.Name is { Length: > 0 } nom)
+        {
+            return nom;
+        }
+
+        return (await _site.DetailAsync(aventure, ct).ConfigureAwait(false))?.Name is { Length: > 0 } duDetail ? duDetail : null;
+    }
+
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Pris, AdventureInfo Detail)> _details = new(StringComparer.Ordinal);
 
     /// <summary>Combien de temps le detail d'une aventure se garde : la liste se relit a chaque ouverture du panneau, pas un appel par aventure a chaque fois.</summary>

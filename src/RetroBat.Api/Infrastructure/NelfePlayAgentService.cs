@@ -249,9 +249,16 @@ public sealed class NelfePlayAgentService : BackgroundService
                     continue;
                 }
 
+                // Les messages nes sur la borne (invitations) ne s'acquittent pas : la plateforme ne les connait pas.
+                var aAcquitter = remis.Where(id => !NelfePlayMessageRouter.EstLocal(id)).ToList();
+                if (aAcquitter.Count == 0)
+                {
+                    continue;
+                }
+
                 var credential = _device.GetCredential();
                 using var client = CreateClient(credential);
-                using var contenu = JsonContent.Create(new { ids = remis });
+                using var contenu = JsonContent.Create(new { ids = aAcquitter });
                 using var reponse = await client.PostAsync("/api/v1/agent/messages/ack", contenu, ct).ConfigureAwait(false);
                 if (!reponse.IsSuccessStatusCode)
                 {
@@ -920,7 +927,7 @@ public sealed class NelfePlayAgentService : BackgroundService
                 .ToList();
             _routeur.Recevoir(recus);
 
-            var remis = _routeur.Remettre();
+            var remis = _routeur.Remettre().Where(id => !NelfePlayMessageRouter.EstLocal(id)).ToList();
             if (remis.Count == 0)
             {
                 return;
