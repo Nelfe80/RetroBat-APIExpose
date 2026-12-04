@@ -71,6 +71,25 @@ public sealed partial class MultiplayerPanelService
     private MultiplayerInstalledGame? _jeuOuvert;
 
     /// <summary>
+    /// LE MODE DU PANNEAU (04/12 nuit) : ADVENTURE ou MULTIPLAYER, decide UNE FOIS a l'ouverture (le carrousel d'ou on l'ouvre), puis tenu.
+    /// <see cref="MultiplayerSessionService.EstUneAventure"/> compare des REFERENCES : les listes de jeux sont recalculees a chaque passe
+    /// (et un jeu des deux catalogues, Diablo, existe en deux exemplaires), donc un panneau ouvert depuis Adventure cessait d'y etre
+    /// reconnu et glissait en MULTIPLAYER (gameroom publique, invitations MULTIPLAYER). Jamais relu du seul jeu.
+    /// </summary>
+    private bool _ouvertEnAventure;
+
+    internal bool EnAventure(MultiplayerInstalledGame? jeu)
+        => jeu is not null && ModeAventure(_jeuOuvert?.Game.Id, _ouvertEnAventure, jeu.Game.Id, () => _session.EstUneAventure(jeu));
+
+    /// <summary>Pur : le mode du jeu affiche. Le jeu ouvert garde le mode decide a l'ouverture ; un autre jeu est tranche par la session.</summary>
+    internal static bool ModeAventure(string? idOuvert, bool ouvertEnAventure, string idDuJeu, Func<bool> parLaSession)
+        => idOuvert is not null && idOuvert == idDuJeu ? ouvertEnAventure : parLaSession();
+
+    /// <summary>Pur : la salle d'un jeu DANS LE MODE du panneau (une salle d'aventure n'est jamais la salle MULTIPLAYER du meme jeu).</summary>
+    internal static MultiplayerRoom? SalleDuMode(IEnumerable<MultiplayerRoom> rooms, string idDuJeu, bool aventure)
+        => rooms.FirstOrDefault(room => room.Game == idDuJeu && room.State != "finished" && (room.AdventureId is not null) == aventure);
+
+    /// <summary>
     /// Le jeu du panneau tel que SA SALLE le joue (02/12) : un jeu de niveau NelfePlay dont la salle est en mode CLASSIC prend le
     /// chemin du niveau Classique (<see cref="MultiplayerSessionService.EnModeDeLaRoom"/>), partout dans le panneau (badge, choix de
     /// personnage, roulement, ecran de lancement, resultat). Sans salle, ou en mode NELFEPLAY : le jeu ouvert.
@@ -89,7 +108,7 @@ public sealed partial class MultiplayerPanelService
             {
                 var salle = _mode == Mode.Resultat && _connues.TryGetValue(_roomDuResultat, out var connue)
                     ? connue
-                    : _session.Etat.Rooms.FirstOrDefault(room => room.Game == ouvert.Game.Id && room.State != "finished");
+                    : SalleDuMode(_session.Etat.Rooms, ouvert.Game.Id, _ouvertEnAventure);
                 return salle is null ? ouvert : MultiplayerSessionService.EnModeDeLaRoom(ouvert, salle);
             }
         }
@@ -558,6 +577,7 @@ public sealed partial class MultiplayerPanelService
         lock (_verrou)
         {
             _jeuOuvert = jeu;
+            _ouvertEnAventure = _session.EstUneAventure(jeu);
             _refus = null;
             _amis = [];
             _amisLus = false;
@@ -571,7 +591,7 @@ public sealed partial class MultiplayerPanelService
             _retour?.Cancel();
             _modele.Ouvrir();
             // ADVENTURE (04/12) : l'onglet par defaut est la salle si le joueur y est, MY ADVENTURES s'il a une invitation ou une aventure, NEW ADVENTURE sinon.
-            if (_session.EstUneAventure(jeu))
+            if (EnAventure(jeu))
             {
                 var aventuresLues = _aventures is { } lueALOuverture && lueALOuverture.Jeu == jeu.Game.Id ? lueALOuverture.Contenu.Lignes?.Count ?? 0 : 0;
                 _modele.PlacerSurLOnglet(OngletDEntreeAventure(RoomDuJeu() is not null, InvitationsDAventureDuJeu(jeu.Game.Id).Count, aventuresLues));
@@ -586,7 +606,7 @@ public sealed partial class MultiplayerPanelService
         // ADVENTURE (27/11) : regarder le panneau n'assoit plus le joueur dans une salle (trois salles en attente pour trois coups d'oeil). On
         // y entre par une action : inviter un ami, choisir une aventure (A), appui long sur NEW ADVENTURE. Les salles de brouillon restees seules
         // des autres jeux se ferment.
-        var enAventure = _session.EstUneAventure(jeu);
+        var enAventure = EnAventure(jeu);
         _ = Task.Run(() => QuitterLesSallesSeulesAsync(jeu.Game.Id));
         if (enAventure) _ = ChargerLesAventuresAsync(jeu);
         if (rejoindre && !enAventure)
@@ -620,7 +640,13 @@ public sealed partial class MultiplayerPanelService
     private async Task ChangerDeGameroomAsync()
     {
         // Une aventure n'a ni gameroom publique ni d'amis a choisir : un seul onglet de salle (l'autre commence une aventure, A maintenu).
-        if (_jeu is { } enAventure && _session.EstUneAventure(enAventure))
+        if (_jeu is { } enAventure && EnAventure(enAventure))
+        {
+            return;
+        }
+
+        // Deuxieme garde : jamais de changement de salle quand la salle du joueur est une salle d'aventure, quel que soit le mode lu.
+        if (_session.Etat.Rooms.Any(room => room.AdventureId is not null && room.State != "finished" && _jeuOuvert is { } o && room.Game == o.Game.Id))
         {
             return;
         }
@@ -924,7 +950,7 @@ public sealed partial class MultiplayerPanelService
                 return false;
             }
 
-            var aventure = _session.EstUneAventure(jeu);
+            var aventure = EnAventure(jeu);
             var surLaListe = aventure && _modele.ListeDAventures && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForPlayers;
             var invitations = InvitationsCiblees.PourLePanneau(LesInvitations(), jeu.Game.Id, aventure ? GenreDInvitation.Aventure : GenreDInvitation.Multiplayer);
             LigneDInvitation? choisie = aventure
@@ -1080,7 +1106,7 @@ public sealed partial class MultiplayerPanelService
 
     private async Task QuitterToutAsync()
     {
-        var aventure = _jeu is { } jeuAffiche && _session.EstUneAventure(jeuAffiche);
+        var aventure = _jeu is { } jeuAffiche && EnAventure(jeuAffiche);
         Fermer();
         try
         {
@@ -1206,6 +1232,11 @@ public sealed partial class MultiplayerPanelService
             _tenirLeLancement |= tenir && deja;
             _mode = Mode.Presentation;
             _modele.Fermer();
+            if (jeu is not null)
+            {
+                _ouvertEnAventure = _session.EstUneAventure(jeu);
+            }
+
             _jeuOuvert = jeu ?? _jeuOuvert;
             _retour?.Cancel();
             if (!deja)
@@ -1422,7 +1453,7 @@ public sealed partial class MultiplayerPanelService
         => _modele.OngletDeSalleCache = false;   // 04/12 : trois onglets fixes, l'onglet du milieu est toujours la
 
     private void PoserLaPorteDeLEntree()
-        => _modele.PoserLaPorte(_jeu is { } aventureDeLaPorte && _session.EstUneAventure(aventureDeLaPorte)
+        => _modele.PoserLaPorte(_jeu is { } aventureDeLaPorte && EnAventure(aventureDeLaPorte)
             ? OngletDEntreeAventure(RoomDuJeu() is not null, InvitationsDAventureDuJeu(aventureDeLaPorte.Game.Id).Count, _aventures is { } lueDeLaPorte && lueDeLaPorte.Jeu == aventureDeLaPorte.Game.Id ? lueDeLaPorte.Contenu.Lignes?.Count ?? 0 : 0)
             : RoomDuJeu() is { EntreAmis: true }
                 ? MultiplayerPanelModel.Onglet.WaitingForFriends
@@ -1533,7 +1564,7 @@ public sealed partial class MultiplayerPanelService
             // INVITATION MULTIPLAYER (04/12) : on accepte DANS le panneau du jeu, jamais ailleurs. A maintenu dans le panneau d'un jeu MULTIPLAYER
             // rejoint la plus recente invitation de CE jeu (refusee ou non : la salle de l'hote est ouverte). Les invitations d'aventure sont des
             // lignes de l'onglet MY ADVENTURES (A sur la ligne).
-            if (maintenu && _mode == Mode.Panneau && _jeu is { } pourInvitation && !_session.EstUneAventure(pourInvitation)
+            if (maintenu && _mode == Mode.Panneau && _jeu is { } pourInvitation && !EnAventure(pourInvitation)
                 && InvitationsCiblees.PourLePanneau(LesInvitations(), pourInvitation.Game.Id, GenreDInvitation.Multiplayer).FirstOrDefault() is { } aRejoindre)
             {
                 var identifiant = aRejoindre.Invitation;
@@ -1544,7 +1575,7 @@ public sealed partial class MultiplayerPanelService
             // NELFEPLAY ADVENTURE (04/12, trois onglets fixes) : A MAINTENU sur l'onglet du milieu (NEW ADVENTURE, ou le nom de l'aventure de la salle) =
             // PARTIR. On ne cree plus d'aventure depuis la liste MY ADVENTURES, ni au simple passage sur un onglet : la salle ne se cree qu'ici ou en
             // invitant un ami.
-            if (_mode == Mode.Panneau && _modele.Etat == MultiplayerPanelModel.Foyer.Panneau && _jeu is { } pourAventure && _session.EstUneAventure(pourAventure)
+            if (_mode == Mode.Panneau && _modele.Etat == MultiplayerPanelModel.Foyer.Panneau && _jeu is { } pourAventure && EnAventure(pourAventure)
                 && ADepartSurLOnglet(maintenu, _modele.OngletCourant))
             {
                 _ = Task.Run(() => PartirAsync(pourAventure));
@@ -1853,7 +1884,7 @@ public sealed partial class MultiplayerPanelService
 
                 break;
             case MultiplayerPanelModel.Effet.ChargerLOnglet:
-                if (_modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForPlayers && _jeu is { } pourLesAventures && _session.EstUneAventure(pourLesAventures))
+                if (_modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForPlayers && _jeu is { } pourLesAventures && EnAventure(pourLesAventures))
                 {
                     _ = ChargerLesAventuresAsync(pourLesAventures);
                 }
@@ -1922,7 +1953,7 @@ public sealed partial class MultiplayerPanelService
         }
 
         // ADVENTURE (27/11) : sans salle, inviter en ouvre une (le brouillon et sa seance se creent a cet instant, pas a l'ouverture du panneau).
-        if (room is null && ami is not null && _jeu is { } pourInviter && _session.EstUneAventure(pourInviter))
+        if (room is null && ami is not null && _jeu is { } pourInviter && EnAventure(pourInviter))
         {
             var refusOuverture = await _session.RejoindreAsync(pourInviter.Path).ConfigureAwait(false);
             if (refusOuverture is not null)
@@ -2187,7 +2218,7 @@ public sealed partial class MultiplayerPanelService
     private MultiplayerRoom? RoomDuJeu()
     {
         var jeu = _jeu;
-        return jeu is null ? null : _session.Etat.Rooms.FirstOrDefault(room => room.Game == jeu.Game.Id && room.State != "finished");
+        return jeu is null ? null : SalleDuMode(_session.Etat.Rooms, jeu.Game.Id, EnAventure(jeu));
     }
 
     /// <summary>Les amis qu'on peut inviter : en ligne, et pas deja avec vous.</summary>
@@ -2393,6 +2424,23 @@ public sealed partial class MultiplayerPanelService
     internal static string ConsigneAuCentre(RetroBat.Api.Adventure.AventuresDuJeu? etat, string ligneDuHaut)
         => etat?.Lignes is { Count: 0 } ? ligneDuHaut : string.Empty;
 
+    /// <summary>Le message de groupe de la salle d'une aventure enregistree (vide : groupe identique, premiere partie ou rien de lu).</summary>
+    private string MessageDeGroupe(MultiplayerRoom room, MultiplayerInstalledGame? jeu, Func<string, string, string> texte)
+    {
+        if (room.AdventureId is not { } id || _aventures?.Contenu.Lignes?.FirstOrDefault(l => l.Id == id) is not { } avant)
+        {
+            return string.Empty;
+        }
+
+        var moi = room.Players.FirstOrDefault(j => j.You);
+        var plan = room.Adventure?.Plan;
+        var maPlace = plan?.Seats?.FirstOrDefault(p => moi is not null && string.Equals(p.Handle, moi.Handle, StringComparison.OrdinalIgnoreCase));
+        var maintenant = plan?.Seats is { Count: > 0 } places ? places.Count : room.Max;
+        var messages = RetroBat.Api.Adventure.AdventureGroupeMessage.Choisir(RetroBat.Api.Adventure.AdventureGroupeMessage.EstDiablo(jeu?.Core?.Core),
+            avant.Joueurs, avant.PseudosParPlace ?? avant.Pseudos, maintenant, moi?.Pseudo, maPlace?.Seat, maPlace?.HeroOf is { Length: > 0 } h && !string.Equals(h, moi?.Handle, StringComparison.OrdinalIgnoreCase) ? h : null);
+        return RetroBat.Api.Adventure.AdventureGroupeMessage.Dire(messages, texte);
+    }
+
     /// <summary>Le texte d'un refus : propre a Adventure pour un jeu de la collection Adventure (jamais un texte MULTIPLAYER), celui de MULTIPLAYER sinon.</summary>
     internal static string TexteDuRefus(string refus, bool aventure, Func<string, string> T, Func<string, string, string> texte)
     {
@@ -2422,7 +2470,7 @@ public sealed partial class MultiplayerPanelService
         // LES DEUX GAMEROOMS (28/10) : FOR PLAYERS… montre la gameroom publique, WAITING FOR FRIENDS celle des amis ; pendant
         // le passage de l'une a l'autre, l'onglet n'en montre aucune.
         // ADVENTURE (04/12, trois onglets fixes) : seul l'onglet du milieu est une salle (une grille) ; MY ADVENTURES est une liste.
-        var estAventure = jeu is not null && _session.EstUneAventure(jeu);
+        var estAventure = jeu is not null && EnAventure(jeu);
         var surUneSalle = estAventure
             ? _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForFriends
             : _modele.OngletCourant is MultiplayerPanelModel.Onglet.WaitingForPlayers or MultiplayerPanelModel.Onglet.WaitingForFriends;
@@ -2496,10 +2544,12 @@ public sealed partial class MultiplayerPanelService
             // v2.2 : sans refus, la notice du plan (reprise, copie automatique « auto_copy », copie impossible « copy_failed », repli) ou la preparation en cours.
             : estAventure && room?.Adventure is { Plan.Notice: not null } aventureDeLaSalle
                 ? (aventureDeLaSalle.Prep?.EnAttente == true ? Texte("adventure.save.preparing", "Preparing the adventure save...") : RetroBat.Api.Adventure.AdventurePreparation.TexteDeLaNotice(aventureDeLaSalle.Plan!, Texte))
+                // Sans notice : ce que la reprise va faire quand le groupe change (monde neuf, console redemarree, heros repris ou neuf).
+                : estAventure && room is not null ? MessageDeGroupe(room, jeu, Texte)
                 : string.Empty;
 
         return new LeaderboardOverlayService.ContenuMultiplayer(
-            jeu is not null && _session.EstUneAventure(jeu)
+            jeu is not null && EnAventure(jeu)
                 // ADVENTURE : « reprendre » est la salle de l'aventure (retiree sans salle), « nouvelle » en commence une autre (A maintenu).
                 // 04/12 : trois onglets FIXES. Celui du milieu est la grille de la salle : NEW ADVENTURE, ou le NOM DE L'AVENTURE de la salle (coupe).
                 ? OngletsAventure(MultiplayerPanelModel.Titre(MultiplayerPanelModel.Onglet.InviteFriends), NomDeLAventureDeLaSalle(RoomDuJeu()),
@@ -2533,7 +2583,7 @@ public sealed partial class MultiplayerPanelService
                 .ToList(),
             TitreDeMaSelection: estAventure ? Texte("adventure.selection", "YOUR ADVENTURES") : T("multiplayer.selection"),
             // Un jeu vu depuis la collection ADVENTURE (ou la seance d'une aventure) porte le logo d'ADVENTURE, pas celui de MULTIPLAYER.
-            Logo: jeu is not null && _session.EstUneAventure(jeu) ? RetroBat.Api.Adventure.AdventureCollection.Logo : null,
+            Logo: jeu is not null && EnAventure(jeu) ? RetroBat.Api.Adventure.AdventureCollection.Logo : null,
             Consigne: consigne,
             ListeDAventures: nouvelle && consigne.Length == 0 ? LesLignesDeLaListe(_aventures is { } lues2 && lues2.Jeu == jeu!.Game.Id ? lues2.Contenu : null, jeu!.Game.Name, Texte, invitations) : null,
             ColonnesDeLaListe: nouvelle ? [Texte("adventure.column.date", "DATE"), Texte("adventure.column.players", "PLAYERS")] : null,
@@ -3065,7 +3115,7 @@ public sealed partial class MultiplayerPanelService
 
     /// <summary>Le logo d'ADVENTURE quand le jeu du panneau est celui d'une aventure, sinon null (le logo de MULTIPLAYER).</summary>
     private string? LogoDeLaCollection()
-        => _jeu is { } jeuCourant && _session.EstUneAventure(jeuCourant) ? RetroBat.Api.Adventure.AdventureCollection.Logo : null;
+        => _jeu is { } jeuCourant && EnAventure(jeuCourant) ? RetroBat.Api.Adventure.AdventureCollection.Logo : null;
 
     /// <summary>
     /// L'issue d'une coop a fin lue : celle lue sur cette borne (avec l'etape), l'issue de l'hote l'emportant quand la
@@ -3512,7 +3562,7 @@ public sealed partial class MultiplayerPanelService
         }
 
         // INVITATION MULTIPLAYER (04/12) : A maintenu la rejoint, X la refuse (quand X n'a pas deja un autre sens).
-        if (_jeu is { } avecInvitation && !_session.EstUneAventure(avecInvitation)
+        if (_jeu is { } avecInvitation && !EnAventure(avecInvitation)
             && InvitationsCiblees.PourLePanneau(LesInvitations(), avecInvitation.Game.Id, GenreDInvitation.Multiplayer).Count > 0)
         {
             aides.Add(new(_glypheValider, Texte("multiplayer.help.join_invitation", "hold: join")));
@@ -3525,7 +3575,7 @@ public sealed partial class MultiplayerPanelService
         // UN SEUL B FERME (04/12) : B ferme le panneau et rend la main, B maintenu quitte la salle du jeu, R maintenu quitte toute la selection.
         aides.Add(new(_glypheAnnuler, T("multiplayer.help.close")));
         aides.Add(new(_glypheAnnuler, T("multiplayer.help.leave")));
-        if (SelectionDuPanneau(_session.Etat.Rooms, _jeu is { } affiche && _session.EstUneAventure(affiche)).Any())
+        if (SelectionDuPanneau(_session.Etat.Rooms, _jeu is { } affiche && EnAventure(affiche)).Any())
         {
             aides.Add(new(_glypheR, Texte("multiplayer.help.leave_all", "hold: leave all")));
         }
