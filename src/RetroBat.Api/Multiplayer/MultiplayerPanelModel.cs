@@ -220,9 +220,9 @@ public sealed class MultiplayerPanelModel
         _aNavigue = true;
         if (_onglet == Onglets.Count - 1)
         {
-            // UN SEUL GESTE FERME (04/12) : un panneau laisse affiche sans la main faisait revenir ES au carrousel au B suivant.
-            Fermer();
-            return Effet.Fermer;
+            // DROITE sur le dernier onglet (retour du user, 04/12) : la main revient a ES, le panneau RESTE OUVERT (gauche y revient).
+            Etat = Foyer.MenuEs;
+            return Effet.RendreLeFocus;
         }
 
         _onglet += OngletDeSalleCache && _onglet + 1 == IndexDe(Onglet.WaitingForFriends) ? 2 : 1;

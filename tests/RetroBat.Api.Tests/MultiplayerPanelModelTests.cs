@@ -45,8 +45,8 @@ public class MultiplayerPanelModelTests
         m.Gauche();
         Assert.Equal(M.Effet.ChargerLOnglet, m.Droite());
         Assert.Equal(M.Onglet.WaitingForPlayers, m.OngletCourant);
-        Assert.Equal(M.Effet.Fermer, m.Droite());   // un seul geste ferme (04/12) : plus de panneau affiche sans la main
-        Assert.Equal(M.Foyer.Ferme, m.Etat);
+        Assert.Equal(M.Effet.RendreLeFocus, m.Droite());   // la main revient a ES, le panneau reste ouvert
+        Assert.Equal(M.Foyer.MenuEs, m.Etat);
         Assert.Equal(M.Effet.Rien, m.Droite());
     }
 
@@ -295,7 +295,7 @@ public class MultiplayerPanelModelTests
         Assert.Equal(M.Effet.ChargerLOnglet, m.Gauche());   // WAITING FOR FRIENDS
         Assert.Equal(M.Effet.ChargerLOnglet, m.Droite());   // FOR PLAYERS… : on y reste, ES n'a pas la main
         Assert.Equal(M.Foyer.Panneau, m.Etat);
-        Assert.Equal(M.Effet.Fermer, m.Droite());           // droite sur le dernier onglet ferme le panneau et rend la main (04/12)
-        Assert.Equal(M.Foyer.Ferme, m.Etat);
+        Assert.Equal(M.Effet.RendreLeFocus, m.Droite());    // droite sur le dernier onglet rend la main, panneau ouvert (04/12)
+        Assert.Equal(M.Foyer.MenuEs, m.Etat);
     }
 }
