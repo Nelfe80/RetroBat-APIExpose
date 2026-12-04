@@ -624,6 +624,8 @@ public sealed class DirectPartageService : IHostedService
         // alors la fin de passage 40 s que pour lui ; un exe plus ancien garde ses 14 a 20 s.
         var exeFinitLeFilm = LanceurDuDirect.SaitLesCartes(LanceurDuDirect.Chemin(AppContext.BaseDirectory));
         var sansReponse = 0;
+        // Les coupures de cette partie (emission qui patine) : chacune la fait se representer apres sa cloture (04/12).
+        var coupures = 0;
         // LA CONNEXION SUR L'INSTANT (14/11) : sans reseau, ou le site trop lent a joindre, cette partie ne se presente pas ;
         // la suivante se verifie a nouveau.
         if (!essai && await ControleAvantFilm.VerifierLaConnexionAsync(NelfePlayAgentService.BaseUrl, CancellationToken.None)
@@ -647,12 +649,14 @@ public sealed class DirectPartageService : IHostedService
                 var regle = p.RegleDuRecord ?? regleParDefaut;
                 // Un role de netplay repris tard (jeu demarre hors ES) retire aussi la candidature.
                 var finie = p.Finie || p.Alert || !RetroBat.Api.Netplay.NetplayGuestService.PartieALaBorne;
+                // La coupure vue AU MOMENT de la demande : c'est celle que cette demande annonce au site.
+                var coupeeALaDemande = p.RaisonDeCeder;
                 var demande = new JsonObject
                 {
                     // Une epreuve se classe au temps : son score ne se compare a rien.
                     ["rom_group"] = romGroup, ["ruleset"] = regle, ["system_id"] = systeme,
                     ["score"] = p.ModeImpose is null ? Interlocked.Read(ref p.MeilleurScore) : null,
-                    ["state"] = finie ? "ended" : "playing", ["elapsed_s"] = (int)(DateTime.UtcNow - p.Debut).TotalSeconds, ["test"] = essai,
+                    ["state"] = finie || coupeeALaDemande is not null ? "ended" : "playing", ["elapsed_s"] = (int)(DateTime.UtcNow - p.Debut).TotalSeconds, ["test"] = essai,
                     // Sans envoi en cours, le site redonne l'adresse d'entree d'un passage ouvert : sa premiere reponse a pu
                     // se perdre.
                     ["sending"] = exe is not null,
@@ -663,7 +667,10 @@ public sealed class DirectPartageService : IHostedService
                     ["finishes_film"] = exeFinitLeFilm,
                 };
                 // L'emission a patine : le site peut clore le passage sans fin de passage (aucune image n'en partirait).
-                if (p.RaisonDeCeder is { } cede) demande["yield_reason"] = "emission : " + cede;
+                if (coupeeALaDemande is { } cede) demande["yield_reason"] = "emission : " + cede;
+                // Apres une coupure la partie se represente (candidate d'un nouveau passage) ; le site n'elit que sans direct en
+                // cours et apres un bon test de connexion.
+                RepriseApresCoupure.AjouterAuxChamps(demande, coupures, enAttenteDAntenne: exe is null);
 
                 // Le site verifie que cette borne heberge la gameroom, et que la partie s'y joue encore. Le vrai depart (B.2) :
                 // un site plus ancien ignore le champ ; un site recent elit une rencontre qui le dit 3 s apres sa candidature.
@@ -675,7 +682,20 @@ public sealed class DirectPartageService : IHostedService
                 var r = await _site.SonderLePartageAsync(demande, CancellationToken.None).ConfigureAwait(false);
                 var role = (string?)r?["role"];
                 sansReponse = r is null ? sansReponse + 1 : 0;
-                var attente = AttenteDuPartage(PollAfter(r), sansReponse);
+                var attente = RepriseApresCoupure.Attente(r, sansReponse);
+                // LA CLOTURE D'UNE COUPURE : le site a recu la fin du passage (yield_reason) ; l'exe est arrete, la partie reste
+                // en cours et se represente sans delai (le site juge, et repond d'attendre si la connexion n'est pas bonne).
+                if (RepriseApresCoupure.Apres(finie, coupeeALaDemande is not null, r is not null) == RepriseApresCoupure.Suite.SeRepresenter)
+                {
+                    await ArreterLExeCoupeAsync(exe, secours, romGroup).ConfigureAwait(false);
+                    exe = null;
+                    secours = null;
+                    lock (_verrou) { p.RaisonDeCeder = null; p.AlerteRecord = false; }
+                    coupures++;
+                    finAnnoncee = false;
+                    _journal.LogInformation("Direct partage : {Jeu}, passage coupe ({Coupures} fois), la borne se represente pour la meme partie.", romGroup, coupures);
+                    continue;
+                }
                 // LA GREFFE : la partie approche le record, la bande sous le jeu le dit (l'exe la relit toutes les 2 s).
                 if (role == "on_air" && ((bool?)r!["record_alert"] == true) != p.AlerteRecord)
                 {
@@ -720,6 +740,13 @@ public sealed class DirectPartageService : IHostedService
                     EcrireLaCommande(p, fin: true, arret: false, (string?)suivante?["player"], (string?)suivante?["game"],
                         recordBattu, relance, (bool?)suivante?["record"] == true, FinirLeFilm(p.Finie, p.Alert));
                 }
+                else if (exe is null && RepriseApresCoupure.AttenteApresTestRate(r, enReprise: coupures > 0) is { } apresTest)
+                {
+                    // LE TEST DE CONNEXION A ECHOUE (site de950f4, partie normale comme reprise) : aucun repos, la borne se represente apres le delai.
+                    _journal.LogInformation("Direct partage : {Jeu}, test de reprise non concluant, nouvelle candidature dans {Secondes:F0} s.", romGroup, apresTest.TotalSeconds);
+                    await Task.Delay(apresTest).ConfigureAwait(false);
+                    continue;
+                }
                 else if (role == "stop" || (role == "none" && exe is not null))
                 {
                     EcrireLaCommande(p, fin: true, arret: true, null, null);
@@ -762,6 +789,28 @@ public sealed class DirectPartageService : IHostedService
             }
             secours?.Dispose();
         }
+    }
+
+    /// <summary>Attend l'arret de l'exe d'un passage coupe (20 s au plus, puis on l'arrete) et libere son jeton.</summary>
+    private async Task ArreterLExeCoupeAsync(Task<LanceurDuDirect.Rapport>? exe, CancellationTokenSource? secours, string romGroup)
+    {
+        if (exe is not null)
+        {
+            if (await Task.WhenAny(exe, Task.Delay(TimeSpan.FromSeconds(20))).ConfigureAwait(false) != exe)
+            {
+                try { secours?.Cancel(); } catch (ObjectDisposedException) { /* deja fini */ }
+            }
+            try
+            {
+                var rapport = await exe.ConfigureAwait(false);
+                _journal.LogInformation("Direct partage : passage coupe fini ({Fin}, code {Code}, {Secondes:F0} s).", rapport.Fin, rapport.Code, rapport.Duree.TotalSeconds);
+            }
+            catch (Exception ex)
+            {
+                _journal.LogInformation("Direct partage : l'exe du passage coupe a echoue ({Message}).", ex.Message);
+            }
+        }
+        secours?.Dispose();
     }
 
     /// <summary>
@@ -871,8 +920,9 @@ public sealed class DirectPartageService : IHostedService
 
     /// <summary>
     /// L'emission patine durablement (<see cref="SanteDeLEmission"/>) : l'exe recoit l'ordre d'arret (son lanceur l'arrete
-    /// 10 s plus tard s'il ne l'a pas lu), et la partie se dit finie au site, qui clot le passage et elit la suivante, comme
-    /// quand l'exe s'arrete seul. Seul ce passage est perdu : la partie suivante se presente normalement.
+    /// 10 s plus tard s'il ne l'a pas lu), et la prochaine demande dit « ended » avec <c>yield_reason</c> : le site clot le passage
+    /// et elit la suivante. La partie elle-meme reste en cours : elle se represente ensuite (04/12, decision du user), sur le
+    /// film qui tourne toujours, en candidate d'un nouveau passage.
     /// </summary>
     private void RendreLAntenne(Partie p, string raison, CancellationTokenSource? coupure)
     {
@@ -883,7 +933,7 @@ public sealed class DirectPartageService : IHostedService
         }
         _journal.LogInformation("Direct partage : l'emission patine ({Raison}), la borne coupe sa transmission et rend l'antenne.", raison);
         EcrireLaCommande(p, fin: true, arret: true, null, null);
-        p.Finie = true;
+        // La partie n'est PAS finie (04/12) : seul ce passage se clot, la borne se represente ensuite (PasserAsync).
         try { coupure?.Cancel(); } catch (ObjectDisposedException) { /* deja fini */ }
     }
 
