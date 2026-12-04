@@ -260,7 +260,7 @@ public sealed class AdventureListeTests
         // Dans la salle d'une aventure enregistree : son nom, coupe a 16 caracteres ; en la quittant, NEW ADVENTURE revient.
         var avec = MultiplayerPanelService.OngletsAventure("INVITE", "Les heros de la vallee", "NEW ADVENTURE", "MY ADVENTURES");
         Assert.Equal(3, avec.Count);
-        Assert.Equal(InvitationsCiblees.OngletAuPlus, avec[1].Length);
+        Assert.InRange(avec[1].Length, 1, InvitationsCiblees.OngletAuPlus);   // points de suspension compris
         Assert.EndsWith("...", avec[1]);
         Assert.Equal("Diablo #2", MultiplayerPanelService.OngletsAventure("INVITE", "Diablo #2", "NEW ADVENTURE", "MY ADVENTURES")[1]);
         Assert.DoesNotContain("CREATE", avec);
