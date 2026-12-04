@@ -83,15 +83,34 @@ public sealed class ReplayVideoPublisher
     /// reprendra.
     /// </summary>
     /// <summary>
-    /// UN FILM DE RECORD DURE AU MOINS 20 SECONDES (demande du user du 07/11, 10 s, porte a 20 s le 08/11 : « un record a
-    /// besoin d'un minimum de duree »). Plus court, la sequence ne se rend pas : le site l'apprend (« trop_court ») et ne la
-    /// repropose pas. EXCEPTION (08/11) : le film d'une epreuve, du depart a l'arrivee de son run, part quelle que soit sa
-    /// duree (SMB 1-4 en 15,59 s) ; le site refuse celui qui est plus court que son run.
+    /// UN FILM DE RECORD DE SCORE DURE AU MOINS 60 SECONDES (decision du user du 04/12/2026, apres 20 s depuis le 08/11 : le
+    /// site garde prive tout film de score de moins de 60 s, <c>ReplayVideoRepository::DUREE_MINIMALE_S</c>). La borne
+    /// elargit donc la sequence (<see cref="ElargirALaDuree"/>) ; une partie entiere plus courte ne se rend pas : le site
+    /// l'apprend (« trop_court ») et ne la repropose pas. EXCEPTIONS : le film d'une epreuve ou d'un speedrun, du depart a
+    /// l'arrivee de son run, part quelle que soit sa duree (SMB 1-4 en 15,59 s) ; la rencontre MULTIPLAYER garde
+    /// <see cref="DureeMinimaleRencontreS"/>.
     /// </summary>
-    internal const double DureeMinimaleS = 20;
+    internal const double DureeMinimaleS = 60;
+
+    /// <summary>Minimum d'un film de rencontre MULTIPLAYER (site : <c>FilmDeRencontre::DUREE_MINIMALE_S</c> = 20).</summary>
+    internal const double DureeMinimaleRencontreS = 20;
 
     /// <summary>La sequence [debut, fin] (frames, a <paramref name="fps"/>) dure moins de <see cref="DureeMinimaleS"/>. Pur.</summary>
     internal static bool TropCourt(long debut, long fin, double fps) => (fin - debut) / (fps > 1 ? fps : 60) < DureeMinimaleS;
+
+    /// <summary>
+    /// ELARGIT UNE SEQUENCE COURTE A <paramref name="minimum"/> secondes (04/12). D'abord vers l'avant (le debut recule), sans
+    /// jamais passer sous <paramref name="debutMin"/> (depart reel du run : credit consomme ou START, jamais la demo), puis
+    /// vers l'arriere (la fin avance) jusqu'a <paramref name="finMax"/> (fin lue, game over, ou fin du film). Une sequence deja
+    /// assez longue ne bouge pas ; si la partie ne le permet pas, le resultat reste plus court. Pur, meme unite partout.
+    /// </summary>
+    internal static (double Debut, double Fin) ElargirALaDuree(double debut, double fin, double debutMin, double finMax, double minimum)
+    {
+        if (fin - debut >= minimum) return (debut, fin);
+        debut = Math.Min(debut, Math.Max(debutMin, fin - minimum));
+        if (fin - debut < minimum) fin = Math.Max(fin, Math.Min(finMax, debut + minimum));
+        return (debut, fin);
+    }
 
     private static readonly HashSet<string> RaisonsPassageres = new(StringComparer.Ordinal)
     {
@@ -367,10 +386,14 @@ public sealed class ReplayVideoPublisher
     {
         var ips = fps > 1 ? fps : 60;
         var finDuRun = runFin is long f && f > 0 ? Math.Min(f, finDuReplay) : finDuReplay;
-        var debut = Math.Max(Math.Max(0, runDebut ?? 0), finDuRun - (long)Math.Round(180 * ips));
+        var debutMin = Math.Max(0, runDebut ?? 0);
+        var debut = Math.Max(debutMin, finDuRun - (long)Math.Round(180 * ips));
         var fin = Math.Min(finDuRun + (long)Math.Round(2 * ips), finDuReplay);
-        return (Math.Min(debut, fin), fin);
-    }
+        debut = Math.Min(debut, fin);
+        // Moins de 60 s (04/12) : la fin avance jusqu'a la fin du replay (le debut est deja le depart du run).
+        var (_, finElargie) = ElargirALaDuree(debut, fin, debutMin, finDuReplay, DureeMinimaleS * ips);
+        return (debut, (long)Math.Round(finElargie));
+}
 
     /// <summary>
     /// LE FILM D'UNE EPREUVE RENDU DEPUIS SON REPLAY (08/11, demande du user : du depart a l'arrivee du run, jamais un bout de
