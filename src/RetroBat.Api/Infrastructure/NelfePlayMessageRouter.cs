@@ -62,6 +62,15 @@ public sealed class NelfePlayMessageRouter
         public bool Perime(DateTime maintenantUtc) => (maintenantUtc - RecuUtc).TotalSeconds > Ttl;
     }
 
+    /// <summary>Retire un message retenu (l'invitation a ete acceptee ou refusee entre-temps) : il ne se remet plus. Rend vrai s'il attendait.</summary>
+    public bool Retirer(string id)
+    {
+        lock (_porte)
+        {
+            return _enAttente.RemoveAll(m => string.Equals(m.Id, id, StringComparison.Ordinal)) > 0;
+        }
+    }
+
     /// <summary>Ce qui attend encore d'etre remis, pour le statut et les tests.</summary>
     public int EnAttente
     {
@@ -202,6 +211,12 @@ public sealed class NelfePlayMessageRouter
             return Canal.EmulationStation;
         }
 
+        // LE SOCIAL (invitations, 04/12) : JAMAIS par-dessus un jeu, quel que soit le seuil, meme dans un temps mort. Il attend le retour dans ES.
+        if (Est(niveau, NiveauSocial))
+        {
+            return Canal.Attendre;
+        }
+
         // En jeu : seul le contexte de la partie en cours a le droit de paraitre, donc rien
         // au-dessous du seuil, et rien tant que le joueur est engage.
         if (!AuDessusDuSeuil(niveau, seuil) || gameplayActif != false)
@@ -211,6 +226,15 @@ public sealed class NelfePlayMessageRouter
 
         return Canal.Surimpression;
     }
+
+    /// <summary>Le niveau des messages sociaux (invitations) : ES seulement, jamais en jeu, retenus jusqu'au retour dans ES.</summary>
+    public const string NiveauSocial = "social";
+
+    /// <summary>Le prefixe des identifiants de messages nés sur la borne : ils ne s'acquittent jamais aupres de la plateforme.</summary>
+    public const string PrefixeLocal = "local:";
+
+    /// <summary>Pur : cet identifiant vient-il de la borne (jamais acquitte) ?</summary>
+    public static bool EstLocal(string id) => id.StartsWith(PrefixeLocal, StringComparison.Ordinal);
 
     /// <summary>Le niveau passe-t-il le seuil regle sur cette borne ?</summary>
     internal static bool AuDessusDuSeuil(string niveau, InGameMessageLevel seuil) => seuil switch
@@ -265,6 +289,11 @@ public sealed class NelfePlayMessageRouter
                     // Sans attendre : une notification qui n'arrive pas ne doit pas retenir
                     // le releve, et le message reviendra s'il n'a pas ete acquitte.
                     _ = _es.NotifyAsync(message.Texte);
+                    if (EstLocal(message.Id))
+                    {
+                        _logger?.LogInformation("Nelfe Play : message {Kind} remis dans ES : {Texte}", message.Kind, message.Texte);
+                    }
+
                     return true;
 
                 case Canal.Surimpression when _overlay is not null:

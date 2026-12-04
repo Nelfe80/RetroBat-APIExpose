@@ -574,11 +574,8 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
                 }
                 return;
             }
-            // Une invitation MULTIPLAYER attend : « retour » la refuse (ES recoit aussi le bouton, comme toujours).
-            if (annuler && relache && _multiplayer is { InvitationEnAttente: true } invitee)
-            {
-                invitee.RefuserInvitation();
-            }
+            // 04/12 : B ne refuse PLUS une invitation (ES recoit ce B pour lui : « B recu pendant qu'ES a la main » en a refuse deux). On accepte et on
+            // refuse seulement dans le panneau du jeu (MULTIPLAYER : A maintenu, X ; ADVENTURE : A, X sur la ligne de l'invitation).
             if (systeme is null) NoterUnAppuiLongAilleurs(appuye, identite, slot, valider, "appareil " + (LireAppareil(e.Payload)?.ToString() ?? "-") + ", role ES " + (roleEs ?? "aucun : ES ne connait pas cet appareil ou ce bouton"));
             if (slot is null && !valider && !annuler) return;
 
@@ -789,12 +786,8 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
                 {
                     _validerDepuis = null;
                     _depuisLAppui = System.Diagnostics.Stopwatch.StartNew();
-                    // Une invitation MULTIPLAYER attend sa reponse : l'appui long la prend avant tout panneau.
-                    if (_multiplayer is { InvitationEnAttente: true } invite && EsEstDevant())
-                    {
-                        await invite.AccepterInvitationAsync(ct).ConfigureAwait(false);
-                        continue;
-                    }
+                    // 04/12 : l'appui long n'accepte plus une invitation (« on accepte seulement dans le panneau du jeu ») : il ouvre le panneau du jeu,
+                    // ou l'invitation est une ligne.
                     await OuvrirAsync(ct).ConfigureAwait(false);
                 }
 

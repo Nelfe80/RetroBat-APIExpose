@@ -160,7 +160,13 @@ public sealed partial class MultiplayerPanelService
     private bool _resultatALaMain;
     private CancellationTokenSource? _retour;
     private string _texteDuBandeau = "";
-    private MultiplayerInvitation? _invitation;
+
+    // LES INVITATIONS CIBLEES (04/12) : l'heure d'arrivee de chaque invitation (la plus recente en haut), celles que le joueur a refusees (la salle de
+    // l'hote reste rejoignable : elles se montrent encore tant que le site les renvoie), les lignes deja montrees au journal, les noms d'aventures lus.
+    private readonly Dictionary<string, DateTime> _recuesLe = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _invitationsRefusees = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _invitationsAffichees = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _nomsDAventures = new(StringComparer.Ordinal);
     private DateTime _presenteeDepuis;
 
     /// <summary>
@@ -262,11 +268,6 @@ public sealed partial class MultiplayerPanelService
 
     /// <summary>L'heure ou l'ecran de fin d'une partie MULTIPLAYER s'est ferme : le retour dans ES.</summary>
     private DateTime _resultatFermeUtc = DateTime.MinValue;
-
-    /// <summary>L'invitation en attente est-elle a l'ecran ? Sous le verrou.</summary>
-    private bool InvitationVisible(DateTime maintenant)
-        => _invitation is not null && _mode != Mode.Resultat && !EnJeu()
-           && maintenant - (_finDePartieUtc > _resultatFermeUtc ? _finDePartieUtc : _resultatFermeUtc) >= InvitationApresUnePartie;
 
     /// <summary>Les cartes se recomposent un peu apres : une invitation retenue y parait a son heure.</summary>
     private void RafraichirLesCartesApres(TimeSpan delai)
@@ -489,12 +490,6 @@ public sealed partial class MultiplayerPanelService
     /// <summary>Le carrousel tel que l'API le connait, pour le journal de l'appui long.</summary>
     public string Carrousel => _etatDesMedias?.CarouselSystemId ?? string.Empty;
 
-    /// <summary>Une invitation attend sa reponse : l'appui long la prend avant tout panneau.</summary>
-    public bool InvitationEnAttente
-    {
-        get { lock (_verrou) return InvitationVisible(DateTime.UtcNow); }
-    }
-
     // ── le panneau ─────────────────────────────────────────────────────────────────────────────
 
     /// <summary>
@@ -545,7 +540,13 @@ public sealed partial class MultiplayerPanelService
             }
 
             var avecSalle = _session.Etat.Rooms.Any(room => room.Game == jeu.Game.Id && room.State != "finished");
-            var avecOffre = OffreDEntreeAventure(_session.Etat.Invitations, jeu.Game.Id, lues, avecSalle, Texte, PossedeLeContenu) is not null;
+            bool avecInvitation;
+            lock (_verrou)
+            {
+                avecInvitation = InvitationsDAventureDuJeu(jeu.Game.Id).Count > 0;
+            }
+
+            var avecOffre = avecInvitation || OffreDEntreeAventure(lues, avecSalle, Texte) is not null;
             if (!PeutOuvrirLePanneauAventure(lues, avecSalle, avecOffre))
             {
                 _journal.LogInformation("ADVENTURE : {Jeu} sans salle, sans offre et sans liste (site muet) : le panneau ne s'ouvre pas", jeu.Game.Id);
@@ -689,11 +690,33 @@ public sealed partial class MultiplayerPanelService
     {
         MultiplayerInstalledGame? jeu;
         string? aventure;
+        LigneDInvitation? invitee = null;
         lock (_verrou)
         {
             jeu = _jeu;
+            // Les lignes d'INVITATION sont en tete de la liste (04/12) : A sur l'une d'elles rejoint la salle de l'hote.
+            var invitations = jeu is null ? [] : InvitationsDAventureDuJeu(jeu.Game.Id);
+            var rang = _modele.Ligne - invitations.Count;
+            if (_modele.Ligne >= 0 && _modele.Ligne < invitations.Count)
+            {
+                invitee = invitations[_modele.Ligne];
+            }
+
             var lignes = jeu is not null && _aventures is { } lu && lu.Jeu == jeu.Game.Id ? lu.Contenu.Lignes : null;
-            aventure = lignes is not null && _modele.Ligne >= 0 && _modele.Ligne < lignes.Count ? lignes[_modele.Ligne].Id : null;
+            aventure = lignes is not null && rang >= 0 && rang < lignes.Count ? lignes[rang].Id : null;
+        }
+
+        if (invitee is not null)
+        {
+            if (!invitee.Jouable)
+            {
+                lock (_verrou) _refus = invitee.Raison ?? RetroBat.Api.Adventure.AdventureRefus.ContenuAbsent;
+                Rafraichir();
+                return;
+            }
+
+            await AccepterInvitationAsync(invitee.Invitation).ConfigureAwait(false);
+            return;
         }
 
         if (jeu is null || aventure is null)
@@ -734,8 +757,9 @@ public sealed partial class MultiplayerPanelService
         lock (_verrou)
         {
             jeu = _jeu;
+            var rang = _modele.Ligne - (jeu is null ? 0 : InvitationsDAventureDuJeu(jeu.Game.Id).Count);
             var lignes = jeu is not null && _aventures is { } lu && lu.Jeu == jeu.Game.Id ? lu.Contenu.Lignes : null;
-            aventure = lignes is not null && _modele.Ligne >= 0 && _modele.Ligne < lignes.Count ? lignes[_modele.Ligne].Id : null;
+            aventure = lignes is not null && rang >= 0 && rang < lignes.Count ? lignes[rang].Id : null;
         }
 
         if (jeu is null || aventure is null || _session.DupliquerUneAventure is not { } dupliquer)
@@ -780,6 +804,12 @@ public sealed partial class MultiplayerPanelService
     /// </summary>
     public void Joueurs()
     {
+        // REFUS D'UNE INVITATION (04/12) : X sur la ligne d'une invitation la refuse. Seul geste de refus, et seulement dans le panneau du jeu.
+        if (RefuserLaLigneChoisie())
+        {
+            return;
+        }
+
         // ADVENTURE v2.2 : sur une LIGNE de la liste des aventures, X la DUPLIQUE (nouvelle aventure partie de sa derniere sauvegarde ; l'originale ne change pas).
         if (_modele.ListeDAventures && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForPlayers && _modele.Ligne >= 0)
         {
@@ -830,6 +860,46 @@ public sealed partial class MultiplayerPanelService
             Rafraichir();
         });
     }
+
+    /// <summary>
+    /// X REFUSE L'INVITATION CHOISIE (04/12) : sur une ligne d'invitation de MY ADVENTURES ; dans un panneau MULTIPLAYER, quand une invitation de ce
+    /// jeu attend et que X n'a pas deja un autre sens (le nombre de joueurs de l'ouvreur d'une salle d'amis). Rend vrai quand le geste a ete pris.
+    /// </summary>
+    private bool RefuserLaLigneChoisie()
+    {
+        string? identifiant = null;
+        lock (_verrou)
+        {
+            if (_jeu is not { } jeu)
+            {
+                return false;
+            }
+
+            var aventure = _session.EstUneAventure(jeu);
+            var surLaListe = aventure && _modele.ListeDAventures && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForPlayers;
+            var invitations = InvitationsCiblees.PourLePanneau(LesInvitations(), jeu.Game.Id, aventure ? GenreDInvitation.Aventure : GenreDInvitation.Multiplayer);
+            LigneDInvitation? choisie = aventure
+                ? surLaListe && _modele.Ligne >= 0 && _modele.Ligne < invitations.Count ? invitations[_modele.Ligne] : null
+                : XEstLibrePourRefuser() ? invitations.FirstOrDefault() : null;
+            if (InvitationsCiblees.GesteRefuse(_mode == Mode.Panneau, _modele.Etat == MultiplayerPanelModel.Foyer.Panneau, choisie is not null, GesteDuJoueur.X) && choisie is not null)
+            {
+                identifiant = choisie.Invitation;
+            }
+        }
+
+        if (identifiant is null)
+        {
+            return false;
+        }
+
+        RefuserInvitation(identifiant);
+        return true;
+    }
+
+    /// <summary>X du panneau MULTIPLAYER est libre pour refuser, sauf pour l'ouvreur d'une salle d'amis qui regle le nombre de joueurs. Sous le verrou.</summary>
+    private bool XEstLibrePourRefuser()
+        => !(_modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForFriends
+             && RoomDuJeu() is { EntreAmis: true, Owner: true, GameMax: > 2, State: "waiting" or "countdown" });
 
     /// <summary>
     /// LE MODE DE LA SALLE (decision du user du 02/12) : sur un jeu de niveau NelfePlay, la touche L fait passer NELFEPLAY a CLASSIC et
@@ -912,7 +982,7 @@ public sealed partial class MultiplayerPanelService
         _ = Task.Run(() => QuitterLesSallesSeulesAsync(null));
     }
 
-    /// <summary>Ce qui peut asseoir le joueur dans une salle d'aventure depuis l'onglet ADVENTURE : l'invitation d'un ami, ou l'aventure dont la salle l'attend.</summary>
+    /// <summary>Ce qui peut asseoir le joueur dans une salle d'aventure depuis l'onglet ADVENTURE : l'aventure dont la salle l'attend (un ami y est assis). Les INVITATIONS ne sont plus des offres : ce sont des lignes de MY ADVENTURES (04/12).</summary>
     internal sealed record OffreDEntree(string Texte, string? Invitation, string? Aventure, bool Jouable = true, string? Raison = null);
 
     /// <summary>
@@ -920,20 +990,11 @@ public sealed partial class MultiplayerPanelService
     /// aventure dont je suis participant et dont la salle attend (un ami y est assis), se montre en tete de l'onglet ADVENTURE ; A y entre. L'invitation
     /// passe avant. Rien quand le joueur est deja dans une salle. Pur.
     /// </summary>
-    internal static OffreDEntree? OffreDEntreeAventure(IEnumerable<MultiplayerInvitation> invitations, string jeuId, RetroBat.Api.Adventure.AventuresDuJeu? aventures,
-        bool dejaDansUneSalle, Func<string, string, string> texte, Func<string, string, bool>? possede = null)
+    internal static OffreDEntree? OffreDEntreeAventure(RetroBat.Api.Adventure.AventuresDuJeu? aventures, bool dejaDansUneSalle, Func<string, string, string> texte)
     {
         if (dejaDansUneSalle)
         {
             return null;
-        }
-
-        if (invitations.FirstOrDefault(i => i.Game == jeuId && i.Adventure is { Length: > 0 }) is { } invitation)
-        {
-            return new OffreDEntree(texte("adventure.offer.invite", "Invitation from {player}: A to join")
-                .Replace("{player}", invitation.From?.Pseudo ?? "?", StringComparison.Ordinal), invitation.Invitation, null,
-                // Une invitation vers une version qu'on n'a pas : grisee, avec sa raison (28/11).
-                possede is null || invitation.Content.Length == 0 || possede(jeuId, invitation.Content), ContenuAbsentSi(possede, jeuId, invitation.Content));
         }
 
         // Les aventures en cours dont la borne a le contenu passent avant celles qu'elle ne peut pas rejoindre (28/11).
@@ -947,9 +1008,6 @@ public sealed partial class MultiplayerPanelService
         return null;
     }
 
-    private static string? ContenuAbsentSi(Func<string, string, bool>? possede, string jeu, string contenu)
-        => possede is null || contenu.Length == 0 || possede(jeu, contenu) ? null : RetroBat.Api.Adventure.AdventureRefus.ContenuAbsent;
-
     /// <summary>Cette borne a-t-elle ce jeu sur ce contenu exact (version) ? Pour griser ce qu'elle ne peut pas rejoindre.</summary>
     private bool PossedeLeContenu(string jeu, string contenu) => _session.JeuCompatible(jeu, contenu, aventure: true) is not null;
 
@@ -958,8 +1016,7 @@ public sealed partial class MultiplayerPanelService
         lock (_verrou)
         {
             if (_jeu is not { } jeu || !_session.EstUneAventure(jeu)) return null;
-            return OffreDEntreeAventure(_session.Etat.Invitations, jeu.Game.Id, _aventures is { } lu && lu.Jeu == jeu.Game.Id ? lu.Contenu : null,
-                RoomDuJeu() is not null, Texte, PossedeLeContenu);
+            return OffreDEntreeAventure(_aventures is { } lu && lu.Jeu == jeu.Game.Id ? lu.Contenu : null, RoomDuJeu() is not null, Texte);
         }
     }
 
@@ -969,17 +1026,6 @@ public sealed partial class MultiplayerPanelService
         {
             lock (_verrou) _refus = offre.Raison ?? RetroBat.Api.Adventure.AdventureRefus.ContenuAbsent;
             Rafraichir();
-            return;
-        }
-
-        if (offre.Invitation is { } invitation)
-        {
-            lock (_verrou)
-            {
-                _invitation = _session.Etat.Invitations.FirstOrDefault(i => i.Invitation == invitation) ?? _invitation;
-            }
-
-            await AccepterInvitationAsync().ConfigureAwait(false);
             return;
         }
 
@@ -1462,10 +1508,14 @@ public sealed partial class MultiplayerPanelService
                 return;
             }
 
-            if (maintenu && InvitationVisible(DateTime.UtcNow))
+            // INVITATION MULTIPLAYER (04/12) : on accepte DANS le panneau du jeu, jamais ailleurs. A maintenu dans le panneau d'un jeu MULTIPLAYER
+            // rejoint la plus recente invitation de CE jeu (refusee ou non : la salle de l'hote est ouverte). Les invitations d'aventure sont des
+            // lignes de l'onglet MY ADVENTURES (A sur la ligne).
+            if (maintenu && _mode == Mode.Panneau && _jeu is { } pourInvitation && !_session.EstUneAventure(pourInvitation)
+                && InvitationsCiblees.PourLePanneau(LesInvitations(), pourInvitation.Game.Id, GenreDInvitation.Multiplayer).FirstOrDefault() is { } aRejoindre)
             {
-                // Panneau ouvert, une invitation attend (sa carte est en haut a droite) : l'appui long la prend.
-                _ = AccepterInvitationAsync();
+                var identifiant = aRejoindre.Invitation;
+                _ = Task.Run(() => AccepterInvitationAsync(identifiant));
                 return;
             }
 
@@ -1558,12 +1608,7 @@ public sealed partial class MultiplayerPanelService
 
             var maintenu = Maintenu(_annulerDepuis);
             _annulerDepuis = null;
-            if (!maintenu && InvitationVisible(DateTime.UtcNow))
-            {
-                RefuserInvitation();
-                return;
-            }
-
+            // 04/12 : B ne refuse PLUS jamais une invitation (un B pour ES, « B recu pendant qu'ES a la main », en refusait deux). Refuser = X sur sa ligne.
             if (_mode == Mode.Resultat)
             {
                 effet = ResultatGarde() ? MultiplayerPanelModel.Effet.Fermer : MultiplayerPanelModel.Effet.Rien;
@@ -1607,24 +1652,30 @@ public sealed partial class MultiplayerPanelService
     /// <summary>Le resultat est-il la depuis assez longtemps pour qu'un appui le ferme (voir GardeDuResultat) ?</summary>
     private bool ResultatGarde() => DateTime.UtcNow - _resultatDepuis >= GardeDuResultat;
 
-    /// <summary>L'appui long pendant une invitation : le joueur rejoint la gameroom de son ami.</summary>
-    public async Task AccepterInvitationAsync(CancellationToken ct = default)
+    /// <summary>
+    /// LE JOUEUR REJOINT LA SALLE DE SON AMI (04/12) : A sur la ligne de l'invitation (aventure), A maintenu dans le panneau MULTIPLAYER du jeu. Jamais hors
+    /// du panneau du jeu. Une invitation refusee se rejoint encore tant que le site la renvoie.
+    /// </summary>
+    public async Task AccepterInvitationAsync(string identifiant, CancellationToken ct = default)
     {
         MultiplayerInvitation? invitation;
         lock (_verrou)
         {
-            invitation = _invitation;
-            _invitation = null;
+            invitation = _session.Etat.Invitations.FirstOrDefault(i => i.Invitation == identifiant);
         }
 
         if (invitation is null)
         {
+            _journal?.LogInformation("MULTIPLAYER : invitation {Invitation} introuvable (le site ne la renvoie plus), rien a rejoindre", identifiant);
+            Signaler(Texte("multiplayer.refused.expired", "This invitation has expired."));
             return;
         }
 
-        _cartes?.Cacher();
-        _texteDuBandeau = "";
-        _journal?.LogInformation("MULTIPLAYER : invitation de {Ami} pour {Jeu} acceptee", invitation.From?.Pseudo, invitation.Game);
+        var genre = InvitationsCiblees.Genre(invitation);
+        string Ligne(string etape, string? detail = null) => InvitationsCiblees.LigneDuJournal(etape, genre, invitation.Game, invitation.Adventure, TitreConnu(invitation),
+            invitation.From?.Pseudo ?? "?", invitation.Room, detail);
+        _journal?.LogInformation("{Ligne}", Ligne("acceptee", _invitationsRefusees.Contains(invitation.Invitation) ? "elle avait ete refusee" : null));
+        RetirerLaNotification(invitation.Invitation);
         var jeu = _session.JeuDeLaRoom(new MultiplayerRoom
         {
             Game = invitation.Game,
@@ -1635,6 +1686,7 @@ public sealed partial class MultiplayerPanelService
         {
             // Sans le meme contenu, la partie se desynchroniserait : on refuse plutot que de rejoindre.
             await _session.RepondreAsync(invitation.Invitation, false, ct).ConfigureAwait(false);
+            _journal?.LogInformation("{Ligne}", Ligne("refusee", "contenu absent de cette borne"));
             Signaler(invitation.Adventure is { Length: > 0 } ? RetroBat.Api.Adventure.AdventureRefus.Texte(RetroBat.Api.Adventure.AdventureRefus.ContenuAbsent, Texte)
                 : _textes.Text("multiplayer.refused.content_refused", Langue()));
             return;
@@ -1643,6 +1695,7 @@ public sealed partial class MultiplayerPanelService
         var refus = await _session.RepondreAsync(invitation.Invitation, true, ct).ConfigureAwait(false);
         if (refus is not null)
         {
+            _journal?.LogInformation("{Ligne}", Ligne("acceptation refusee par le site", refus));
             Signaler(invitation.Adventure is { Length: > 0 } ? RetroBat.Api.Adventure.AdventureRefus.Texte(refus, Texte) : _textes.Text("multiplayer.refused." + refus, Langue()));
             return;
         }
@@ -1650,27 +1703,108 @@ public sealed partial class MultiplayerPanelService
         await OuvrirAsync(jeu.Path, string.Empty, string.Empty, ct, rejoindre: false).ConfigureAwait(false);
     }
 
-    /// <summary>B pendant une invitation : elle est refusee.</summary>
-    public void RefuserInvitation()
+    /// <summary>
+    /// X SUR LA LIGNE D'UNE INVITATION (04/12) : le joueur la refuse (le site en est averti). La ligne reste rejoignable tant que le site renvoie
+    /// l'invitation (la salle de l'hote est ouverte) ; elle se marque « DECLINED » et ne se renotifie plus.
+    /// </summary>
+    public void RefuserInvitation(string identifiant)
     {
         MultiplayerInvitation? invitation;
         lock (_verrou)
         {
-            invitation = _invitation;
-            _invitation = null;
+            invitation = _session.Etat.Invitations.FirstOrDefault(i => i.Invitation == identifiant);
+            if (invitation is null || !_invitationsRefusees.Add(identifiant))
+            {
+                return;
+            }
         }
 
-        if (invitation is null)
+        _journal?.LogInformation("{Ligne}", InvitationsCiblees.LigneDuJournal("refusee", InvitationsCiblees.Genre(invitation), invitation.Game, invitation.Adventure,
+            TitreConnu(invitation), invitation.From?.Pseudo ?? "?", invitation.Room, "X dans le panneau"));
+        RetirerLaNotification(identifiant);
+        _ = _session.RepondreAsync(invitation.Invitation, false);
+        Rafraichir();
+    }
+
+    /// <summary>Le nom connu de l'aventure d'une invitation (le site, sinon ce que la borne a lu), ou null.</summary>
+    private string? TitreConnu(MultiplayerInvitation invitation)
+    {
+        if (invitation.AdventureTitle is { Length: > 0 } duSite)
         {
+            return duSite;
+        }
+
+        lock (_verrou)
+        {
+            return invitation.Adventure is { Length: > 0 } aventure && _nomsDAventures.TryGetValue(aventure, out var nom) ? nom : null;
+        }
+    }
+
+    private void RetirerLaNotification(string identifiant)
+    {
+        if (_services?.GetService(typeof(RetroBat.Api.Infrastructure.NelfePlayMessageRouter)) is RetroBat.Api.Infrastructure.NelfePlayMessageRouter routeur)
+        {
+            routeur.Retirer(IdentifiantDeNotification(identifiant));
+        }
+    }
+
+    private static string IdentifiantDeNotification(string invitation)
+        => RetroBat.Api.Infrastructure.NelfePlayMessageRouter.PrefixeLocal + "invitation:" + invitation;
+
+    /// <summary>
+    /// LA NOTIFICATION D'ES D'UNE INVITATION (04/12) : « RetroLife t'invite en ADVENTURE : Diablo · nom de l'aventure », ou « ... en MULTIPLAYER : jeu ».
+    /// Elle passe par le routeur de messages (niveau « social ») : partout dans ES, JAMAIS pendant une partie (retenue, remise au retour dans ES).
+    /// </summary>
+    private async Task NotifierLInvitationAsync(MultiplayerInvitation invitation, SortDeLaNotification sort)
+    {
+        var genre = InvitationsCiblees.Genre(invitation);
+        var nom = invitation.AdventureTitle;
+        if (genre == GenreDInvitation.Aventure && string.IsNullOrEmpty(nom) && invitation.Adventure is { Length: > 0 } aventure && _session.NomDeLAventure is { } lire)
+        {
+            try
+            {
+                using var delai = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+                nom = await lire(aventure, delai.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _journal.LogDebug(ex, "ADVENTURE : nom de l'aventure invitee non lu");
+            }
+        }
+
+        if (genre == GenreDInvitation.Aventure && nom is { Length: > 0 } && invitation.Adventure is { Length: > 0 } cle)
+        {
+            lock (_verrou)
+            {
+                _nomsDAventures[cle] = nom;
+            }
+
+            Rafraichir();
+        }
+
+        var de = invitation.From?.Pseudo is { Length: > 0 } pseudo ? pseudo : "?";
+        var texte = InvitationsCiblees.TexteDeNotification(genre, de, NomDuJeu(invitation.Game), nom, Texte);
+        if (_services?.GetService(typeof(RetroBat.Api.Infrastructure.NelfePlayMessageRouter)) is not RetroBat.Api.Infrastructure.NelfePlayMessageRouter routeur)
+        {
+            _journal.LogInformation("{Ligne}", InvitationsCiblees.LigneDuJournal("non notifiee (routeur absent)", genre, invitation.Game, invitation.Adventure, nom, de, invitation.Room));
             return;
         }
 
-        _cartes?.Cacher();
-        _texteDuBandeau = "";
-        _journal?.LogInformation("MULTIPLAYER : invitation de {Ami} pour {Jeu} refusee", invitation.From?.Pseudo, invitation.Game);
-        _ = _session.RepondreAsync(invitation.Invitation, false);
-        MettreAJourLeBandeau();
+        routeur.Recevoir([new RetroBat.Api.Infrastructure.NelfePlayMessageRouter.Message(IdentifiantDeNotification(invitation.Invitation), "invitation",
+            RetroBat.Api.Infrastructure.NelfePlayMessageRouter.NiveauSocial, texte, (int)InvitationsCiblees.VieDeLaNotification.TotalSeconds)]);
+        _journal.LogInformation("{Ligne}", InvitationsCiblees.LigneDuJournal("notifiee", genre, invitation.Game, invitation.Adventure, nom, de, invitation.Room,
+            (sort == SortDeLaNotification.Retenir ? "retenue (partie en cours), remise au retour dans ES" : "remise a ES des que possible") + " : " + texte));
     }
+
+    /// <summary>Les invitations de la borne en lignes, la plus recente en haut. Sous le verrou.</summary>
+    private IReadOnlyList<LigneDInvitation> LesInvitations()
+        => InvitationsCiblees.Lignes(_session.Etat.Invitations, _recuesLe, _invitationsRefusees,
+            (genre, jeu, contenu) => _session.JeuCompatible(jeu, contenu, aventure: genre == GenreDInvitation.Aventure) is not null,
+            id => _nomsDAventures.TryGetValue(id, out var nom) ? nom : null, _session.PlacesDuJeu);
+
+    /// <summary>Les invitations d'aventure de CE jeu (les lignes en tete de MY ADVENTURES), la plus recente d'abord. Sous le verrou.</summary>
+    private IReadOnlyList<LigneDInvitation> InvitationsDAventureDuJeu(string jeu)
+        => InvitationsCiblees.PourLePanneau(LesInvitations(), jeu, GenreDInvitation.Aventure);
 
     private bool Maintenu(DateTime? depuis)
         => depuis is { } debut && (DateTime.UtcNow - debut).TotalMilliseconds >= Math.Max(200, _options.CurrentValue.Leaderboard.LongPressMs);
@@ -1831,22 +1965,26 @@ public sealed partial class MultiplayerPanelService
                 }
             }
 
-            // Une invitation nouvelle s'affiche une fois ; celle qui disparait (repondue ou expiree) s'oublie.
-            var nouvelle = etat.Invitations.FirstOrDefault(i => !_invitationsVues.Contains(i.Invitation));
-            if (nouvelle is not null)
+            // INVITATIONS CIBLEES (04/12) : TOUTES les nouvelles se notent (avant, seule la premiere par changement). Chacune s'annonce UNE fois par une
+            // notification d'ES (retenue pendant une partie, jamais par-dessus un jeu). Elle se montre en ligne tant que le site la renvoie, refusee ou non.
+            foreach (var nouvelle in etat.Invitations.Where(i => !_invitationsVues.Contains(i.Invitation)).ToList())
             {
                 _invitationsVues.Add(nouvelle.Invitation);
-                _invitation = nouvelle;
-                _journal?.LogInformation("MULTIPLAYER : invitation recue de {Ami} pour {Jeu} (panneau {Mode}, en jeu {EnJeu})",
-                    nouvelle.From?.Pseudo, nouvelle.Game, _mode, EnJeu());
-                if (EnJeu())
+                _recuesLe[nouvelle.Invitation] = nouvelle.CreatedAt?.ToUniversalTime() ?? DateTime.UtcNow;
+                if (nouvelle.Declined)
                 {
-                    _ = Task.Run(() => AnnoncerEnPartieAsync(nouvelle));
+                    _invitationsRefusees.Add(nouvelle.Invitation);
                 }
-            }
-            else if (_invitation is { } courante && etat.Invitations.All(i => i.Invitation != courante.Invitation))
-            {
-                _invitation = null;
+
+                var enJeu = EnJeu();
+                _journal?.LogInformation("{Ligne}", InvitationsCiblees.LigneDuJournal("recue", InvitationsCiblees.Genre(nouvelle), nouvelle.Game, nouvelle.Adventure,
+                    nouvelle.AdventureTitle, nouvelle.From?.Pseudo ?? "?", nouvelle.Room,
+                    "panneau " + _mode + ", en jeu " + enJeu + (nouvelle.Declined ? ", deja refusee" : string.Empty)));
+                var sort = InvitationsCiblees.Notifier(enJeu, false, nouvelle.Declined);
+                if (sort != SortDeLaNotification.Aucune)
+                {
+                    _ = Task.Run(() => NotifierLInvitationAsync(nouvelle, sort));
+                }
             }
         }
 
@@ -1966,17 +2104,8 @@ public sealed partial class MultiplayerPanelService
                         Alerte: true));
                 }
 
-                if (_invitation is { } invitation && InvitationVisible(DateTime.UtcNow))
-                {
-                    cartes.Add(new MultiplayerToastOverlay.Carte(
-                        T("multiplayer.invitation.title"),
-                        _textes.Format("multiplayer.invitation", langue,
-                            ("player", invitation.From?.Pseudo ?? string.Empty), ("game", NomDuJeu(invitation.Game))),
-                        T("multiplayer.invitation.help"),
-                        DateTime.UtcNow.AddMilliseconds(Math.Max(1000, invitation.ExpiresMs)),
-                        Alerte: true));
-                }
-
+                // 04/12 : plus de carte d'invitation en haut a droite. Elle promettait « A maintenu / B » partout, deux gestes qui n'existent plus hors
+                // du panneau du jeu, et le user ne la voyait pas. La notification d'ES (type et jeu) et les lignes du panneau la remplacent.
                 if (_message is { } message && DateTime.UtcNow < _messageJusqua)
                 {
                     cartes.Add(new MultiplayerToastOverlay.Carte("MULTIPLAYER", message, string.Empty, Alerte: true));
@@ -2039,47 +2168,8 @@ public sealed partial class MultiplayerPanelService
     private bool EnJeu()
         => EmulatorForeground.EmulateurDeJeuTourne() || string.Equals(_contexte?.Ui.State, "playing", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// L'INVITATION RECUE EN PARTIE (decision du user du 28/10) : un message discret de RetroArch, une seule fois
-    /// (« Falken t'invite a Mario Kart : c'est quand tu veux ! ») ; la carte de l'invitation attend le retour dans ES. Il
-    /// ne parait pas pendant une rencontre MULTIPLAYER classee, ni quand une partie certifiee approche le record (le seuil
-    /// du direct de record) : seule la carte, au retour.
-    /// </summary>
-    private async Task AnnoncerEnPartieAsync(MultiplayerInvitation invitation)
-    {
-        var report = PourquoiAttendreLaFin();
-        if (report is not null)
-        {
-            _journal.LogInformation("MULTIPLAYER : invitation de {Ami} gardee pour la fin de la partie ({Raison})", invitation.From?.Pseudo, report);
-            return;
-        }
-
-        var texte = Texte("multiplayer.invitation.ingame", "{player} invites you to {game}: whenever you're ready!")
-            .Replace("{player}", invitation.From?.Pseudo ?? string.Empty, StringComparison.Ordinal)
-            .Replace("{game}", NomDuJeu(invitation.Game), StringComparison.Ordinal);
-        if (RetroBat.Api.Deck.DeckSilence.DireSiPose(RetroBat.Api.Deck.DeckNotices.Message("multiplayer.invitation", RetroBat.Api.Deck.DeckSeverity.Info,
-                "INVITATION", (invitation.From?.Pseudo ?? "A FRIEND") + " INVITES YOU", "multiplayer")))
-        {
-            _journal.LogInformation("MULTIPLAYER : invitation de {Ami} annoncee dans le Deck", invitation.From?.Pseudo);
-            return;
-        }
-        // RetroArch muet pour la partie (11/11) : le bandeau de l'API
-        if (!NotificationsRetroArch.AuBandeau("MULTIPLAYER", texte, 5000))
-            await new CommandesRetroArchUdp().EnvoyerAsync("SHOW_MSG " + texte.ReplaceLineEndings(" ").Trim(), CancellationToken.None).ConfigureAwait(false);
-        _journal.LogInformation("MULTIPLAYER : invitation de {Ami} annoncee dans le jeu", invitation.From?.Pseudo);
-    }
-
-    /// <summary>Pourquoi une invitation attend la fin de la partie, ou null si elle peut s'afficher dans le jeu.</summary>
-    private string? PourquoiAttendreLaFin()
-    {
-        if (RencontreClasseeEnCours?.Invoke() == true)
-        {
-            return "rencontre classee";
-        }
-
-        var direct = _services?.GetService(typeof(RetroBat.Api.Replay.Video.DirectDuRecordService)) as RetroBat.Api.Replay.Video.DirectDuRecordService;
-        return direct?.EnApprocheDuRecord == true ? "record en approche" : null;
-    }
+    // L'INVITATION RECUE EN PARTIE (28/10 : un message de RetroArch) est RETIREE le 04/12 : rien d'une invitation ne parait pendant une partie. La
+    // notification d'ES est retenue par le routeur de messages (niveau « social ») et remise au retour dans ES.
 
     private MultiplayerRoom? RoomDuJeu()
     {
@@ -2178,9 +2268,11 @@ public sealed partial class MultiplayerPanelService
     /// Une aventure que cette borne ne peut pas jouer est grisee, sa raison en colonne 2. Meme ordre que les lignes choisies du modele. Null : rien a lister
     /// (chargement, hors ligne, aucune aventure : les consignes habituelles).
     /// </summary>
-    internal static List<LeaderboardOverlayService.LigneDeDefi>? LesLignesDeLaListe(RetroBat.Api.Adventure.AventuresDuJeu? etat, string nomDuJeu, Func<string, string, string> texte)
+    internal static List<LeaderboardOverlayService.LigneDeDefi>? LesLignesDeLaListe(RetroBat.Api.Adventure.AventuresDuJeu? etat, string nomDuJeu, Func<string, string, string> texte,
+        IReadOnlyList<LigneDInvitation>? invitations = null)
     {
-        if (etat?.Lignes is not { Count: > 0 } aventures)
+        var aventures = etat?.Lignes is { Count: > 0 } lues ? lues : [];
+        if (aventures.Count == 0 && invitations is not { Count: > 0 })
         {
             return null;
         }
@@ -2188,6 +2280,16 @@ public sealed partial class MultiplayerPanelService
         var nombre = texte("adventure.new.players", "{n} players");
         var enCours = texte("adventure.new.in_progress", "IN PROGRESS");
         var lignes = new List<LeaderboardOverlayService.LigneDeDefi>();
+        // LES INVITATIONS EN TETE (04/12), la plus recente en haut : nom de l'aventure (coupe), « de <pseudo> », joueurs assis sur places. Grisee quand
+        // cette borne n'a pas le contenu exact.
+        foreach (var invitation in invitations ?? [])
+        {
+            var (nom, de, places) = InvitationsCiblees.Colonnes(invitation, nomDuJeu, texte);
+            lignes.Add(invitation.Jouable
+                ? new(nom, de, places)
+                : new(nom, de, RetroBat.Api.Adventure.AdventureRefus.Texte(invitation.Raison, texte), Grise: true));
+        }
+
         foreach (var a in aventures)
         {
             var date = a.Date is { } d ? d.ToLocalTime().ToString("dd/MM HH:mm", CultureInfo.InvariantCulture) : string.Empty;
@@ -2200,6 +2302,55 @@ public sealed partial class MultiplayerPanelService
         }
 
         return lignes;
+    }
+
+    /// <summary>Le nom de l'aventure de la salle (liste lue, sinon notification) ; null s'il est inconnu. Sous le verrou.</summary>
+    private string? NomDeLAventureDeLaSalle(MultiplayerRoom? room)
+    {
+        if (room?.AdventureId is not { Length: > 0 } id)
+        {
+            return null;
+        }
+
+        if (_aventures?.Contenu.Lignes?.FirstOrDefault(l => l.Id == id)?.Titre is { Length: > 0 } nom)
+        {
+            return nom;
+        }
+
+        return _nomsDAventures.TryGetValue(id, out var lu) ? lu : null;
+    }
+
+    /// <summary>Une ligne de journal, une fois par invitation et par panneau : l'invitation vient de se montrer en ligne (ou son renvoi vers l'autre panneau). Sous le verrou.</summary>
+    private void NoterLesInvitationsAffichees(IReadOnlyList<LigneDInvitation> lignes, LigneDInvitation? ailleurs, GenreDInvitation panneau)
+    {
+        if (_mode != Mode.Panneau)
+        {
+            return;
+        }
+
+        foreach (var ligne in lignes)
+        {
+            if (_invitationsAffichees.Add(ligne.Invitation + "|" + panneau))
+            {
+                _journal.LogInformation("{Ligne}", InvitationsCiblees.LigneDuJournal("affichee en ligne", ligne.Genre, ligne.Jeu, ligne.Aventure, ligne.Titre, ligne.De, ligne.Room,
+                    "panneau " + InvitationsCiblees.NomDuGenre(panneau) + (ligne.Refusee ? ", refusee" : string.Empty)));
+            }
+        }
+
+        if (ailleurs is not null && _invitationsAffichees.Add(ailleurs.Invitation + "|" + panneau))
+        {
+            _journal.LogInformation("{Ligne}", InvitationsCiblees.LigneDuJournal("affichee en ligne", ailleurs.Genre, ailleurs.Jeu, ailleurs.Aventure, ailleurs.Titre, ailleurs.De, ailleurs.Room,
+                "panneau " + InvitationsCiblees.NomDuGenre(panneau) + " : renvoi vers le panneau " + InvitationsCiblees.NomDuGenre(ailleurs.Genre)));
+        }
+    }
+
+    /// <summary>Pur : le message du panneau MULTIPLAYER quand une invitation de ce jeu attend : comment la rejoindre, et la refuser si X est libre.</summary>
+    internal static string TexteDInvitationMultiplayer(LigneDInvitation ligne, bool xLibre, Func<string, string, string> texte)
+    {
+        var cle = xLibre ? "multiplayer.invitation.panel" : "multiplayer.invitation.panel_join";
+        var repli = xLibre ? "{player} invites you: hold A to join, X to decline" : "{player} invites you: hold A to join";
+        var base_ = texte(cle, repli).Replace("{player}", ligne.De, StringComparison.Ordinal);
+        return ligne.Refusee ? base_ + " (" + texte("adventure.invitation.declined", "DECLINED") + ")" : base_;
     }
 
     /// <summary>Pur : l'onglet ADVENTURE (la salle) est retire quand il n'y a ni salle ni offre, sauf juste apres une aventure commencee ou choisie (la salle arrive).</summary>
@@ -2267,6 +2418,12 @@ public sealed partial class MultiplayerPanelService
         var estAventure = jeu is not null && _session.EstUneAventure(jeu);
         var nouvelle = estAventure && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForPlayers;
         _modele.ListeDAventures = estAventure;
+        // LES INVITATIONS (04/12) : celles du genre de CE panneau, la plus recente d'abord ; celle d'un autre genre pour ce jeu dit ou aller.
+        var genreDuPanneau = estAventure ? GenreDInvitation.Aventure : GenreDInvitation.Multiplayer;
+        var toutes = jeu is null ? [] : LesInvitations();
+        var invitations = jeu is null ? [] : InvitationsCiblees.PourLePanneau(toutes, jeu.Game.Id, genreDuPanneau);
+        var ailleurs = jeu is null ? null : InvitationsCiblees.Ailleurs(toutes, jeu.Game.Id, genreDuPanneau);
+        NoterLesInvitationsAffichees(invitations, ailleurs, genreDuPanneau);
         // L'onglet ADVENTURE (la salle) n'existe que s'il y a une salle, une offre d'entree, ou une aventure qui vient de s'ouvrir ; sinon il est retire.
         _modele.OngletDeSalleCache = estAventure && OngletDeSalleAbsent(RoomDuJeu() is not null, OffreCourante() is not null, _refus);
         if (_modele.OngletDeSalleCache && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForFriends)
@@ -2297,27 +2454,36 @@ public sealed partial class MultiplayerPanelService
             (lignes, infoDeLaNouvelle) = LesAventures(jeu!, T);
             // Aucune aventure : la consigne passe AU CENTRE, en gros, a la place de la carte « NO ADVENTURE YET » ; le bandeau du haut dit le jeu.
             var contenuLu = _aventures is { } vuesNeuves && vuesNeuves.Jeu == jeu!.Game.Id ? vuesNeuves.Contenu : null;
-            consigne = ConsigneAuCentre(contenuLu, infoDeLaNouvelle);
+            consigne = invitations.Count > 0 ? string.Empty : ConsigneAuCentre(contenuLu, infoDeLaNouvelle);
             if (consigne.Length > 0)
             {
                 lignes = [];
                 infoDeLaNouvelle = InfoDuJeuAventure(jeu!.Game.Name, contenuLu!.Version, Texte);
             }
             // Les lignes de « chargement », « hors ligne » et « aucune aventure » ne se choisissent pas.
-            _modele.PoserLesLignes(_aventures is { } lues && lues.Jeu == jeu!.Game.Id ? lues.Contenu.Lignes?.Count ?? 0 : 0);
+            _modele.PoserLesLignes(invitations.Count + (_aventures is { } lues && lues.Jeu == jeu!.Game.Id ? lues.Contenu.Lignes?.Count ?? 0 : 0));
+            // Une invitation en tete : la premiere ligne est deja choisie a l'arrivee (A la rejoint), tant que le joueur n'a pas touche aux lignes.
+            if (invitations.Count > 0)
+            {
+                _modele.PreselectionnerLaLigne(0);
+            }
         }
         else
         {
             _modele.PoserLesLignes(lignes.Count(ligne => !ligne.Libre));
         }
 
-        var laFiche = LaFicheDeLaLigne(jeu?.Game.Id, nouvelle && consigne.Length == 0, Texte);
+        var laFiche = LaFicheDeLaLigne(jeu?.Game.Id, nouvelle && consigne.Length == 0, Texte, invitations.Count);
         var (selection, selectionCourante) = surUneSalle ? LaBandeDesPersonnages() : (null, -1);
 
         var message = _refus is "adventure_started" ? Texte("adventure.new.started", "NEW ADVENTURE STARTED")
             : _refus is "adventure_selected" ? Texte("adventure.new.selected", "ADVENTURE SELECTED")
             : _refus is "adventure_duplicated" ? Texte("adventure.duplicate.done", "Adventure \"{name}\" created from the latest save. The original does not change.").Replace("{name}", _copieFaite ?? string.Empty, StringComparison.Ordinal).Replace("%nom%", _copieFaite ?? string.Empty, StringComparison.Ordinal)
             : _refus is { Length: > 0 } refus ? TexteDuRefus(refus, estAventure, T, Texte)
+            // UNE INVITATION D'UN AUTRE GENRE pour ce jeu (04/12) : le panneau dit ou aller (« RetroLife t'invite en MULTIPLAYER : ... »).
+            : ailleurs is not null ? InvitationsCiblees.TexteDAilleurs(ailleurs, NomDuJeu(ailleurs.Jeu), Texte)
+            // Une invitation MULTIPLAYER dans ce panneau : le geste pour la rejoindre ou la refuser.
+            : !estAventure && invitations.Count > 0 ? TexteDInvitationMultiplayer(invitations[0], XEstLibrePourRefuser(), Texte)
             // v2.2 : sans refus, la notice du plan (reprise, copie automatique « auto_copy », copie impossible « copy_failed », repli) ou la preparation en cours.
             : estAventure && room?.Adventure is { Plan.Notice: not null } aventureDeLaSalle
                 ? (aventureDeLaSalle.Prep?.EnAttente == true ? Texte("adventure.save.preparing", "Preparing the adventure save...") : RetroBat.Api.Adventure.AdventurePreparation.TexteDeLaNotice(aventureDeLaSalle.Plan!, Texte))
@@ -2326,9 +2492,10 @@ public sealed partial class MultiplayerPanelService
         return new LeaderboardOverlayService.ContenuMultiplayer(
             jeu is not null && _session.EstUneAventure(jeu)
                 // ADVENTURE : « reprendre » est la salle de l'aventure (retiree sans salle), « nouvelle » en commence une autre (A maintenu).
-                ? [MultiplayerPanelModel.Titre(MultiplayerPanelModel.Onglet.InviteFriends), .. _modele.OngletDeSalleCache ? Array.Empty<string>() : [T("adventure.tab.resume")],
-                    // v2.2 : l'onglet de la liste s'appelle « MES AVENTURES » des que le joueur en a une, « CREER » sinon (A maintenu en cree une).
-                    _aventures is { } vuesDesOnglets && vuesDesOnglets.Jeu == jeu!.Game.Id && vuesDesOnglets.Contenu.Lignes is { Count: > 0 } ? T("adventure.tab.list") : T("adventure.tab.create")]
+                // 04/12 : l'onglet de la salle porte le NOM DE L'AVENTURE de la salle (coupe), « ADVENTURE » tant qu'il est inconnu.
+                ? [MultiplayerPanelModel.Titre(MultiplayerPanelModel.Onglet.InviteFriends), .. _modele.OngletDeSalleCache ? Array.Empty<string>() : [InvitationsCiblees.TitreDeLOngletDeSalle(NomDeLAventureDeLaSalle(RoomDuJeu()), T("adventure.tab.resume"))],
+                    // v2.2 : l'onglet de la liste s'appelle « MES AVENTURES » des que le joueur en a une OU une invitation (04/12), « CREER » sinon (A maintenu en cree une).
+                    InvitationsCiblees.OngletEstMesAventures(_aventures is { } vuesDesOnglets && vuesDesOnglets.Jeu == jeu!.Game.Id ? vuesDesOnglets.Contenu.Lignes?.Count ?? 0 : 0, invitations.Count) ? T("adventure.tab.list") : T("adventure.tab.create")]
                 : MultiplayerPanelModel.Onglets.Select(MultiplayerPanelModel.Titre).ToList(),
             _modele.IndexAffiche,
             _modele.Etat == MultiplayerPanelModel.Foyer.Panneau,
@@ -2360,7 +2527,7 @@ public sealed partial class MultiplayerPanelService
             // Un jeu vu depuis la collection ADVENTURE (ou la seance d'une aventure) porte le logo d'ADVENTURE, pas celui de MULTIPLAYER.
             Logo: jeu is not null && _session.EstUneAventure(jeu) ? RetroBat.Api.Adventure.AdventureCollection.Logo : null,
             Consigne: consigne,
-            ListeDAventures: nouvelle && consigne.Length == 0 ? LesLignesDeLaListe(_aventures is { } lues2 && lues2.Jeu == jeu!.Game.Id ? lues2.Contenu : null, jeu!.Game.Name, Texte) : null,
+            ListeDAventures: nouvelle && consigne.Length == 0 ? LesLignesDeLaListe(_aventures is { } lues2 && lues2.Jeu == jeu!.Game.Id ? lues2.Contenu : null, jeu!.Game.Name, Texte, invitations) : null,
             ColonnesDeLaListe: nouvelle ? [Texte("adventure.column.date", "DATE"), Texte("adventure.column.players", "PLAYERS")] : null,
             FicheDeLAventure: laFiche.Champs,
             CleDeLaCapture: laFiche.Sha,
@@ -2446,15 +2613,17 @@ public sealed partial class MultiplayerPanelService
     }
 
     /// <summary>La fiche de la ligne choisie de la liste : ses champs, l'empreinte de sa capture et le png s'il est deja la. Rien sans liste ni ligne choisie.</summary>
-    private (IReadOnlyList<LeaderboardOverlayService.ChampDeFiche>? Champs, string? Sha, byte[]? Capture) LaFicheDeLaLigne(string? jeu, bool liste, Func<string, string, string> texte)
+    private (IReadOnlyList<LeaderboardOverlayService.ChampDeFiche>? Champs, string? Sha, byte[]? Capture) LaFicheDeLaLigne(string? jeu, bool liste, Func<string, string, string> texte, int invitations = 0)
     {
+        // Les lignes d'invitation sont en tete : la fiche est celle de l'aventure choisie, decalee d'autant (rien sur une invitation).
+        var rang = _modele.Ligne - invitations;
         if (!liste || jeu is null || _aventures is not { } vues || vues.Jeu != jeu || vues.Contenu.Lignes is not { Count: > 0 } lignes
-            || _modele.Ligne < 0 || _modele.Ligne >= lignes.Count)
+            || rang < 0 || rang >= lignes.Count)
         {
             return (null, null, null);
         }
 
-        var ligne = lignes[_modele.Ligne];
+        var ligne = lignes[rang];
         var champs = RetroBat.Api.Adventure.AdventureFiche.Champs(ligne, texte, ligne.Jouable ? string.Empty : RetroBat.Api.Adventure.AdventureRefus.Texte(ligne.Raison, texte));
         return (champs, ligne.Capture, ligne.Capture is { Length: > 0 } sha ? LaCapture(sha, ligne.Id) : null);
     }
@@ -3253,11 +3422,24 @@ public sealed partial class MultiplayerPanelService
         }
         else if (_modele.ListeDAventures && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForPlayers)
         {
-            if (_aventures is { Contenu.Lignes.Count: > 0 })
+            var nInvitations = _jeu is null ? 0 : InvitationsDAventureDuJeu(_jeu.Game.Id).Count;
+            if (_aventures is { Contenu.Lignes.Count: > 0 } || nInvitations > 0)
             {
                 aides.Add(new("dpad_updown", T("multiplayer.help.choose")));
-                aides.Add(new(_glypheValider, Texte("adventure.help.select", "open")));
-                aides.Add(new("x", Texte("adventure.duplicate", "DUPLICATE")));
+                if (_modele.Ligne >= 0 && _modele.Ligne < nInvitations)
+                {
+                    // Une ligne d'invitation : A la rejoint, X la refuse (seul endroit ou l'on refuse).
+                    aides.Add(new(_glypheValider, Texte("adventure.help.join", "join")));
+                    aides.Add(new("x", Texte("adventure.help.decline", "DECLINE")));
+                }
+                else
+                {
+                    aides.Add(new(_glypheValider, Texte("adventure.help.select", "open")));
+                    if (_aventures is { Contenu.Lignes.Count: > 0 })
+                    {
+                        aides.Add(new("x", Texte("adventure.duplicate", "DUPLICATE")));
+                    }
+                }
             }
 
             if (AfficheLaTouchePourCreer(_modele.ListeDAventures, _modele.OngletCourant))
@@ -3289,6 +3471,17 @@ public sealed partial class MultiplayerPanelService
         {
             var enClassic = RoomDuJeu() is { } sa ? sa.EstClassic : _session.ModeVoulu(pourLeMode.Game.Id) == MultiplayerModes.Classic;
             aides.Add(new(_glypheL, Texte(enClassic ? "multiplayer.help.mode_nelfeplay" : "multiplayer.help.mode_classic", enClassic ? "NelfePlay mode" : "classic mode")));
+        }
+
+        // INVITATION MULTIPLAYER (04/12) : A maintenu la rejoint, X la refuse (quand X n'a pas deja un autre sens).
+        if (_jeu is { } avecInvitation && !_session.EstUneAventure(avecInvitation)
+            && InvitationsCiblees.PourLePanneau(LesInvitations(), avecInvitation.Game.Id, GenreDInvitation.Multiplayer).Count > 0)
+        {
+            aides.Add(new(_glypheValider, Texte("multiplayer.help.join_invitation", "hold: join")));
+            if (XEstLibrePourRefuser())
+            {
+                aides.Add(new(_glypheX, Texte("adventure.help.decline", "DECLINE")));
+            }
         }
 
         // UN SEUL B FERME (04/12) : B ferme le panneau et rend la main, B maintenu quitte la salle du jeu, R maintenu quitte toute la selection.

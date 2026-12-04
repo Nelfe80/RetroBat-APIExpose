@@ -99,6 +99,7 @@ public sealed class MultiplayerPanelModel
         _onglet = Onglets.Count - 1;
         _porte = _onglet;
         _ligne = -1;
+        _ligneTouchee = false;
         _aNavigue = false;
     }
 
@@ -117,6 +118,7 @@ public sealed class MultiplayerPanelModel
         _onglet = Math.Max(0, IndexDe(onglet));
         _porte = _onglet;
         _ligne = -1;
+        _ligneTouchee = false;
     }
 
     /// <summary>
@@ -180,6 +182,21 @@ public sealed class MultiplayerPanelModel
     /// </summary>
     public bool ListeDAventures { get; set; }
 
+    // Le joueur a-t-il touche aux lignes (▲▼) depuis son arrivee sur l'onglet ? Une ligne par defaut (la premiere invitation) ne revient alors plus.
+    private bool _ligneTouchee;
+
+    /// <summary>
+    /// INVITATIONS (04/12) : une invitation en tete de MY ADVENTURES est deja la ligne choisie quand le joueur arrive sur l'onglet (A la rejoint), tant
+    /// qu'il n'a pas touche aux lignes. Sans effet sur un onglet sans ligne a choisir.
+    /// </summary>
+    public void PreselectionnerLaLigne(int ligne)
+    {
+        if (!_ligneTouchee && _ligne < 0 && LignesAChoisir && ligne >= 0 && ligne < _lignes)
+        {
+            _ligne = ligne;
+        }
+    }
+
     private bool LignesAChoisir => Etat == Foyer.Panneau && (OngletCourant == Onglet.InviteFriends || (ListeDAventures && OngletCourant == Onglet.WaitingForPlayers));
 
     /// <summary>Le nombre de lignes de l'onglet courant, pour borner ▲▼.</summary>
@@ -198,11 +215,13 @@ public sealed class MultiplayerPanelModel
                 Etat = Foyer.Panneau;
                 _onglet = _porte;
                 _ligne = -1;
+                _ligneTouchee = false;
                 _aNavigue = true;
                 return Effet.PrendreLeFocus;
             case Foyer.Panneau when _onglet > (OngletDeSalleCache && _onglet - 1 == IndexDe(Onglet.WaitingForFriends) ? 1 : 0):
                 _onglet -= OngletDeSalleCache && _onglet - 1 == IndexDe(Onglet.WaitingForFriends) ? 2 : 1;
                 _ligne = -1;
+                _ligneTouchee = false;
                 _aNavigue = true;
                 return Effet.ChargerLOnglet;
             default:
@@ -227,6 +246,7 @@ public sealed class MultiplayerPanelModel
 
         _onglet += OngletDeSalleCache && _onglet + 1 == IndexDe(Onglet.WaitingForFriends) ? 2 : 1;
         _ligne = -1;
+        _ligneTouchee = false;
         return Effet.ChargerLOnglet;
     }
 
@@ -239,6 +259,7 @@ public sealed class MultiplayerPanelModel
         }
 
         _ligne--;
+        _ligneTouchee = true;
         return Effet.ChargerLOnglet;
     }
 
@@ -250,6 +271,7 @@ public sealed class MultiplayerPanelModel
         }
 
         _ligne++;
+        _ligneTouchee = true;
         return Effet.ChargerLOnglet;
     }
 

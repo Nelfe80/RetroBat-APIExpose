@@ -813,6 +813,26 @@ public sealed record MultiplayerInvitation
     /// <summary>NELFEPLAY ADVENTURE (CONTRAT.md §8) : l'identifiant de l'aventure quand l'invitation est celle d'une seance, sinon null.</summary>
     [JsonPropertyName("adventure")]
     public string? Adventure { get; init; }
+
+    /// <summary>INVITATIONS CIBLEES (04/12, contrat site a venir, tous optionnels) : le nom de l'aventure invitee.</summary>
+    [JsonPropertyName("adventure_title")]
+    public string? AdventureTitle { get; init; }
+
+    /// <summary>Les joueurs deja assis dans la salle de l'hote (le panneau dit « 1/4 ») ; null : le site ne le dit pas.</summary>
+    [JsonPropertyName("players_present")]
+    public int? PlayersPresent { get; init; }
+
+    /// <summary>Les places de la salle de l'hote.</summary>
+    [JsonPropertyName("players_max")]
+    public int? PlayersMax { get; init; }
+
+    /// <summary>Le joueur l'a refusee, mais la salle de l'hote est ouverte : elle reste rejoignable.</summary>
+    [JsonPropertyName("declined")]
+    public bool Declined { get; init; }
+
+    /// <summary>Quand l'invitation a ete posee (ISO 8601 UTC) ; sert a ranger la plus recente en haut.</summary>
+    [JsonPropertyName("created_at")]
+    public DateTime? CreatedAt { get; init; }
 }
 
 /// <summary>La part d'Adventure de la vue d'une gameroom : l'aventure et sa seance.</summary>

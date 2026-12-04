@@ -903,6 +903,7 @@ var wsManager = app.Services.GetRequiredService<WebSocketConnectionManager>();
         app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerSessionService>().RejoindreUneAventure = lancement.RejoindreAsync;
         app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerSessionService>().NouvelleAventure = lancement.NouvelleAsync;
         app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerSessionService>().AventuresDuJeu = lancement.AventuresDuJeuAsync;
+        app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerSessionService>().NomDeLAventure = lancement.NomDeLAventureAsync;
         app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerSessionService>().ChoisirUneAventure = lancement.ChoisirAsync;
         app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerSessionService>().InviterALAventure = lancement.InviterALAventureAsync;
         app.Services.GetRequiredService<RetroBat.Api.Multiplayer.MultiplayerSessionService>().DevenirParticipantDeLAventure = lancement.DevenirParticipantAsync;
