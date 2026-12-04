@@ -316,4 +316,34 @@ public sealed class AdventureListeTests
             Assert.True(textes.TryGetProperty("multiplayer.friends.none", out var v) && v.GetString()!.Length > 0, langue);
         }
     }
+
+    [Fact]
+    public void Le_Data_Pack_dit_ouvrir_nouvelle_aventure_et_tout_quitter_sans_doublon_avec_les_fleches()
+    {
+        var pack = Environment.GetEnvironmentVariable("NELFEPLAY_DATAPACK");
+        if (string.IsNullOrEmpty(pack) || !File.Exists(Path.Combine(pack, "locales", "interface-texts.json")))
+        {
+            return;
+        }
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(pack, "locales", "interface-texts.json")));
+        var attendu = new Dictionary<string, (string Select, string Create, string LeaveAll)>
+        {
+            ["en"] = ("open", "hold: new adventure", "hold: leave all"),
+            ["en_gb"] = ("open", "hold: new adventure", "hold: leave all"),
+            ["fr"] = ("ouvrir", "maintenu : nouvelle aventure", "maintenu : tout quitter"),
+        };
+        foreach (var (langue, (select, create, toutQuitter)) in attendu)
+        {
+            var textes = doc.RootElement.GetProperty(langue);
+            if (!textes.TryGetProperty("multiplayer.help.leave_all", out _))
+            {
+                return;   // Data Pack sans ces textes : les replis du code servent
+            }
+
+            Assert.Equal(select, textes.GetProperty("adventure.help.select").GetString());
+            Assert.Equal(create, textes.GetProperty("adventure.help.create").GetString());
+            Assert.Equal(toutQuitter, textes.GetProperty("multiplayer.help.leave_all").GetString());
+        }
+    }
 }

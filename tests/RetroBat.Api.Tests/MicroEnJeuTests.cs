@@ -1,4 +1,5 @@
 using RetroBat.Api.Adventure;
+using RetroBat.Api.Leaderboard;
 using RetroBat.Api.Multiplayer;
 using RetroBat.Api.VocalRoom;
 using RetroBat.Domain.Events;
@@ -153,6 +154,41 @@ public sealed class MicroEnJeuTests
         };
         Assert.Equal(["a"], MultiplayerPanelService.SelectionDuPanneau(salles, false).Select(r => r.Room));
         Assert.Equal(["b", "c"], MultiplayerPanelService.SelectionDuPanneau(salles, true).Select(r => r.Room));
+    }
+
+    [Fact]
+    public void B_maintenu_sans_la_main_quitte_toute_la_selection_du_genre_du_panneau_sauf_le_lancement_en_cours()
+    {
+        var salles = new[]
+        {
+            Salle("a", "sf2", "waiting", false, 1), Salle("a2", "tmnt", "countdown", false, 2),
+            Salle("b", "mana", "waiting", true, 1), Salle("c", "kirby", "countdown", true, 2),
+            Salle("d", "zelda", "playing", true, 2), Salle("e", "mk", "playing", false, 2),
+        };
+        // MULTIPLAYER : seulement les salles qui ne sont pas des aventures, en attente ou en decompte.
+        Assert.Equal(["a", "a2"], MultiplayerPanelService.SallesAQuitter(salles, false, null).Select(r => r.Room));
+        // Adventure : les aventures en attente ou en decompte, jamais celle qui joue.
+        Assert.Equal(["b", "c"], MultiplayerPanelService.SallesAQuitter(salles, true, null).Select(r => r.Room));
+        // Une salle dont le jeu demarre sur cette borne n'est jamais quittee (meme garde que QuitterAsync).
+        Assert.Equal(["a"], MultiplayerPanelService.SallesAQuitter(salles, false, "a2").Select(r => r.Room));
+        Assert.Equal(["c"], MultiplayerPanelService.SallesAQuitter(salles, true, "b").Select(r => r.Room));
+        Assert.Empty(MultiplayerPanelService.SallesAQuitter([], false, null));
+    }
+
+    [Theory]
+    [InlineData(500f, 1000f, 1f)]      // tient : rien ne change
+    [InlineData(1000f, 1000f, 1f)]
+    [InlineData(1250f, 1000f, 0.8f)]   // deborde : tout est reduit du meme facteur
+    [InlineData(4000f, 1000f, 0.55f)]  // plancher : texte lisible
+    [InlineData(0f, 1000f, 1f)]
+    public void La_barre_d_aide_tient_dans_la_largeur(float total, float place, float attendu)
+    {
+        var facteur = LeaderboardOverlayService.FacteurPourTenir(total, place);
+        Assert.Equal(attendu, facteur, 3);
+        if (facteur > 0.55f)
+        {
+            Assert.True(total * facteur <= place + 0.001f);
+        }
     }
 
     [Fact]

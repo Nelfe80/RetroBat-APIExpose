@@ -990,6 +990,39 @@ public sealed partial class MultiplayerPanelService
     internal static IEnumerable<MultiplayerRoom> SelectionDuPanneau(IEnumerable<MultiplayerRoom> rooms, bool aventure)
         => rooms.Where(r => r.State is "waiting" or "countdown" && (r.AdventureId is not null) == aventure);
 
+    /// <summary>
+    /// B MAINTENU SANS LA MAIN (04/12) : les salles de la selection du panneau a quitter. Jamais celle dont le jeu demarre sur
+    /// cette borne (<paramref name="lancementEnCours"/>, meme garde que QuitterAsync). Pur.
+    /// </summary>
+    internal static IReadOnlyList<MultiplayerRoom> SallesAQuitter(IEnumerable<MultiplayerRoom> rooms, bool aventure, string? lancementEnCours)
+        => SelectionDuPanneau(rooms, aventure).Where(r => lancementEnCours is null || r.Room != lancementEnCours).ToList();
+
+    private async Task QuitterToutAsync()
+    {
+        var aventure = _jeu is { } jeuAffiche && _session.EstUneAventure(jeuAffiche);
+        Fermer();
+        try
+        {
+            var enLancement = _session.LancementEnCours;
+            var rooms = _session.Etat.Rooms.ToList();
+            foreach (var room in SelectionDuPanneau(rooms, aventure))
+            {
+                if (enLancement is not null && room.Room == enLancement)
+                {
+                    _journal.LogInformation("MULTIPLAYER : B maintenu ignore, {Room} est en cours de lancement", room.Room);
+                    continue;
+                }
+
+                await _session.QuitterAsync(room.Room).ConfigureAwait(false);
+                _journal.LogInformation("MULTIPLAYER : gameroom {Room} de {Jeu} quittee (B maintenu sans la main, toute la selection)", room.Room, room.Game);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _journal.LogWarning(ex, "MULTIPLAYER : B maintenu sans la main, sortie de la selection echouee");
+        }
+    }
+
     private async Task QuitterLesSallesSeulesAsync(string? sauf)
     {
         try
@@ -1535,6 +1568,9 @@ public sealed partial class MultiplayerPanelService
                 return;
             case MultiplayerPanelModel.Effet.QuitterLaGameroom:
                 _ = QuitterAsync();
+                return;
+            case MultiplayerPanelModel.Effet.QuitterTouteLaSelection:
+                _ = QuitterToutAsync();
                 return;
             case MultiplayerPanelModel.Effet.AgirSurLaLigne:
                 if (_modele.ListeDAventures && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForPlayers)
@@ -2936,7 +2972,13 @@ public sealed partial class MultiplayerPanelService
     {
         if (_modele.Etat != MultiplayerPanelModel.Foyer.Panneau)
         {
-            return [new("dpad_left", T("multiplayer.help.open")), new(_glypheAnnuler, T("multiplayer.help.close"))];
+            var ouverte = new List<LeaderboardOverlayService.Aide> { new("dpad_left", T("multiplayer.help.open")), new(_glypheAnnuler, T("multiplayer.help.close")) };
+            if (SelectionDuPanneau(_session.Etat.Rooms, _jeu is { } affiche && _session.EstUneAventure(affiche)).Any())
+            {
+                ouverte.Add(new(_glypheAnnuler, Texte("multiplayer.help.leave_all", "hold: leave all")));
+            }
+
+            return ouverte;
         }
 
         var aides = new List<LeaderboardOverlayService.Aide> { new("dpad_leftright", T("multiplayer.help.tab")) };
@@ -2950,13 +2992,13 @@ public sealed partial class MultiplayerPanelService
             if (_aventures is { Contenu.Lignes.Count: > 0 })
             {
                 aides.Add(new("dpad_updown", T("multiplayer.help.choose")));
-                aides.Add(new(_glypheValider, Texte("adventure.help.select", "select")));
+                aides.Add(new(_glypheValider, Texte("adventure.help.select", "open")));
                 aides.Add(new("x", Texte("adventure.duplicate", "DUPLICATE")));
             }
 
             if (AfficheLaTouchePourCreer(_modele.ListeDAventures, _modele.OngletCourant))
             {
-                aides.Add(new(_glypheValider, Texte("adventure.help.create", "HOLD A : NEW ADVENTURE")));
+                aides.Add(new(_glypheValider, Texte("adventure.help.create", "hold: new adventure")));
             }
         }
         else if (_modele.OngletCourant is MultiplayerPanelModel.Onglet.WaitingForPlayers or MultiplayerPanelModel.Onglet.WaitingForFriends

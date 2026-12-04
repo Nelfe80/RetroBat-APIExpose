@@ -112,10 +112,23 @@ public class MultiplayerPanelModelTests
         Assert.Equal(M.Effet.Fermer, m.Annuler());
         Assert.Equal(M.Foyer.Ferme, m.Etat);
 
+        // Main au panneau : B maintenu quitte la salle du jeu affiche.
         m.Ouvrir();
+        m.Gauche();
+        Assert.Equal(M.Foyer.Panneau, m.Etat);
         Assert.Equal(M.Effet.QuitterLaGameroom, m.AnnulerMaintenu());
         Assert.Equal(M.Foyer.Ferme, m.Etat);
         Assert.Equal(M.Effet.Rien, m.AnnulerMaintenu());
+
+        // Panneau affiche SANS la main (ES la garde, ou une fenetre l'a reprise) : B maintenu quitte toute la selection (04/12).
+        m.Ouvrir();
+        Assert.Equal(M.Foyer.MenuEs, m.Etat);
+        Assert.Equal(M.Effet.QuitterTouteLaSelection, m.AnnulerMaintenu());
+        Assert.Equal(M.Foyer.Ferme, m.Etat);
+        m.Ouvrir();
+        m.Gauche();
+        Assert.True(m.RendreLaMain());
+        Assert.Equal(M.Effet.QuitterTouteLaSelection, m.AnnulerMaintenu());
     }
 
     [Fact]

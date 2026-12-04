@@ -163,6 +163,14 @@ public sealed partial class LeaderboardOverlayService : IDisposable
     /// <summary>Un glyphe d'ES et son mot, deja traduit : une consigne d'aide ou une action.</summary>
     public sealed record Aide(string Glyphe, string Mot);
 
+    /// <summary>
+    /// LA BARRE D'AIDE NE DEBORDE JAMAIS (04/12) : le facteur (1 = rien a changer, jamais plus) qui fait tenir une largeur
+    /// <paramref name="total"/> dans <paramref name="place"/>. Tout (police, glyphes, espaces) est proportionnel a la taille, donc le
+    /// rapport suffit ; <paramref name="plancher"/> garde un texte lisible. Pur.
+    /// </summary>
+    internal static float FacteurPourTenir(float total, float place, float plancher = 0.55f)
+        => total <= 0f || place <= 0f || total <= place ? 1f : Math.Max(plancher, place / total);
+
     /// <summary>Ce que le panneau montre. Remplace en bloc : jamais d'etat a moitie mis a jour.</summary>
     public sealed record Contenu(
         string Jeu,
@@ -1959,6 +1967,30 @@ public sealed partial class LeaderboardOverlayService : IDisposable
             var x = _largeurEcran * 0.012f;
             var couleur = Teinte(s.FooterColor);
             var couleurIcone = Teinte(s.HelpIconColor);   // la barre d'aide d'ES colore ses pictogrammes a part
+
+            // Jamais plus large que l'ecran : on mesure, et si la ligne deborde on reduit police, glyphes et espaces d'un meme facteur.
+            var place = Width - 2f * x;
+            float Total(float t, Font f)
+            {
+                var somme = 0f;
+                foreach (var aide in c.Aides)
+                {
+                    var i = _service._glyphes?.Glyphe(aide.Glyphe, (int) (t * 1.2f), couleurIcone);
+                    somme += (i is null ? 0f : i.Width + t * 0.35f)
+                        + g.MeasureString(aide.Mot.ToUpperInvariant(), f, PointF.Empty, StringFormat.GenericTypographic).Width + t * 1.2f;
+                }
+                return somme - (c.Aides.Count > 0 ? t * 1.2f : 0f);
+            }
+            var facteur = FacteurPourTenir(Total(taille, police), place);
+            Font? reduite = null;
+            if (facteur < 1f)
+            {
+                reduite = new Font(police.FontFamily, police.Size * facteur, police.Style, police.Unit);
+                police = reduite;
+                taille *= facteur;
+                hauteur = taille * 1.5f;
+            }
+
             using var encre = new SolidBrush(couleur);
             using var centre = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center };
             foreach (var aide in c.Aides)
@@ -1973,6 +2005,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
                 g.DrawString(mot, police, encre, new RectangleF(x, y, Width, hauteur), centre);
                 x += g.MeasureString(mot, police, PointF.Empty, StringFormat.GenericTypographic).Width + taille * 1.2f;
             }
+            reduite?.Dispose();
 
             // LE JOUEUR DE CETTE BORNE, au bout de la ligne d'aide.
             //

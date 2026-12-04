@@ -498,6 +498,20 @@ public sealed partial class LeaderboardOverlayService
             float Mesure(string mot) => g.MeasureString(mot, police, PointF.Empty, StringFormat.GenericTypographic).Width;
             var total = morceaux.Sum(m => (m.Icone is null ? 0f : m.Icone.Width + taille * 0.35f) + Mesure(m.Mot))
                 + Math.Max(0, morceaux.Count - 1) * taille * 1.2f;
+            // Jamais plus large que l'ecran (04/12) : sinon police, glyphes et espaces reduits d'un meme facteur.
+            var facteur = FacteurPourTenir(total, Width - 2f * _largeurEcran * 0.012f);
+            Font? reduite = null;
+            if (facteur < 1f)
+            {
+                reduite = new Font(police.FontFamily, police.Size * facteur, police.Style, police.Unit);
+                police = reduite;
+                taille *= facteur;
+                hauteur = taille * 1.5f;
+                morceaux = aides.Select(a => (Icone: _service._glyphes?.Glyphe(a.Glyphe, (int)(taille * 1.2f), couleurIcone), Mot: a.Mot.ToUpperInvariant())).ToList();
+                total = morceaux.Sum(m => (m.Icone is null ? 0f : m.Icone.Width + taille * 0.35f) + Mesure(m.Mot))
+                    + Math.Max(0, morceaux.Count - 1) * taille * 1.2f;
+            }
+
             var x = (Width - total) / 2f;
             using var encre = new SolidBrush(Teinte(s.FooterColor));
             using var centre = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center };
@@ -512,6 +526,8 @@ public sealed partial class LeaderboardOverlayService
                 g.DrawString(mot, police, encre, new RectangleF(x, y, Width, hauteur), centre);
                 x += Mesure(mot) + taille * 1.2f;
             }
+
+            reduite?.Dispose();
         }
 
         /// <summary>

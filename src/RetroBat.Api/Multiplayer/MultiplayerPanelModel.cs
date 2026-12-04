@@ -55,6 +55,8 @@ public sealed class MultiplayerPanelModel
         ChargerLOnglet,
         AgirSurLaLigne,
         QuitterLaGameroom,
+        /// <summary>B maintenu panneau affiche SANS la main (04/12) : toutes les salles de la selection en attente.</summary>
+        QuitterTouteLaSelection,
     }
 
     private int _onglet = Onglets.Count - 1;
@@ -244,7 +246,10 @@ public sealed class MultiplayerPanelModel
         return true;
     }
 
-    /// <summary>B maintenu : le joueur quitte la gameroom, et le panneau se ferme.</summary>
+    /// <summary>
+    /// B maintenu : avec la main au panneau, le joueur quitte la gameroom du jeu affiche ; sans la main (panneau seulement
+    /// affiche, ES la garde), il quitte TOUTES les salles de la selection en attente (decision du user du 04/12). Le panneau se ferme.
+    /// </summary>
     public Effet AnnulerMaintenu()
     {
         if (Etat == Foyer.Ferme)
@@ -252,7 +257,8 @@ public sealed class MultiplayerPanelModel
             return Effet.Rien;
         }
 
+        var sansLaMain = Etat == Foyer.MenuEs;
         Fermer();
-        return Effet.QuitterLaGameroom;
+        return sansLaMain ? Effet.QuitterTouteLaSelection : Effet.QuitterLaGameroom;
     }
 }
