@@ -120,10 +120,13 @@ public sealed partial class MultiplayerPanelService
     {
         if (UniversDuJeu(jeu) is not { } univers || _services?.GetService(typeof(IHavreSite)) is not IHavreSite site)
         {
+            _journal?.LogInformation("HEROS : chargement impossible pour {Jeu} (univers ou service du site absent)", jeu.Game.Id);
             return;
         }
 
         var reponse = await site.ListerAsync(univers, CancellationToken.None).ConfigureAwait(false);
+        _journal?.LogInformation("HEROS : liste de {Univers} {Etat}", univers,
+            reponse.Ok ? (reponse.Valeur?.Count ?? 0) + " heros recus" : "refusee (" + (reponse.Raison ?? "?") + ")");
         lock (_verrou)
         {
             _heros = new HerosLus(jeu.Game.Id, reponse.Ok ? reponse.Valeur : null);

@@ -816,4 +816,25 @@ public sealed class HavreTests : IDisposable
         // l'invite qui marche sur le portail attend son chef
         Assert.Equal(SuiteDuPortail.Attendre, HavrePur.DecisionDuPortail(p, 0, estChef: false, dansUnGroupe: true, presents: 2));
     }
+
+    [Fact]
+    public void La_liste_des_heros_passe_au_dessin_meme_sans_ligne_de_joueur_ni_consigne()
+    {
+        // Defaut du 05/12 (essai du havre) : l'onglet HEROES porte ses lignes dans ListeDAventures avec Lignes vide et Consigne vide ;
+        // le dessin les ignorait (centre vide). Le rendu avec un heros doit differer du rendu sans rien.
+        string Lire(IReadOnlyList<LeaderboardOverlayService.LigneDeDefi>? liste)
+        {
+            var style = EsMenuStyle.Lire(null);
+            var contenu = new LeaderboardOverlayService.ContenuMultiplayer(["INVITE", "NEW ADVENTURE", "MY ADVENTURES", "HEROES"], 3, true, string.Empty,
+                "YOUR HEROES: A ENTERS THE HAVEN", string.Empty, null, [], 0, string.Empty, string.Empty, [new("dpad_leftright", "TAB")],
+                Logo: AdventureCollection.Logo, Disposition: LeaderboardOverlayService.DispositionDesJoueurs.Liste, Consigne: string.Empty,
+                ListeDAventures: liste, ColonnesDeLaListe: ["CLASS", "LEVEL"]);
+            var png = LeaderboardOverlayService.ApercuMultiplayer(style, contenu, "", "", "", Microsoft.Extensions.Logging.Abstractions.NullLogger<LeaderboardOverlayService>.Instance);
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(png));
+        }
+
+        var vide = Lire(null);
+        var avecUnHeros = Lire([new LeaderboardOverlayService.LigneDeDefi("Ulfmar", "WARRIOR", "LV 1")]);
+        Assert.NotEqual(vide, avecUnHeros);
+    }
 }

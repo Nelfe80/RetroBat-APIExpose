@@ -257,7 +257,9 @@ public sealed partial class LeaderboardOverlayService
                 basDesJoueurs = DessinerLaSelection(g, selection, c.SelectionCourante, s, policePetite, tailleTexte, taillePetite, marge, basDeLAide);
             }
 
-            if (c.Lignes.Count == 0 && c.Consigne.Length > 0)
+            // 05/12 : la liste des heros (et des aventures) voyage dans ListeDAventures avec Lignes vide : elle prime sur la consigne et le message.
+            var uneListeALAfficher = c.ListeDAventures is { Count: > 0 };
+            if (c.Lignes.Count == 0 && !uneListeALAfficher && c.Consigne.Length > 0)
             {
                 // LA CONSIGNE AU CENTRE (04/12) : l'onglet CREATE d'un joueur sans aventure dit en GROS ce qu'il faut faire (A maintenu).
                 using var grande = new Font(policeTexte.FontFamily, policeTexte.Size * 2.1f, FontStyle.Bold, policeTexte.Unit);
@@ -265,7 +267,7 @@ public sealed partial class LeaderboardOverlayService
                 using var milieu = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.Word };
                 g.DrawString(c.Consigne.ToUpperInvariant(), grande, encre, new RectangleF(marge * 2f, y, Width - 4 * marge, Math.Max(tailleTexte * 3f, basDesJoueurs - y)), milieu);
             }
-            else if (c.Lignes.Count == 0)
+            else if (c.Lignes.Count == 0 && !uneListeALAfficher)
             {
                 using var encre = new SolidBrush(Teinte(s.TextColor));
                 using var gauche = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center };
