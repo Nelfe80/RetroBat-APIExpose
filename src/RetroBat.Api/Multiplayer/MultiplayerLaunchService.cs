@@ -261,6 +261,11 @@ public sealed class MultiplayerLaunchService : IHostedService
                 return;
             }
 
+            // LES HEROS PERSONNELS (Diablo en Adventure) : poses pour le coeur avant le lancement ; lignes de plus pour player.ini.
+            var lignesDesHeros = Aventure is { } herosHote && herosHote.EstUneAventure(room)
+                ? await herosHote.PreparerLesHerosAsync(room, jeu, CancellationToken.None).ConfigureAwait(false)
+                : string.Empty;
+
             // Un jeu qui numerote ses joueurs dans l'ordre du netplay (l'hote d'abord) : ses places remises dans celles de la
             // plateforme, pour toute la partie (MultiplayerOrdreNetplay).
             jeu = MultiplayerOrdreNetplay.PourLaRoom(jeu, room);
@@ -275,7 +280,7 @@ public sealed class MultiplayerLaunchService : IHostedService
             {
                 MultiplayerSpectateur.Prevoir();
             }
-            var partie = Lancer(room, jeu, MultiplayerLaunchPlan.ArgumentsHote(pseudo, motJoueur, motSpectateur, relais), progression);
+            var partie = Lancer(room, jeu, MultiplayerLaunchPlan.ArgumentsHote(pseudo, motJoueur, motSpectateur, relais), progression, lignesDesHeros);
             if (partie is null)
             {
                 MultiplayerSpectateur.Arreter();
@@ -1062,10 +1067,15 @@ public sealed class MultiplayerLaunchService : IHostedService
                 await aventureInvite.PreparerInviteAsync(room, jeu, CancellationToken.None).ConfigureAwait(false);
             }
 
+            // LES HEROS PERSONNELS de l'invite (Diablo en Adventure) : poses pour son coeur, comme chez l'hote.
+            var lignesDesHerosInvite = Aventure is { } herosInvite && herosInvite.EstUneAventure(room)
+                ? await herosInvite.PreparerLesHerosAsync(room, jeu, CancellationToken.None).ConfigureAwait(false)
+                : string.Empty;
+
             // La borne invitee joue la partie de l'hote : le rapporteur ne soumettra pas le score du P1 sous son nom.
             NetplayGuestService.NoterInviteMultiplayer(room.Launch.Seat);
             var pseudo = MultiplayerLaunchPlan.Pseudo(MonPseudo(room), Hex(2));
-            var partie = Lancer(room, jeu, MultiplayerLaunchPlan.ArgumentsInvite(pseudo, session), progression);
+            var partie = Lancer(room, jeu, MultiplayerLaunchPlan.ArgumentsInvite(pseudo, session), progression, lignesDesHerosInvite);
             if (partie is null)
             {
                 NetplayGuestService.OublierInviteMultiplayer();
@@ -1271,7 +1281,7 @@ public sealed class MultiplayerLaunchService : IHostedService
     }
 
     /// <summary>Pose les reglages, lance, et annonce la partie quand l'emulateur est la.</summary>
-    private Partie? Lancer(MultiplayerRoom room, MultiplayerInstalledGame jeu, IReadOnlyList<string> netplay, ProgressionDuLancement? progression = null)
+    private Partie? Lancer(MultiplayerRoom room, MultiplayerInstalledGame jeu, IReadOnlyList<string> netplay, ProgressionDuLancement? progression = null, string? lignesDuJoueur = null)
     {
         var lancement = room.Launch!;
         var systeme = MultiplayerCollectionSyncService.SystemeDuLancement(jeu.Game.System,
@@ -1314,7 +1324,7 @@ public sealed class MultiplayerLaunchService : IHostedService
             reglagesDuLanceur ??= MultiplayerIdentiteDuJoueur.ReglagesDuLanceur(jeu.Game);
             if (reglagesDuLanceur is not null && reglagesDuLanceur.TryGetValue("retroarch.savefile_directory", out var dossierDesSauvegardes))
             {
-                var ecrit = MultiplayerIdentiteDuJoueur.Poser(jeu.Game, room, dossierDesSauvegardes);
+                var ecrit = MultiplayerIdentiteDuJoueur.Poser(jeu.Game, room, dossierDesSauvegardes, lignesDuJoueur);
                 _journal.LogInformation("MULTIPLAYER : {Jeu}, identite du joueur {Etat} ({Room})", jeu.Game.Id, ecrit is null ? "NON ecrite (le coeur prendra le nom d'utilisateur de RetroArch)" : "ecrite", room.Room);
             }
         }

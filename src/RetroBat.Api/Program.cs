@@ -530,9 +530,14 @@ builder.Services.AddSingleton<RetroBat.Api.Adventure.IAdventureSite>(sp =>
 // LE HAVRE ET LES HEROS PERSONNELS (05/12, Diablo) : client des routes agent/heroes/* et agent/haven/poll, lanceur du jeu en mode havre, service du havre.
 builder.Services.AddSingleton<RetroBat.Api.Adventure.Havre.IHavreSite>(sp => ActivatorUtilities.CreateInstance<RetroBat.Api.Adventure.Havre.HavreSiteClient>(sp));
 builder.Services.AddSingleton<RetroBat.Api.Adventure.Havre.IHavreLanceur, RetroBat.Api.Adventure.Havre.HavreLanceur>();
+// Les departs du havre en aventure (heros du havre, etage du portail) : notes par le havre, pris par la preparation des heros de l'aventure.
+builder.Services.AddSingleton<RetroBat.Api.Adventure.Havre.DepartsDuHavre>();
 builder.Services.AddSingleton<RetroBat.Api.Adventure.Havre.HavreService>(sp => new RetroBat.Api.Adventure.Havre.HavreService(
     sp.GetRequiredService<RetroBat.Api.Adventure.Havre.IHavreSite>(), sp.GetRequiredService<RetroBat.Api.Adventure.Havre.IHavreLanceur>(),
-    RetroBat.Domain.Paths.RetroBatPaths.PluginRoot, sp.GetService<ILogger<RetroBat.Api.Adventure.Havre.HavreService>>()));
+    RetroBat.Domain.Paths.RetroBatPaths.PluginRoot, sp.GetService<ILogger<RetroBat.Api.Adventure.Havre.HavreService>>())
+{
+    Departs = sp.GetRequiredService<RetroBat.Api.Adventure.Havre.DepartsDuHavre>(),
+});
 // Le STOCKAGE LOCAL ET PARTAGE (v2.1, lot C) : inventaire des copies, relais, barriere de preparation, rotation, demandes d'envoi a l'absent.
 builder.Services.AddSingleton<RetroBat.Api.Adventure.AdventureStockageService>(sp => new RetroBat.Api.Adventure.AdventureStockageService(
     sp.GetRequiredService<RetroBat.Api.Adventure.IAdventureSite>(), sp.GetRequiredService<RetroBat.Api.Adventure.AdventureStockage>(),
@@ -545,7 +550,10 @@ builder.Services.AddSingleton<RetroBat.Api.Adventure.AdventureSeanceService>(sp 
     catalogue: sp.GetRequiredService<RetroBat.Api.Adventure.AdventureCatalogueStore>(),
     langueDeLaBorne: () => sp.GetService<RetroBat.Api.Infrastructure.CabinetLocale>()?.LangueDesJeux)
 {
-    Heros = new RetroBat.Api.Adventure.Havre.HerosDeSeance(sp.GetRequiredService<RetroBat.Api.Adventure.Havre.IHavreSite>(), sp.GetService<ILogger<RetroBat.Api.Adventure.Havre.HerosDeSeance>>()),
+    Heros = new RetroBat.Api.Adventure.Havre.HerosDeSeance(sp.GetRequiredService<RetroBat.Api.Adventure.Havre.IHavreSite>(), sp.GetService<ILogger<RetroBat.Api.Adventure.Havre.HerosDeSeance>>())
+    {
+        Departs = sp.GetRequiredService<RetroBat.Api.Adventure.Havre.DepartsDuHavre>(),
+    },
 });
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RetroBat.Api.Adventure.AdventureSeanceService>());
 // Les gamerooms du joueur : le client de la plateforme et le sondage qui les tient a jour.

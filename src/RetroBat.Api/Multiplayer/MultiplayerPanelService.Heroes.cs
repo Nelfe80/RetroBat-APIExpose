@@ -324,10 +324,12 @@ public sealed partial class MultiplayerPanelService
             && etat.Rooms.Any(r => r.AdventureId is not null && r.Game == jeu && r.State is "countdown" or "launching" or "playing"))
         {
             _journal?.LogInformation("HAVRE : l'aventure du groupe part, le havre se ferme");
+            // Le membre part avec le heros de son havre (l'etage du portail est celui du chef : son coeur le donne a l'hote).
+            havre.NoterLeDepartEnAventure(0);
             _ = Task.Run(havre.QuitterAsync);
         }
     }
 
-    /// <summary>L'etage du portail franchi, a passer au coeur en <c>start_level</c> quand il saura le faire (note du CONTRAT) ; 0 : la ville.</summary>
+    /// <summary>L'etage du portail franchi par le chef (0 : la ville), note au depart (<see cref="HavreService.NoterLeDepartEnAventure"/>) puis passe au coeur en <c>start_level</c>.</summary>
     private int _niveauDeDepart;
 }

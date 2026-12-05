@@ -70,6 +70,12 @@ public interface IAdventureHote
 
     /// <summary>Le jeu de l'invite est ferme : inventaire, relais, rotation.</summary>
     Task TermineeInviteAsync(MultiplayerRoom room) => Task.CompletedTask;
+
+    /// <summary>
+    /// LES HEROS PERSONNELS (jeu a heros, Diablo ; hote ET invite, AVANT le lancement) : les heros du joueur poses pour le coeur, et les lignes a ajouter a
+    /// <c>player.ini</c> (<c>hero_class=</c>, <c>start_level=</c>). Vide : rien a ajouter (jeu sans heros, site muet, simulateur).
+    /// </summary>
+    Task<string> PreparerLesHerosAsync(MultiplayerRoom room, MultiplayerInstalledGame jeu, CancellationToken ct) => Task.FromResult(string.Empty);
 }
 
 /// <summary>
@@ -247,7 +253,7 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
         // UN JEU A SAUVEGARDE DE GROUPE PORTEE PAR LE COEUR (Diablo) : son propre chemin, le reste d'Adventure est inchange.
         if (specification.GroupSave is { } sauvegardeDeGroupe)
         {
-            return await PreparerLeGroupeAsync(room, id, joueurs, aventure, version, coeur, nomDeLaRom, dossier, sauvegardeDeGroupe, plan, local, ct).ConfigureAwait(false);
+            return await PreparerLeGroupeAsync(room, id, joueurs, aventure, version, coeur, nomDeLaRom, dossier, sauvegardeDeGroupe, plan, local, ct, jeu.Core?.Core).ConfigureAwait(false);
         }
 
         // La langue de l'aventure : celle que le site garde, sinon celle que cette borne a gardee a la premiere seance.
@@ -362,7 +368,7 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
     /// Faux : le fichier de la version n'a pas pu etre retrouve (la reprise ne repart pas d'une partie neuve en faisant croire qu'elle reprend).
     /// </summary>
     private async Task<bool> PreparerLeGroupeAsync(MultiplayerRoom room, string id, int joueurs, AdventureInfo aventure, AdventureVersion? version,
-        string? coeur, string nomDeLaRom, string dossier, AdventureGroupSave spec, AdventurePlan? plan, bool local, CancellationToken ct)
+        string? coeur, string nomDeLaRom, string dossier, AdventureGroupSave spec, AdventurePlan? plan, bool local, CancellationToken ct, string? nomDuCoeur = null)
     {
         var chemins = AdventureGroupe.Chemins(dossier, spec);
         if (chemins is null)
@@ -398,7 +404,9 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
         var decision = new DecisionDeReprise(ModeDeReprise.Groupe,
             octets is null ? "aucune version : partie neuve, le coeur cree le groupe" : $"version {version!.Seq} posee telle quelle : le coeur decide (monde exact ou heros seuls)");
         var sauveur = new AdventureSauveur(_commandes(), _stockage, _file,
-            new AdventureSauvegarde(id, nomDeLaRom, string.Empty, joueurs, AdventureReprise.CoeurDuDepot(aventure.CoreSha256, coeur), version?.DurationS ?? 0, () => PlacesDe(room, plan), plan?.Chosen?.Seq ?? version?.Seq, room.Adventure?.Session,
+            // Le coeur relit lui-meme son fichier de groupe : toutes ses versions (meme nom) deposent sous l'empreinte de l'aventure (sinon 409 core_mismatch).
+            new AdventureSauvegarde(id, nomDeLaRom, string.Empty, joueurs,
+                AdventureReprise.CoeurDuDepot(aventure.CoreSha256, coeur, AdventureReprise.FamilleParLeNom(spec.Kind, aventure.Core, nomDuCoeur)), version?.DurationS ?? 0, () => PlacesDe(room, plan), plan?.Chosen?.Seq ?? version?.Seq, room.Adventure?.Session,
                 plan?.Chosen?.Version ?? version?.Id, local),
             _maintenant);
         // LE ROSTER (nelfeplay.6, v2.1 §V3.3) : chez l'hote, les places occupees (et le heros repris) et les places absentes ; le coeur y lit le nombre de joueurs.
@@ -1030,10 +1038,44 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
     }
 
 
-    /// <summary>Le heros joue devient celui du joueur (naissance) ou sa version suivante, pour un jeu qui porte un univers de heros. Jamais bloquant.</summary>
-    internal async Task DeposerLeHerosAsync(MultiplayerRoom room, Seance seance)
+    /// <summary>L'univers de heros du jeu de la salle (catalogue Adventure, <c>"heroes": {"universe"}</c>), ou null : jeu sans heros personnels.</summary>
+    private string? UniversDesHeros(MultiplayerRoom room)
+        => _catalogue?.Entrees(out _).FirstOrDefault(e => e.Jeu.Id == room.Game)?.Jeu.Heroes?.Universe is { Length: > 0 } univers ? univers : null;
+
+    /// <summary>
+    /// LES HEROS PERSONNELS AU DEPART (05/12, « etage et heros ») : chaque heros du joueur que personne d'autre ne tient est verrouille et pose pour le coeur ; un
+    /// depart DEPUIS LE HAVRE impose le heros du havre (<c>hero_class=</c>) et, pour une partie neuve, l'etage du portail (<c>start_level=</c>). Jamais bloquant.
+    /// </summary>
+    public async Task<string> PreparerLesHerosAsync(MultiplayerRoom room, MultiplayerInstalledGame jeu, CancellationToken ct)
     {
-        if (Heros is not { } heros || _catalogue?.Entrees(out _).FirstOrDefault(e => e.Jeu.Id == room.Game)?.Jeu.Heroes?.Universe is not { Length: > 0 } univers)
+        if (Heros is not { } heros || !EstUneAventure(room) || room.AdventureId is not { } id || !AdventureStockage.NomSur(id) || UniversDesHeros(room) is not { } univers)
+        {
+            return string.Empty;
+        }
+
+        var depart = heros.Departs.Prendre(room.Game, _maintenant());
+        try
+        {
+            using var limite = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limite.CancelAfter(TimeSpan.FromSeconds(30));
+            return await heros.PreparerAsync(room.Room, univers, _stockage.DossierDesSauvegardes(id), depart?.Classe, depart?.Niveau ?? 0, limite.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException)
+        {
+            _journal?.LogDebug(ex, "ADVENTURE : heros personnels non poses");
+            return HerosDAventureLignes(depart);
+        }
+    }
+
+    private static string HerosDAventureLignes(Havre.DepartDuHavre? depart) => Havre.HerosDAventurePur.Lignes(null, depart?.Niveau ?? 0);
+
+    /// <summary>Le heros joue devient celui du joueur (naissance) ou sa version suivante, pour un jeu qui porte un univers de heros. Jamais bloquant.</summary>
+    internal Task DeposerLeHerosAsync(MultiplayerRoom room, Seance seance) => TerminerLesHerosAsync(room, seance.DossierDesSauvegardes, seance.Aventure.Id);
+
+    /// <summary>La fin des heros d'une seance, hote ou invite (avec ou sans copie locale de l'aventure). Jamais bloquant.</summary>
+    internal async Task TerminerLesHerosAsync(MultiplayerRoom room, string dossierDesSauvegardes, string? aventure)
+    {
+        if (Heros is not { } heros || UniversDesHeros(room) is not { } univers)
         {
             return;
         }
@@ -1041,8 +1083,8 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
         try
         {
             using var limite = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            var suite = await heros.FinDeSeanceAsync(univers, seance.DossierDesSauvegardes, room.Players.FirstOrDefault(j => j.You)?.Handle, seance.Aventure.Id, limite.Token).ConfigureAwait(false);
-            _journal?.LogInformation("ADVENTURE : heros de la seance de {Aventure} : {Suite}", seance.Aventure.Id, suite);
+            var suite = await heros.FinDeSeanceAsync(room.Room, univers, dossierDesSauvegardes, room.Players.FirstOrDefault(j => j.You)?.Handle, aventure, limite.Token).ConfigureAwait(false);
+            _journal?.LogInformation("ADVENTURE : heros de la seance de {Aventure} : {Suite}", aventure, suite);
         }
         catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException)
         {

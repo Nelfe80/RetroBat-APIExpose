@@ -1,24 +1,52 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 
 namespace RetroBat.Api.Adventure.Havre;
 
 /// <summary>
-/// LE HEROS NAIT D'UNE AVENTURE (Heroes v0.2, decision 10 ; CONTRAT.md) : a la fin d'une seance d'Adventure d'un jeu a heros, le heros que le joueur vient de
-/// jouer devient son heros personnel s'il n'en a pas de cette classe (<c>birth</c>), sinon une version de plus (<c>release</c>, sous verrou). L'API lit la
-/// liste des heros de <c>group.npa</c> (<see cref="GroupeDesHeros"/>) : l'entree dont le joueur est le proprietaire, JAMAIS celle d'un absent qu'il a reprise.
-/// Les octets sont l'archive native du heros, la meme que <c>hero.in</c>. Sans <c>group.npa</c> lisible, rien ne se passe. Jamais bloquant pour la fin de la seance.
-/// L'INSTALLATION du heros personnel en DEBUT de seance n'est PAS faite : elle reecrirait <c>group.npa</c> (heros d'une place du plan de groupe) sans que le coeur
-/// l'offre (CONTRAT.md, « si le coeur le permet sans risque »).
+/// LE HEROS PERSONNEL EN AVENTURE (Heroes v0.2, decisions 3, 4, 10 ; CONTRAT.md, ajout « etage et heros » du 05/12).
+/// <para>DEPART (<see cref="PreparerAsync"/>, chaque borne, hote comme invite) : chaque heros personnel du joueur que le site donne et qu'aucune autre borne ne
+/// tient est VERROUILLE, recupere (empreinte verifiee) et pose en <c>adventure\heroes\&lt;classe&gt;.in</c> ; le coeur (nelfeplay heros) installe celui de la
+/// classe que le joueur joue (celle de son heros dans l'aventure, celle choisie en jeu pour un nouveau venu, ou <c>hero_class=</c> pour le heros du havre). Il dit
+/// lequel dans <c>heroes\installed.json</c> : la borne rend aussitot les autres verrous et bat celui du heros joue toutes les 60 s.</para>
+/// <para>FIN (<see cref="FinDeSeanceAsync"/>) : le heros joue EST le heros personnel (<c>personal</c>, ou <c>same</c> quand le monde exact a ete garde) : sa
+/// version suivante est le <c>hero.out</c> que le coeur a ecrit a la derniere sauvegarde de groupe de CETTE seance (sans sauvegarde, rien n'est depose : jamais de
+/// retour en arriere). Sinon, la regle d'avant (lecture de <c>group.npa</c>) : naissance du premier heros de sa classe, ou version de plus seulement si le heros de
+/// l'aventure est strictement plus avance. Jamais bloquant pour la seance.</para>
 /// </summary>
 public sealed class HerosDeSeance
 {
     private readonly IHavreSite _site;
     private readonly ILogger? _journal;
+    private readonly Func<DateTime> _maintenant;
+    private readonly TimeSpan _periode;
+    private readonly ConcurrentDictionary<string, Preparation> _preparations = new(StringComparer.Ordinal);
 
-    public HerosDeSeance(IHavreSite site, ILogger<HerosDeSeance>? journal = null)
+    public HerosDeSeance(IHavreSite site, ILogger<HerosDeSeance>? journal = null) : this(site, journal, null, null)
+    {
+    }
+
+    internal HerosDeSeance(IHavreSite site, ILogger? journal, Func<DateTime>? maintenant, TimeSpan? periode)
     {
         _site = site;
         _journal = journal;
+        _maintenant = maintenant ?? (() => DateTime.UtcNow);
+        _periode = periode ?? TimeSpan.FromSeconds(5);
+    }
+
+    /// <summary>Les departs du havre en attente (classe du heros du havre, etage du portail) ; partages avec le service du havre.</summary>
+    public DepartsDuHavre Departs { get; init; } = new();
+
+    /// <summary>Un heros personnel verrouille par cette borne pour la seance, et l'empreinte du fichier pose.</summary>
+    internal sealed record HeroPret(HeroDuJoueur Hero, string Jeton, long Generation, string Sha256);
+
+    private sealed class Preparation
+    {
+        public required string DossierDuCoeur { get; init; }
+        public required List<HeroPret> Prets { get; init; }
+        public required CancellationTokenSource Arret { get; init; }
+        public HeroInstalle? Installe { get; set; }
+        public readonly object Verrou = new();
     }
 
     /// <summary>Le dossier ou le coeur range <c>hero.out</c> en aventure : sous le dossier de sauvegardes de la seance. Pur.</summary>
@@ -27,11 +55,304 @@ public sealed class HerosDeSeance
     /// <summary>Le fichier de groupe du coeur, sous le dossier de sauvegardes de la seance. Pur.</summary>
     public static string GroupeDuCoeur(string dossierDeSauvegardes, string univers) => Path.Combine(DossierDuCoeur(dossierDeSauvegardes, univers), "group.npa");
 
+    /// <summary>Le dossier des heros personnels poses pour le coeur (<c>adventure\heroes\</c>). Pur.</summary>
+    public static string DossierDesHeros(string dossierDeSauvegardes, string univers) => Path.Combine(DossierDuCoeur(dossierDeSauvegardes, univers), "heroes");
+
     /// <summary>Pur : le heros d'une aventure devient une version du heros personnel seulement s'il est strictement plus avance (niveau).</summary>
     public static bool MeritUneVersion(int niveauDeLAventure, int niveauDuSite) => niveauDeLAventure > niveauDuSite;
 
-    /// <summary>Rend ce qui s'est passe (<c>birth</c>, <c>release</c>, <c>none</c>, ou la raison d'un refus), pour le journal.</summary>
-    public async Task<string> FinDeSeanceAsync(string univers, string dossierDeSauvegardes, string? poignee, string? seance, CancellationToken ct)
+    /// <summary>Le heros installe par le coeur pour cette seance, s'il l'a deja dit (journal, tests).</summary>
+    internal HeroInstalle? InstalleDe(string cle) => _preparations.TryGetValue(cle, out var p) ? p.Installe : null;
+
+    /// <summary>Les heros encore verrouilles par cette borne pour cette seance (tests).</summary>
+    internal IReadOnlyList<HeroPret> PretsDe(string cle)
+    {
+        if (!_preparations.TryGetValue(cle, out var p))
+        {
+            return [];
+        }
+
+        lock (p.Verrou)
+        {
+            return p.Prets.ToList();
+        }
+    }
+
+    /// <summary>
+    /// Pose les heros personnels du joueur pour le coeur et rend les lignes a ajouter a <c>player.ini</c> (<c>hero_class=</c>, <c>start_level=</c>). Site muet :
+    /// aucun heros pose, le coeur joue comme avant. <paramref name="cle"/> = la salle (une preparation par seance).
+    /// </summary>
+    public async Task<string> PreparerAsync(string cle, string univers, string dossierDeSauvegardes, string? classeVoulue, int etage, CancellationToken ct)
+    {
+        await AbandonnerAsync(cle).ConfigureAwait(false);
+        var coeur = DossierDuCoeur(dossierDeSauvegardes, univers);
+        var dossier = DossierDesHeros(dossierDeSauvegardes, univers);
+        // Rien d'une seance d'avant : ni heros pose, ni ce que le coeur a dit ou exporte (la fin ne deposerait pas un vieux heros).
+        try
+        {
+            if (Directory.Exists(dossier))
+            {
+                foreach (var vieux in Directory.EnumerateFiles(dossier))
+                {
+                    File.Delete(vieux);
+                }
+            }
+
+            foreach (var vieux in new[] { "hero.out", "hero.json" })
+            {
+                var chemin = Path.Combine(coeur, vieux);
+                if (File.Exists(chemin))
+                {
+                    File.Delete(chemin);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _journal?.LogWarning(ex, "HEROS : dossier des heros de l'aventure non nettoye, aucun heros pose");
+            return HerosDAventurePur.Lignes(null, etage);
+        }
+
+        var prets = new List<HeroPret>();
+        var liste = await _site.ListerAsync(univers, ct).ConfigureAwait(false);
+        if (liste.Ok && liste.Valeur is { } mesHeros)
+        {
+            foreach (var hero in mesHeros.Where(h => !h.Verrouille && HerosDAventurePur.FichierDeLaClasse(h.Classe) is not null)
+                         .GroupBy(h => h.Classe.ToLowerInvariant()).Select(g => g.First()))
+            {
+                if (await PoserUnHerosAsync(hero, dossier, ct).ConfigureAwait(false) is { } pret)
+                {
+                    prets.Add(pret);
+                }
+            }
+        }
+        else
+        {
+            _journal?.LogInformation("HEROS : liste des heros indisponible ({Raison}), l'aventure part avec ses propres heros", liste.Raison);
+        }
+
+        var classe = HavrePur.ClasseConnue(classeVoulue) is { } voulue && prets.Any(p => string.Equals(p.Hero.Classe, voulue, StringComparison.OrdinalIgnoreCase)) ? voulue : null;
+        var preparation = new Preparation { DossierDuCoeur = coeur, Prets = prets, Arret = new CancellationTokenSource() };
+        _preparations[cle] = preparation;
+        if (prets.Count > 0)
+        {
+            _ = Task.Run(() => SuivreAsync(preparation, preparation.Arret.Token));
+        }
+
+        _journal?.LogInformation("HEROS : {Nombre} heros personnel(s) pose(s) pour l'aventure ({Classes}){Voulue}{Etage}", prets.Count,
+            string.Join(", ", prets.Select(p => p.Hero.Classe + " " + p.Hero.Nom)), classe is null ? string.Empty : ", heros du havre : " + classe,
+            HerosDAventurePur.EtagesDeDepart.Contains(etage) ? ", depart a l'etage " + etage : string.Empty);
+        return HerosDAventurePur.Lignes(classe, etage);
+    }
+
+    private async Task<HeroPret?> PoserUnHerosAsync(HeroDuJoueur hero, string dossier, CancellationToken ct)
+    {
+        var pris = await _site.VerrouillerAsync(hero.Id, ct).ConfigureAwait(false);
+        if (!pris.Ok || pris.Valeur is null)
+        {
+            _journal?.LogInformation("HEROS : heros {Heros} non verrouille ({Raison}), il ne part pas", hero.Nom, pris.Raison);
+            return null;
+        }
+
+        var recu = await _site.RecupererAsync(hero.Id, ct).ConfigureAwait(false);
+        if (!recu.Ok || recu.Valeur is null || !string.Equals(HavrePur.Hex(recu.Valeur.Octets), recu.Valeur.Sha256, StringComparison.OrdinalIgnoreCase))
+        {
+            await _site.DeverrouillerAsync(hero.Id, pris.Valeur.Jeton, CancellationToken.None).ConfigureAwait(false);
+            _journal?.LogWarning("HEROS : heros {Heros} non recupere ({Raison})", hero.Nom, recu.Raison ?? "empreinte fausse");
+            return null;
+        }
+
+        try
+        {
+            HavrePur.EcrireAtomique(Path.Combine(dossier, HerosDAventurePur.FichierDeLaClasse(hero.Classe)!), recu.Valeur.Octets);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await _site.DeverrouillerAsync(hero.Id, pris.Valeur.Jeton, CancellationToken.None).ConfigureAwait(false);
+            _journal?.LogWarning(ex, "HEROS : heros {Heros} non pose", hero.Nom);
+            return null;
+        }
+
+        return new HeroPret(hero, pris.Valeur.Jeton, pris.Valeur.Generation, recu.Valeur.Sha256.ToLowerInvariant());
+    }
+
+    /// <summary>
+    /// Pendant la seance : des que le coeur a dit quel heros il a installe, les autres verrous sont rendus ; celui du heros joue est battu toutes les 60 s.
+    /// </summary>
+    private async Task SuivreAsync(Preparation p, CancellationToken ct)
+    {
+        var dernierBattement = _maintenant();
+        var limite = _maintenant() + TimeSpan.FromHours(12);
+        try
+        {
+            while (!ct.IsCancellationRequested && _maintenant() < limite)
+            {
+                await Task.Delay(_periode, ct).ConfigureAwait(false);
+                if (p.Installe is null && LireInstalle(p.DossierDuCoeur) is { } installe)
+                {
+                    p.Installe = installe;
+                    List<HeroPret> rendus;
+                    lock (p.Verrou)
+                    {
+                        rendus = p.Prets.Where(h => !HerosDAventurePur.AGarder(installe, h.Sha256)).ToList();
+                        p.Prets.RemoveAll(rendus.Contains);
+                    }
+
+                    _journal?.LogInformation("HEROS : le coeur joue {Nom} ({Classe}, niveau {Niveau}, source {Source}{Exact}) ; {Rendus} verrou(s) rendu(s)",
+                        installe.Nom, installe.Classe, installe.Niveau, installe.Source, installe.Exact ? ", monde exact" : string.Empty, rendus.Count);
+                    foreach (var h in rendus)
+                    {
+                        await _site.DeverrouillerAsync(h.Hero.Id, h.Jeton, CancellationToken.None).ConfigureAwait(false);
+                    }
+                }
+
+                if (_maintenant() - dernierBattement >= HavrePur.Battement)
+                {
+                    dernierBattement = _maintenant();
+                    List<HeroPret> tenus;
+                    lock (p.Verrou)
+                    {
+                        tenus = p.Prets.ToList();
+                    }
+
+                    foreach (var h in tenus)
+                    {
+                        var battu = await _site.BattreAsync(h.Hero.Id, h.Jeton, CancellationToken.None).ConfigureAwait(false);
+                        if (!battu.Ok && battu.Raison == "lock_lost")
+                        {
+                            _journal?.LogWarning("HEROS : verrou du heros {Heros} perdu pendant l'aventure, sa version ne sera pas deposee", h.Hero.Nom);
+                            lock (p.Verrou)
+                            {
+                                p.Prets.Remove(h);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private static HeroInstalle? LireInstalle(string dossierDuCoeur)
+    {
+        try
+        {
+            var chemin = Path.Combine(dossierDuCoeur, "heroes", "installed.json");
+            return File.Exists(chemin) ? HerosDAventurePur.LireInstalle(File.ReadAllText(chemin)) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Rend les verrous d'une preparation d'avant (seance qui n'a pas abouti).</summary>
+    private async Task AbandonnerAsync(string cle)
+    {
+        if (!_preparations.TryRemove(cle, out var p))
+        {
+            return;
+        }
+
+        p.Arret.Cancel();
+        List<HeroPret> tenus;
+        lock (p.Verrou)
+        {
+            tenus = p.Prets.ToList();
+            p.Prets.Clear();
+        }
+
+        foreach (var h in tenus)
+        {
+            await _site.DeverrouillerAsync(h.Hero.Id, h.Jeton, CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Rend ce qui s'est passe (<c>birth</c>, <c>release</c>, <c>personal</c>, <c>none</c>, ou la raison d'un refus), pour le journal.</summary>
+    public async Task<string> FinDeSeanceAsync(string cle, string univers, string dossierDeSauvegardes, string? poignee, string? seance, CancellationToken ct)
+    {
+        HeroPret? joue = null;
+        HeroInstalle? installe = null;
+        var tenus = new List<HeroPret>();
+        if (_preparations.TryRemove(cle, out var preparation))
+        {
+            preparation.Arret.Cancel();
+            installe = preparation.Installe ?? LireInstalle(preparation.DossierDuCoeur);
+            lock (preparation.Verrou)
+            {
+                tenus = preparation.Prets.ToList();
+                preparation.Prets.Clear();
+            }
+
+            joue = tenus.FirstOrDefault(h => HerosDAventurePur.AGarder(installe, h.Sha256));
+        }
+
+        // Les heros qui n'ont pas joue se rendent d'abord (la regle d'avant relit la liste et ne doit pas les voir tenus).
+        foreach (var h in tenus.Where(h => !ReferenceEquals(h, joue)))
+        {
+            await _site.DeverrouillerAsync(h.Hero.Id, h.Jeton, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        if (joue is not null)
+        {
+            return await DeposerLePersonnelAsync(joue, installe!, DossierDuCoeur(dossierDeSauvegardes, univers), seance, ct).ConfigureAwait(false);
+        }
+
+        return await DeposerLeHerosDuGroupeAsync(univers, dossierDeSauvegardes, poignee, seance, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Le heros personnel a joue : sa version suivante est le <c>hero.out</c> de la derniere sauvegarde de groupe de la seance (<c>hero.json</c> concordant, meme
+    /// classe). Sans sauvegarde dans la seance : aucune version, le verrou est rendu.
+    /// </summary>
+    private async Task<string> DeposerLePersonnelAsync(HeroPret joue, HeroInstalle installe, string dossierDuCoeur, string? seance, CancellationToken ct)
+    {
+        byte[]? octets = null;
+        HeroJson? meta = null;
+        try
+        {
+            var cheminMeta = Path.Combine(dossierDuCoeur, "hero.json");
+            var cheminOut = Path.Combine(dossierDuCoeur, "hero.out");
+            if (File.Exists(cheminMeta) && File.Exists(cheminOut))
+            {
+                meta = HavrePur.LireHeroJson(File.ReadAllText(cheminMeta));
+                octets = File.ReadAllBytes(cheminOut);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            octets = null;
+        }
+
+        if (octets is null || meta is null || !string.Equals(meta.Sha256, HavrePur.Hex(octets), StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(meta.Classe, joue.Hero.Classe, StringComparison.OrdinalIgnoreCase))
+        {
+            await _site.DeverrouillerAsync(joue.Hero.Id, joue.Jeton, CancellationToken.None).ConfigureAwait(false);
+            _journal?.LogInformation("HEROS : {Heros} a joue l'aventure sans sauvegarde de groupe lisible, aucune version (verrou rendu)", joue.Hero.Nom);
+            return "no_save";
+        }
+
+        if (string.Equals(HavrePur.Hex(octets), joue.Sha256, StringComparison.OrdinalIgnoreCase))
+        {
+            await _site.DeverrouillerAsync(joue.Hero.Id, joue.Jeton, CancellationToken.None).ConfigureAwait(false);
+            return "unchanged";
+        }
+
+        var depot = await _site.DeposerAsync(joue.Hero.Id, joue.Jeton, joue.Generation, octets, meta.Niveau, seance, ct).ConfigureAwait(false);
+        if (!depot.Ok)
+        {
+            await _site.DeverrouillerAsync(joue.Hero.Id, joue.Jeton, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        _journal?.LogInformation("HEROS : version {Seq} du heros personnel {Heros} apres l'aventure ({Source}, niveau {Niveau}) ({Statut})", depot.Valeur, joue.Hero.Nom,
+            installe.Source, meta.Niveau, depot.Ok ? "ok" : depot.Raison);
+        return depot.Ok ? "personal" : depot.Raison ?? "other";
+    }
+
+    /// <summary>La regle d'avant : le heros du joueur dans <c>group.npa</c> nait, ou devient une version s'il est strictement plus avance.</summary>
+    private async Task<string> DeposerLeHerosDuGroupeAsync(string univers, string dossierDeSauvegardes, string? poignee, string? seance, CancellationToken ct)
     {
         HerosDuGroupe? joue;
         try
@@ -69,8 +390,8 @@ public sealed class HerosDeSeance
                     return "locked";
                 }
 
-                // PRUDENCE : le heros personnel n'est pas installe au debut de la seance (le coeur ne le permet pas sans risque) : celui de l'aventure est un
-                // autre fil. Il ne remplace le heros personnel que s'il est allé plus loin ; jamais un retour en arriere (objets et or du havre perdus).
+                // Le heros personnel de cette classe n'a pas joue cette seance (pas pose : verrouille ailleurs, site muet, coeur d'avant) : celui de l'aventure est
+                // un autre fil. Il ne remplace le heros personnel que s'il est alle plus loin ; jamais un retour en arriere (objets et or du havre perdus).
                 if (!MeritUneVersion(joue.Niveau, existant.Niveau))
                 {
                     _journal?.LogInformation("HEROS : le heros {Heros} de l'aventure (niveau {Niveau}) n'est pas plus avance que celui du site (niveau {Site}), aucune version", existant.Nom, joue.Niveau, existant.Niveau);

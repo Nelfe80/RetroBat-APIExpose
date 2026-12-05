@@ -137,6 +137,12 @@ public sealed partial class AdventureSeanceService
     {
         if (!_seances.TryGetValue(room.Room, out var seance) || !seance.Invite)
         {
+            // Sans copie locale (stockage 1) l'invite a quand meme joue SON heros : sa version suivante (ou sa naissance) part d'ici.
+            if (EstUneAventure(room) && room.AdventureId is { } id && AdventureStockage.NomSur(id))
+            {
+                await TerminerLesHerosAsync(room, _stockage.DossierDesSauvegardes(id), id).ConfigureAwait(false);
+            }
+
             return;
         }
 

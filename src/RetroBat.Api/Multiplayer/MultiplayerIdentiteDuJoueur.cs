@@ -112,7 +112,7 @@ public static class MultiplayerIdentiteDuJoueur
     /// ecrit, ou null : fichier refuse par le catalogue ou disque en defaut. Un echec n'empeche pas la partie : le coeur retombe alors sur
     /// le nom d'utilisateur de RetroArch (le pseudo de la borne) et sur la place de la gameroom.
     /// </summary>
-    public static string? Poser(MultiplayerGame jeu, MultiplayerRoom room, string dossierDesSauvegardes)
+    public static string? Poser(MultiplayerGame jeu, MultiplayerRoom room, string dossierDesSauvegardes, string? lignesEnPlus = null)
     {
         var chemin = CheminSous(dossierDesSauvegardes, jeu.IdentityFile);
         if (chemin is null)
@@ -125,7 +125,8 @@ public static class MultiplayerIdentiteDuJoueur
         {
             Directory.CreateDirectory(Path.GetDirectoryName(chemin)!);
             var temporaire = chemin + ".nelfeplay-tmp";
-            File.WriteAllText(temporaire, Contenu(moi?.Handle, moi?.Pseudo, room.Adventure?.Plan), new UTF8Encoding(false));
+            // Les heros personnels (Diablo en Adventure) : hero_class= et start_level= viennent de la preparation des heros.
+            File.WriteAllText(temporaire, Contenu(moi?.Handle, moi?.Pseudo, room.Adventure?.Plan) + (lignesEnPlus ?? string.Empty), new UTF8Encoding(false));
             File.Move(temporaire, chemin, overwrite: true);
             return chemin;
         }

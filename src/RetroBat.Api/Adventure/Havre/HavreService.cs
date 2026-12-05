@@ -204,6 +204,25 @@ public sealed class HavreService
         }
     }
 
+    /// <summary>Les departs du havre en aventure (classe du heros, etage du portail), lus par la preparation de l'aventure qui suit (<see cref="HerosDeSeance"/>).</summary>
+    public DepartsDuHavre Departs { get; init; } = new();
+
+    /// <summary>
+    /// LE HAVRE SE FERME POUR UNE AVENTURE (portail du chef, decompte de la salle, A maintenu) : la classe du heros du havre et l'etage du portail (0 : la ville)
+    /// sont notes ; l'aventure qui suit part avec CE heros (<c>hero_class=</c>) et, pour une partie neuve, a cet etage (<c>start_level=</c>).
+    /// </summary>
+    public void NoterLeDepartEnAventure(int etage)
+    {
+        lock (_verrou)
+        {
+            if (_entree is { } entree)
+            {
+                Departs.Noter(entree.JeuId, entree.Hero.Classe, etage, _maintenant());
+                _journal?.LogInformation("HAVRE : depart en aventure avec {Heros} ({Classe}){Etage}", entree.Hero.Nom, entree.Hero.Classe, etage > 0 ? ", etage " + etage : string.Empty);
+            }
+        }
+    }
+
     /// <summary>Demande la sortie du havre (fermeture douce du jeu) ; le depot se fait quand il est sorti. Rend quand c'est fini ou apres 90 s.</summary>
     public async Task QuitterAsync()
     {

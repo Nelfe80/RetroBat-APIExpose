@@ -822,6 +822,15 @@ public sealed partial class MultiplayerPanelService
         // Le havre se ferme avant l'aventure (le heros est depose et libere) : le groupe part de la ville de l'aventure.
         if (Havre is { EnCours: true } havreOuvert)
         {
+            // L'aventure part avec le heros du havre, a l'etage du portail franchi (0 : A maintenu, la ville).
+            int etage;
+            lock (_verrou)
+            {
+                etage = _niveauDeDepart;
+                _niveauDeDepart = 0;
+            }
+
+            havreOuvert.NoterLeDepartEnAventure(etage);
             await havreOuvert.QuitterAsync().ConfigureAwait(false);
         }
 

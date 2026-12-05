@@ -73,9 +73,21 @@ public static class AdventureReprise
     /// <summary>
     /// L'empreinte de coeur que porte un depot de version : celle de l'aventure quand le coeur installe lui est equivalent (le site
     /// n'accepte que la chaine de l'aventure, sinon 409 core_mismatch et la version ne partirait jamais), sinon l'installe.
+    /// <paramref name="familleParLeNom"/> : le coeur installe est de la meme famille PAR SON NOM (<see cref="FamilleParLeNom"/>), quelle que soit l'empreinte.
     /// </summary>
-    public static string? CoeurDuDepot(string? coeurDeLAventure, string? installe)
-        => !string.IsNullOrEmpty(coeurDeLAventure) && CoeurCompatible(coeurDeLAventure, installe) ? coeurDeLAventure : installe;
+    public static string? CoeurDuDepot(string? coeurDeLAventure, string? installe, bool familleParLeNom = false)
+        => !string.IsNullOrEmpty(coeurDeLAventure) && (familleParLeNom || CoeurCompatible(coeurDeLAventure, installe)) ? coeurDeLAventure : installe;
+
+    /// <summary>
+    /// LES COEURS A SAUVEGARDE DE GROUPE (<c>group_save</c> de genre <c>core_bundle</c>, Diablo DevilutionX NelfePlay) forment une famille PAR LEUR NOM : toutes
+    /// leurs versions (nelfeplay.6 97adca94, .7 466d4404, .8 99c888e5 et les suivantes) se valent pour le depot, car c'est le COEUR qui relit le fichier de groupe
+    /// et decide (empreinte de format moteur et contenu verifies dans <c>group.npa</c> ; format different = partie neuve avec les heros gardes, jamais un echec).
+    /// Les coeurs a etats RetroArch gardent la regle par empreinte (<see cref="CoeursEquivalents"/>) : un etat ne se recharge pas dans un autre binaire.
+    /// Vrai si le genre est <c>core_bundle</c> et que le coeur installe porte le nom du coeur de l'aventure (nom inconnu de l'aventure : celui du catalogue fait foi). Pur.
+    /// </summary>
+    public static bool FamilleParLeNom(string? genreDeGroupe, string? nomDuCoeurDeLAventure, string? nomDuCoeurInstalle)
+        => string.Equals(genreDeGroupe, GenresDeGroupe.CoeurPorteur, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(nomDuCoeurInstalle)
+           && (string.IsNullOrWhiteSpace(nomDuCoeurDeLAventure) || string.Equals(nomDuCoeurDeLAventure.Trim(), nomDuCoeurInstalle.Trim(), StringComparison.OrdinalIgnoreCase));
 }
 
 /// <summary>

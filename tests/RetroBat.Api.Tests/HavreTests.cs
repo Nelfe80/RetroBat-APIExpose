@@ -711,7 +711,7 @@ public sealed class HavreTests : IDisposable
     {
         var site = new FauxSite();
         var sauvegardes = PoserGroupe(Groupe(("alice", "", 1, "Mira", 1, 3, [5, 5]), ("bob", "", 2, "Borin", 2, 8, [6])));
-        Assert.Equal("birth", await new HerosDeSeance(site).FinDeSeanceAsync("diablo", sauvegardes, "alice", "av1", CancellationToken.None));
+        Assert.Equal("birth", await new HerosDeSeance(site).FinDeSeanceAsync("salle", "diablo", sauvegardes, "alice", "av1", CancellationToken.None));
         Assert.Equal(("rogue", 3), Assert.Single(site.Naissances));
         Assert.DoesNotContain("lock", site.Appels);
     }
@@ -721,7 +721,7 @@ public sealed class HavreTests : IDisposable
     {
         var site = new FauxSite();   // le heros du site : guerrier niveau 10
         var sauvegardes = PoserGroupe(Groupe(("alice", "", 1, "Aldric", 0, 14, [6, 6])));
-        Assert.Equal("release", await new HerosDeSeance(site).FinDeSeanceAsync("diablo", sauvegardes, "alice", "av1", CancellationToken.None));
+        Assert.Equal("release", await new HerosDeSeance(site).FinDeSeanceAsync("salle", "diablo", sauvegardes, "alice", "av1", CancellationToken.None));
         Assert.Empty(site.Naissances);
         Assert.Equal(["lock", "release"], site.Appels);
         Assert.Equal(("h1", 14), (site.Depots[0].Id, site.Depots[0].Niveau));
@@ -732,7 +732,7 @@ public sealed class HavreTests : IDisposable
     {
         var site = new FauxSite();
         var sauvegardes = PoserGroupe(Groupe(("alice", "", 1, "Aldric", 0, 10, [6, 6])));
-        Assert.Equal("older", await new HerosDeSeance(site).FinDeSeanceAsync("diablo", sauvegardes, "alice", "av1", CancellationToken.None));
+        Assert.Equal("older", await new HerosDeSeance(site).FinDeSeanceAsync("salle", "diablo", sauvegardes, "alice", "av1", CancellationToken.None));
         Assert.Empty(site.Depots);
         Assert.DoesNotContain("lock", site.Appels);
         Assert.True(HerosDeSeance.MeritUneVersion(11, 10));
@@ -743,15 +743,15 @@ public sealed class HavreTests : IDisposable
     public async Task En_fin_d_aventure_sans_groupe_lisible_site_muet_ou_heros_tenu_ailleurs_rien_ne_part()
     {
         var site = new FauxSite();
-        Assert.Equal("none", await new HerosDeSeance(site).FinDeSeanceAsync("diablo", Path.Combine(_racine, "vide"), "alice", "av1", CancellationToken.None));
+        Assert.Equal("none", await new HerosDeSeance(site).FinDeSeanceAsync("salle", "diablo", Path.Combine(_racine, "vide"), "alice", "av1", CancellationToken.None));
         var sauvegardes = PoserGroupe(Groupe(("alice", "", 1, "Aldric", 0, 14, [6])));
-        Assert.Equal("none", await new HerosDeSeance(site).FinDeSeanceAsync("diablo", sauvegardes, "personne", "av1", CancellationToken.None));
+        Assert.Equal("none", await new HerosDeSeance(site).FinDeSeanceAsync("salle", "diablo", sauvegardes, "personne", "av1", CancellationToken.None));
         site.Hors = true;
-        Assert.Equal("offline", await new HerosDeSeance(site).FinDeSeanceAsync("diablo", sauvegardes, "alice", "av1", CancellationToken.None));
+        Assert.Equal("offline", await new HerosDeSeance(site).FinDeSeanceAsync("salle", "diablo", sauvegardes, "alice", "av1", CancellationToken.None));
         Assert.Empty(site.Depots);
         site.Hors = false;
         site.Heros[0] = site.Heros[0] with { Verrouille = true };
-        Assert.Equal("locked", await new HerosDeSeance(site).FinDeSeanceAsync("diablo", sauvegardes, "alice", "av1", CancellationToken.None));
+        Assert.Equal("locked", await new HerosDeSeance(site).FinDeSeanceAsync("salle", "diablo", sauvegardes, "alice", "av1", CancellationToken.None));
         Assert.Empty(site.Depots);
     }
 
@@ -836,5 +836,200 @@ public sealed class HavreTests : IDisposable
         var vide = Lire(null);
         var avecUnHeros = Lire([new LeaderboardOverlayService.LigneDeDefi("Ulfmar", "WARRIOR", "LV 1")]);
         Assert.NotEqual(vide, avecUnHeros);
+    }
+
+    // ── etage et heros personnel en aventure (05/12, « etage et heros ») ─────────────────────────────────
+
+    [Fact]
+    public void Les_lignes_de_player_ini_portent_la_classe_du_havre_et_un_etage_d_entree_du_donjon()
+    {
+        Assert.Equal("hero_class=rogue\nstart_level=5\n", HerosDAventurePur.Lignes("Rogue", 5));
+        Assert.Equal("start_level=1\n", HerosDAventurePur.Lignes(null, 1));
+        // Un etage qui n'est pas une entree du donjon, la ville ou une classe inconnue : rien.
+        Assert.Equal(string.Empty, HerosDAventurePur.Lignes("monk", 7));
+        Assert.Equal(string.Empty, HerosDAventurePur.Lignes(null, 0));
+        Assert.Equal("sorcerer.in", HerosDAventurePur.FichierDeLaClasse("SORCERER"));
+        Assert.Null(HerosDAventurePur.FichierDeLaClasse("bard"));
+    }
+
+    [Fact]
+    public void Installed_json_se_lit_et_seul_le_heros_personnel_installe_reste_verrouille()
+    {
+        var personnel = HerosDAventurePur.LireInstalle("""{"t":1,"source":"personal","class":"warrior","name":"Aldric","level":12,"sha256_in":"ABC","exact":false,"start_level":5}""");
+        Assert.Equal(new HeroInstalle("personal", "warrior", "Aldric", 12, "abc", false, 5), personnel);
+        Assert.True(HerosDAventurePur.AGarder(personnel, "abc"));
+        Assert.False(HerosDAventurePur.AGarder(personnel, "def"));
+        var meme = HerosDAventurePur.LireInstalle("""{"source":"same","class":"rogue","name":"Mira","level":3,"sha256_in":"def","exact":true}""");
+        Assert.True(meme!.EstLePersonnel && meme.Exact);
+        var aventure = HerosDAventurePur.LireInstalle("""{"source":"adventure","class":"rogue","name":"Mira","level":3,"sha256_in":""}""");
+        Assert.False(HerosDAventurePur.AGarder(aventure, "def"));
+        Assert.Null(aventure!.Sha256In);
+        Assert.Null(HerosDAventurePur.LireInstalle("""{"source":"other","class":"rogue"}"""));
+        Assert.Null(HerosDAventurePur.LireInstalle("pas du json"));
+        Assert.False(HerosDAventurePur.AGarder(null, "abc"));
+    }
+
+    [Fact]
+    public void Un_depart_du_havre_se_prend_une_fois_garde_l_etage_du_portail_et_se_perime()
+    {
+        var departs = new DepartsDuHavre();
+        var t0 = new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc);
+        departs.Noter("devilutionx/diablo", "rogue", 5, t0);
+        // Le decompte de la salle note ensuite un depart sans etage : l'etage du portail reste.
+        departs.Noter("devilutionx/diablo", "rogue", 0, t0.AddSeconds(20));
+        Assert.Null(departs.Prendre("autre/jeu", t0.AddSeconds(30)));
+        Assert.Equal(("rogue", 5), departs.Prendre("devilutionx/diablo", t0.AddSeconds(30)) is { } d ? (d.Classe, d.Niveau) : default);
+        Assert.Null(departs.Prendre("devilutionx/diablo", t0.AddSeconds(31)));
+        departs.Noter("devilutionx/diablo", "warrior", 9, t0);
+        Assert.Null(departs.Prendre("devilutionx/diablo", t0 + DepartsDuHavre.Validite));
+    }
+
+    private sealed class SiteAuxHeros : IHavreSite
+    {
+        private readonly FauxSite _base = new();
+        public Dictionary<string, byte[]> Octets { get; } = [];
+        public List<string> Appels => _base.Appels;
+        public List<(string Id, byte[] Octets, int Niveau)> Depots => _base.Depots;
+        public List<HeroDuJoueur> Heros => _base.Heros;
+        public HashSet<string> Deverrouilles { get; } = [];
+
+        public Task<ReponseHavre<IReadOnlyList<HeroDuJoueur>>> ListerAsync(string univers, CancellationToken ct) => _base.ListerAsync(univers, ct);
+        public Task<ReponseHavre<VerrouPris>> VerrouillerAsync(string heroId, CancellationToken ct) => _base.VerrouillerAsync(heroId, ct);
+        public Task<ReponseHavre<HeroRecupere>> RecupererAsync(string heroId, CancellationToken ct)
+        {
+            lock (Appels) Appels.Add("get");
+            var o = Octets[heroId];
+            return Task.FromResult(new ReponseHavre<HeroRecupere>(true, null, new HeroRecupere(2, HavrePur.Hex(o), o)));
+        }
+        public Task<ReponseHavre<bool>> BattreAsync(string heroId, string jeton, CancellationToken ct) => _base.BattreAsync(heroId, jeton, ct);
+        public Task<ReponseHavre<int>> DeposerAsync(string heroId, string jeton, long generation, byte[] octets, int niveau, string? seance, CancellationToken ct)
+            => _base.DeposerAsync(heroId, jeton, generation, octets, niveau, seance, ct);
+        public Task<ReponseHavre<bool>> DeverrouillerAsync(string heroId, string jeton, CancellationToken ct)
+        {
+            lock (Deverrouilles) Deverrouilles.Add(heroId);
+            return _base.DeverrouillerAsync(heroId, jeton, ct);
+        }
+        public Task<ReponseHavre<HeroNe>> NaitreAsync(string univers, string classe, int niveau, byte[] octets, string? seance, CancellationToken ct)
+            => _base.NaitreAsync(univers, classe, niveau, octets, seance, ct);
+        public Task<ReponseHavre<IReadOnlyList<HeroPresent>>> SonderAsync(string univers, string heroId, string jeton, MaPosition position, CancellationToken ct)
+            => _base.SonderAsync(univers, heroId, jeton, position, ct);
+    }
+
+    private static SiteAuxHeros DeuxHeros()
+    {
+        var site = new SiteAuxHeros();
+        site.Heros.Clear();
+        site.Heros.Add(new HeroDuJoueur("hw", "warrior", "Aldric", 10, 2, false));
+        site.Heros.Add(new HeroDuJoueur("hr", "rogue", "Mira", 4, 1, false));
+        site.Heros.Add(new HeroDuJoueur("hs", "sorcerer", "Zed", 6, 1, true));   // tenu par une autre borne : il ne part pas
+        site.Octets["hw"] = Encoding.ASCII.GetBytes("WARRIOR-V2");
+        site.Octets["hr"] = Encoding.ASCII.GetBytes("ROGUE-V1");
+        return site;
+    }
+
+    private static async Task AttendreQue(Func<bool> condition)
+    {
+        for (var i = 0; i < 400 && !condition(); i++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.True(condition());
+    }
+
+    [Fact]
+    public async Task Au_depart_d_une_aventure_les_heros_libres_sont_verrouilles_et_poses_et_le_havre_impose_sa_classe_et_son_etage()
+    {
+        var site = DeuxHeros();
+        var sauvegardes = Path.Combine(_racine, "aventure");
+        var heros = HerosDeSeance.DossierDesHeros(sauvegardes, "diablo");
+        Directory.CreateDirectory(heros);
+        File.WriteAllText(Path.Combine(heros, "installed.json"), "{}");   // d'une seance d'avant
+        File.WriteAllText(Path.Combine(HerosDeSeance.DossierDuCoeur(sauvegardes, "diablo"), "hero.out"), "vieux");
+        var seance = new HerosDeSeance(site, null, null, TimeSpan.FromMilliseconds(10));
+        var lignes = await seance.PreparerAsync("salle", "diablo", sauvegardes, "rogue", 5, CancellationToken.None);
+        Assert.Equal("hero_class=rogue\nstart_level=5\n", lignes);
+        Assert.Equal(site.Octets["hw"], File.ReadAllBytes(Path.Combine(heros, "warrior.in")));
+        Assert.Equal(site.Octets["hr"], File.ReadAllBytes(Path.Combine(heros, "rogue.in")));
+        Assert.False(File.Exists(Path.Combine(heros, "sorcerer.in")));
+        Assert.False(File.Exists(Path.Combine(heros, "installed.json")));
+        Assert.False(File.Exists(Path.Combine(HerosDeSeance.DossierDuCoeur(sauvegardes, "diablo"), "hero.out")));
+        Assert.Equal(2, seance.PretsDe("salle").Count);
+        // Une classe voulue dont le heros n'a pas pu partir n'est pas imposee au coeur.
+        var autre = new HerosDeSeance(DeuxHeros(), null, null, TimeSpan.FromMilliseconds(10));
+        Assert.Equal(string.Empty, await autre.PreparerAsync("salle2", "diablo", Path.Combine(_racine, "autre"), "sorcerer", 0, CancellationToken.None));
+        await autre.FinDeSeanceAsync("salle2", "diablo", Path.Combine(_racine, "autre"), "alice", "av1", CancellationToken.None);
+        await seance.FinDeSeanceAsync("salle", "diablo", sauvegardes, "alice", "av1", CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Le_coeur_dit_quel_heros_il_joue_les_autres_verrous_sont_rendus_et_la_fin_depose_la_version_suivante_du_heros_personnel()
+    {
+        var site = DeuxHeros();
+        var sauvegardes = Path.Combine(_racine, "aventure");
+        var coeur = HerosDeSeance.DossierDuCoeur(sauvegardes, "diablo");
+        var seance = new HerosDeSeance(site, null, null, TimeSpan.FromMilliseconds(10));
+        await seance.PreparerAsync("salle", "diablo", sauvegardes, null, 0, CancellationToken.None);
+        // Le coeur installe le guerrier personnel (sha256_in = celle du fichier pose), puis sauve le groupe : hero.out + hero.json.
+        File.WriteAllText(Path.Combine(coeur, "heroes", "installed.json"),
+            $$"""{"source":"personal","class":"warrior","name":"Aldric","level":10,"sha256_in":"{{HavrePur.Hex(site.Octets["hw"])}}","exact":false,"start_level":0}""");
+        await AttendreQue(() => seance.InstalleDe("salle") is not null && seance.PretsDe("salle").Count == 1);
+        Assert.Contains("hr", site.Deverrouilles);
+        Assert.DoesNotContain("hw", site.Deverrouilles);
+        var apres = Encoding.ASCII.GetBytes("WARRIOR-V3-NIVEAU-11");
+        File.WriteAllBytes(Path.Combine(coeur, "hero.out"), apres);
+        File.WriteAllText(Path.Combine(coeur, "hero.json"), $$"""{"reason":"save","sha256":"{{HavrePur.Hex(apres)}}","name":"Aldric","class":"warrior","level":11}""");
+        Assert.Equal("personal", await seance.FinDeSeanceAsync("salle", "diablo", sauvegardes, "alice", "av1", CancellationToken.None));
+        var depot = Assert.Single(site.Depots);
+        Assert.Equal(("hw", 11), (depot.Id, depot.Niveau));
+        Assert.Equal(apres, depot.Octets);
+        Assert.DoesNotContain("birth", site.Appels);
+    }
+
+    [Fact]
+    public async Task Le_heros_personnel_joue_sans_sauvegarde_de_groupe_ne_revient_jamais_en_arriere()
+    {
+        var site = DeuxHeros();
+        var sauvegardes = PoserGroupe(Groupe(("alice", "", 1, "Aldric", 0, 14, [6, 6])));   // un vieux groupe : le heros de l'aventure, pas le personnel
+        var coeur = HerosDeSeance.DossierDuCoeur(sauvegardes, "diablo");
+        var seance = new HerosDeSeance(site, null, null, TimeSpan.FromMilliseconds(10));
+        await seance.PreparerAsync("salle", "diablo", sauvegardes, null, 0, CancellationToken.None);
+        File.WriteAllText(Path.Combine(coeur, "heroes", "installed.json"),
+            $$"""{"source":"same","class":"warrior","name":"Aldric","level":10,"sha256_in":"{{HavrePur.Hex(site.Octets["hw"])}}","exact":true}""");
+        Assert.Equal("no_save", await seance.FinDeSeanceAsync("salle", "diablo", sauvegardes, "alice", "av1", CancellationToken.None));
+        Assert.Empty(site.Depots);
+        Assert.Contains("hw", site.Deverrouilles);
+        Assert.Contains("hr", site.Deverrouilles);
+    }
+
+    [Fact]
+    public async Task Un_coeur_d_avant_sans_installed_json_garde_la_regle_d_avant_et_tous_les_verrous_sont_rendus()
+    {
+        var site = DeuxHeros();
+        var sauvegardes = PoserGroupe(Groupe(("alice", "", 1, "Aldric", 0, 14, [6, 6])));
+        var seance = new HerosDeSeance(site, null, null, TimeSpan.FromMilliseconds(10));
+        await seance.PreparerAsync("salle", "diablo", sauvegardes, null, 0, CancellationToken.None);
+        // Les verrous pris au depart sont rendus AVANT la regle d'avant, qui reverrouille le guerrier pour deposer le heros plus avance.
+        Assert.Equal("release", await seance.FinDeSeanceAsync("salle", "diablo", sauvegardes, "alice", "av1", CancellationToken.None));
+        Assert.Contains("hw", site.Deverrouilles);
+        Assert.Contains("hr", site.Deverrouilles);
+        Assert.Equal(("hw", 14), (site.Depots[0].Id, site.Depots[0].Niveau));
+    }
+
+    [Fact]
+    public void Les_coeurs_a_sauvegarde_de_groupe_sont_une_famille_par_leur_nom_et_les_autres_restent_par_empreinte()
+    {
+        const string Diablo6 = "97adca943e2d0e0f250378329002aed07eb5c49d3df0197fc2648d099c532bd1";
+        const string Diablo8 = "99c888e5";
+        Assert.True(AdventureReprise.FamilleParLeNom("core_bundle", "devilutionx_nelfeplay", "devilutionx_nelfeplay"));
+        Assert.True(AdventureReprise.FamilleParLeNom("core_bundle", null, "devilutionx_nelfeplay"));
+        Assert.False(AdventureReprise.FamilleParLeNom("core_bundle", "autre_coeur", "devilutionx_nelfeplay"));
+        Assert.False(AdventureReprise.FamilleParLeNom(null, "mgba", "mgba"));
+        Assert.False(AdventureReprise.FamilleParLeNom("core_bundle", "devilutionx_nelfeplay", null));
+        // Le depot d'une aventure creee sous la .6 garde l'empreinte de l'aventure sous la .8 (le site refuserait l'autre : core_mismatch).
+        Assert.Equal(Diablo6, AdventureReprise.CoeurDuDepot(Diablo6, Diablo8, AdventureReprise.FamilleParLeNom("core_bundle", "devilutionx_nelfeplay", "devilutionx_nelfeplay")));
+        // Sans la famille par le nom, la regle par empreinte reste : un coeur a etats d'une autre empreinte depose la sienne.
+        Assert.Equal(Diablo8, AdventureReprise.CoeurDuDepot(Diablo6, Diablo8));
+        Assert.False(AdventureReprise.CoeurCompatible(Diablo6, Diablo8));
     }
 }
