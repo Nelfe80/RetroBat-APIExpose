@@ -1712,12 +1712,7 @@ public sealed partial class MultiplayerPanelService
     /// </summary>
     public async Task AccepterInvitationAsync(string identifiant, CancellationToken ct = default)
     {
-        // Rejoindre une aventure depuis le havre : le havre se ferme d'abord (heros depose, verrou rendu).
-        if (Havre is { EnCours: true } havreOuvert)
-        {
-            await havreOuvert.QuitterAsync().ConfigureAwait(false);
-        }
-
+        // Depuis le havre, accepter forme le groupe SANS quitter la ville : le havre se ferme quand la salle part (FermerLeHavreSiUneAventurePart).
         MultiplayerInvitation? invitation;
         lock (_verrou)
         {

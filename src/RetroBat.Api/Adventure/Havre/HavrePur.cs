@@ -9,7 +9,10 @@ namespace RetroBat.Api.Adventure.Havre;
 public sealed record HeroDuJoueur(string Id, string Classe, string Nom, int Niveau, int Seq, bool Verrouille);
 
 /// <summary>Un heros present dans le havre (<c>agent/haven/poll</c>) : ce que le coeur dessine en fantome et ce que le panneau liste.</summary>
-public sealed record HeroPresent(string HeroId, string Nom, string Classe, int Niveau, int X, int Y, int Dir, bool Marche, string? Handle = null, string? Pseudo = null, int? Gfx = null);
+public sealed record HeroPresent(string HeroId, string Nom, string Classe, int Niveau, int X, int Y, int Dir, bool Marche, string? Handle = null, string? Pseudo = null, int? Gfx = null, bool InviteLeJoueur = false, bool DansLeGroupe = false);
+
+/// <summary>Un geste du joueur sur un fantome (<c>interact.json</c>) : inviter ou accepter l'invitation de ce heros.</summary>
+public sealed record InteractionDuHavre(long T, string Action, string HeroId);
 
 /// <summary>La position du heros local, lue dans <c>me.json</c> (coordonnees de tuile de la ville).</summary>
 public sealed record MaPosition(long T, int X, int Y, int Dir, bool Marche, int? Gfx = null);
@@ -108,6 +111,16 @@ public static class HavrePur
                 ["dir"] = Math.Clamp(h.Dir, 0, 7),
                 ["moving"] = h.Marche,
             };
+            if (h.InviteLeJoueur)
+            {
+                fantome["invites_you"] = true;
+            }
+
+            if (h.DansLeGroupe)
+            {
+                fantome["in_group"] = true;
+            }
+
             if (h.Gfx is { } gfx)
             {
                 // L'apparence native (armure et arme) recopiee de me.json de l'autre borne ; absente : la tenue de base de la classe.
@@ -199,6 +212,39 @@ public static class HavrePur
             return null;
         }
     }
+
+    /// <summary><c>interact.json</c> du coeur : <c>{"t","action":"invite|accept","hero_id"}</c> ; null s'il est illisible ou d'une autre action. Pur.</summary>
+    public static InteractionDuHavre? LireInteraction(string? json)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(json) || JsonNode.Parse(json) is not JsonObject o || o["action"] is not JsonValue a || !a.TryGetValue<string>(out var action)
+                || action is not ("invite" or "accept") || o["hero_id"] is not JsonValue h || !h.TryGetValue<string>(out var id) || id.Length == 0)
+            {
+                return null;
+            }
+
+            return new InteractionDuHavre(o["t"] is JsonValue v && v.TryGetValue<long>(out var t) ? t : 0, action, id);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Pose les reperes du coeur sur les fantomes : <c>invites_you</c> (le heros a invite le joueur : sa poignee est parmi celles des invitations recues) et
+    /// <c>in_group</c> (sa poignee est parmi celles du groupe du havre, la salle d'aventure du joueur). Les poignees se comparent sans casse. Pur.
+    /// </summary>
+    public static IReadOnlyList<HeroPresent> Marquer(IEnumerable<HeroPresent> presents, IReadOnlySet<string>? invitants, IReadOnlySet<string>? groupe)
+    {
+        bool Dans(IReadOnlySet<string>? ensemble, string? poignee) => poignee is { Length: > 0 } && ensemble is not null && ensemble.Contains(poignee.ToLowerInvariant());
+        return presents.Select(h => h with { InviteLeJoueur = Dans(invitants, h.Handle), DansLeGroupe = Dans(groupe, h.Handle) }).ToList();
+    }
+
+    /// <summary>La poignee d'un fantome (ensemble de poignees en minuscules). Pur.</summary>
+    public static IReadOnlySet<string> Poignees(IEnumerable<string?> poignees)
+        => poignees.Where(p => !string.IsNullOrEmpty(p)).Select(p => p!.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
 
     /// <summary><c>portal.json</c> : <c>{"t","portal":"cathedral|catacombs|caves|hell","level"}</c> ; null s'il est illisible. Pur.</summary>
     public static PortailFranchi? LirePortail(string? json)

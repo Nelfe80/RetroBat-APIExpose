@@ -754,4 +754,66 @@ public sealed class HavreTests : IDisposable
         Assert.Equal("locked", await new HerosDeSeance(site).FinDeSeanceAsync("diablo", sauvegardes, "alice", "av1", CancellationToken.None));
         Assert.Empty(site.Depots);
     }
+
+    // ── inviter depuis le jeu (interact.json) ──────────────────────────────────────────────────
+
+    [Fact]
+    public void interact_json_se_lit_et_une_autre_action_est_refusee()
+    {
+        Assert.Equal(new InteractionDuHavre(7, "invite", "h7"), HavrePur.LireInteraction("""{"t":7,"action":"invite","hero_id":"h7"}"""));
+        Assert.Equal("accept", HavrePur.LireInteraction("""{"t":8,"action":"accept","hero_id":"h7"}""")!.Action);
+        Assert.Null(HavrePur.LireInteraction("""{"t":7,"action":"trade","hero_id":"h7"}"""));
+        Assert.Null(HavrePur.LireInteraction("""{"t":7,"action":"invite"}"""));
+        Assert.Null(HavrePur.LireInteraction("rien"));
+    }
+
+    [Fact]
+    public void Les_reperes_invites_you_et_in_group_suivent_les_poignees_sans_casse()
+    {
+        var presents = new[]
+        {
+            new HeroPresent("h7", "Borin", "sorcerer", 8, 1, 1, 0, false, "Borin-H"),
+            new HeroPresent("h8", "Mira", "rogue", 4, 2, 2, 0, false, "mira-h"),
+            new HeroPresent("h9", "Sans", "warrior", 4, 3, 3, 0, false, null),
+        };
+        var marques = HavrePur.Marquer(presents, HavrePur.Poignees(["borin-h"]), HavrePur.Poignees(["MIRA-H"]));
+        Assert.Equal([(true, false), (false, true), (false, false)], marques.Select(h => (h.InviteLeJoueur, h.DansLeGroupe)));
+        var json = JsonNode.Parse(HavrePur.FantomesJson(1, marques, null))!["ghosts"]!.AsArray();
+        Assert.True((bool) json[0]!["invites_you"]!);
+        Assert.Null(json[0]!["in_group"]);
+        Assert.True((bool) json[1]!["in_group"]!);
+        Assert.Null(json[2]!["invites_you"]);
+    }
+
+    [Fact]
+    public async Task Le_service_signale_un_geste_une_fois_et_marque_les_fantomes_du_groupe_et_de_l_invitation()
+    {
+        var (service, site, lanceur, chemins) = Monter();
+        var gestes = new List<InteractionDuHavre>();
+        service.QuandOnInteragit += gestes.Add;
+        service.InvitantsDuMoment = () => HavrePur.Poignees(["borin"]);
+        service.GroupeDuMoment = () => HavrePur.Poignees(["borin"]);
+        await service.EntrerAsync(Diablo(), "diablo", site.Heros[0], null, CancellationToken.None);
+        File.WriteAllText(chemins.Interaction, """{"t":5,"action":"invite","hero_id":"h7"}""");
+        await Attendre(() => gestes.Count >= 1 && Lire(chemins.Fantomes).Contains("invites_you"));
+        await Task.Delay(100);
+        Assert.Single(gestes);
+        Assert.Contains("in_group", Lire(chemins.Fantomes));
+        Assert.True(service.Presents.Single().InviteLeJoueur);
+        lanceur.Sortie.SetResult();
+        await Attendre(() => !service.EnCours);
+        Assert.False(File.Exists(chemins.Interaction));
+    }
+
+    [Fact]
+    public void Le_portail_suit_le_groupe_forme_par_les_gestes_de_l_invitant_et_de_l_invite()
+    {
+        var p = new PortailFranchi(9, "cathedral", 1);
+        // l'invitant a invite, l'autre a accepte : la salle compte 2 presents, l'invitant en est l'ouvreur : le groupe part
+        Assert.Equal(SuiteDuPortail.Partir, HavrePur.DecisionDuPortail(p, 0, estChef: true, dansUnGroupe: true, presents: 2));
+        // l'invitation n'est pas encore acceptee : seul dans la salle
+        Assert.Equal(SuiteDuPortail.Seul, HavrePur.DecisionDuPortail(p, 0, estChef: true, dansUnGroupe: true, presents: 1));
+        // l'invite qui marche sur le portail attend son chef
+        Assert.Equal(SuiteDuPortail.Attendre, HavrePur.DecisionDuPortail(p, 0, estChef: false, dansUnGroupe: true, presents: 2));
+    }
 }

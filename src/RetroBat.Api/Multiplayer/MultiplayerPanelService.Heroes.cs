@@ -38,6 +38,9 @@ public sealed partial class MultiplayerPanelService
                 _havreAbonne = true;
                 _havre.Change += () => Rafraichir();
                 _havre.QuandUnPortailEstFranchi += SurLePortail;
+                _havre.QuandOnInteragit += SurUneInteraction;
+                _havre.InvitantsDuMoment = HandlesDesInvitants;
+                _havre.GroupeDuMoment = HandlesDuGroupe;
             }
 
             return _havre;
@@ -223,6 +226,50 @@ public sealed partial class MultiplayerPanelService
         }
 
         Rafraichir();
+    }
+
+    /// <summary>Les poignees des heros qui ont invite le joueur a une aventure de ce jeu (invitations non refusees).</summary>
+    private IReadOnlySet<string> HandlesDesInvitants()
+    {
+        var jeu = Havre?.JeuDuHavre;
+        return HavrePur.Poignees(_session.Etat.Invitations.Where(i => i.Game == jeu && !i.Declined && InvitationsCiblees.Genre(i) == GenreDInvitation.Aventure).Select(i => i.From?.Handle));
+    }
+
+    /// <summary>Les poignees du groupe du havre : les presents de la salle d'aventure du joueur (formee par les invitations).</summary>
+    private IReadOnlySet<string> HandlesDuGroupe()
+    {
+        var jeu = Havre?.JeuDuHavre;
+        var salle = jeu is null ? null : _session.Etat.Rooms.FirstOrDefault(r => r.AdventureId is not null && r.Game == jeu && r.State != "finished");
+        return HavrePur.Poignees(salle?.Players.Where(j => j.Present && !j.You).Select(j => j.Handle) ?? []);
+    }
+
+    /// <summary>
+    /// UN GESTE SUR UN FANTOME DANS LE JEU (<c>interact.json</c>) : « invite » envoie l'invitation 1.9.241 a la poignee du fantome (une salle NEW ADVENTURE s'ouvre
+    /// chez l'invitant), « accept » accepte celle que ce heros a envoyee ; les deux forment le groupe du havre. Le havre reste ouvert (il se ferme au decompte).
+    /// </summary>
+    private void SurUneInteraction(InteractionDuHavre geste)
+    {
+        var havre = Havre;
+        var cible = havre?.Presents.FirstOrDefault(h => h.HeroId == geste.HeroId);
+        if (havre is null || cible?.Handle is not { Length: > 0 } poignee)
+        {
+            _journal?.LogInformation("HAVRE : geste {Geste} sur {Heros} sans poignee connue, ignore", geste.Action, geste.HeroId);
+            return;
+        }
+
+        if (geste.Action == "invite")
+        {
+            _ = Task.Run(() => InviterLaPoigneeAsync(poignee, cible.Pseudo ?? cible.Nom));
+            return;
+        }
+
+        var invitation = _session.Etat.Invitations.FirstOrDefault(i => i.Game == havre.JeuDuHavre && !i.Declined && InvitationsCiblees.Genre(i) == GenreDInvitation.Aventure
+            && string.Equals(i.From?.Handle, poignee, StringComparison.OrdinalIgnoreCase));
+        _journal?.LogInformation("HAVRE : accepter l'invitation de {Heros} ({Trouvee})", cible.Nom, invitation is null ? "introuvable" : "trouvee");
+        if (invitation is not null)
+        {
+            _ = Task.Run(() => AccepterInvitationAsync(invitation.Invitation));
+        }
     }
 
     /// <summary>

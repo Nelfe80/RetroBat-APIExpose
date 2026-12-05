@@ -27,6 +27,8 @@ public sealed record HavreChemins(string DossierDeSauvegardes, string Echange)
 
     public string Portail => Path.Combine(Echange, "portal.json");
 
+    public string Interaction => Path.Combine(Echange, "interact.json");
+
     public string EnAttente => Path.Combine(DossierDeSauvegardes, "en_attente");
 
     public string Perdus => Path.Combine(DossierDeSauvegardes, "perdus");
@@ -94,9 +96,13 @@ public sealed class HavreService
 
         public IReadOnlyList<HeroPresent> Presents { get; set; } = [];
 
+        public IReadOnlyList<HeroPresent> BrutDuSite { get; set; } = [];
+
         public bool VerrouPerdu { get; set; }
 
         public long PortailTraite { get; set; }
+
+        public long InteractionTraitee { get; set; }
 
         public string SeanceId { get; } = Guid.NewGuid().ToString("N");
     }
@@ -106,6 +112,14 @@ public sealed class HavreService
 
     /// <summary>Un portail est franchi dans le havre (<c>portal.json</c> neuf) : le panneau decide du depart (<see cref="HavrePur.DecisionDuPortail"/>).</summary>
     public event Action<PortailFranchi>? QuandUnPortailEstFranchi;
+
+    /// <summary>Le joueur agit sur un fantome dans le jeu (<c>interact.json</c> : inviter, ou accepter son invitation).</summary>
+    public event Action<InteractionDuHavre>? QuandOnInteragit;
+
+    /// <summary>Les poignees (minuscules) des heros qui ont invite le joueur, et celles du groupe du havre : posees par le panneau, lues a chaque tour pour marquer les fantomes.</summary>
+    public Func<IReadOnlySet<string>>? InvitantsDuMoment { get; set; }
+
+    public Func<IReadOnlySet<string>>? GroupeDuMoment { get; set; }
 
     public bool EnCours { get { lock (_verrou) return _entree is not null; } }
 
@@ -219,7 +233,7 @@ public sealed class HavreService
         try
         {
             Directory.CreateDirectory(chemins.Echange);
-            foreach (var vieux in new[] { chemins.HeroOut, chemins.HeroMeta, chemins.Moi, chemins.Fantomes, chemins.Portail })
+            foreach (var vieux in new[] { chemins.HeroOut, chemins.HeroMeta, chemins.Moi, chemins.Fantomes, chemins.Portail, chemins.Interaction })
             {
                 File.Delete(vieux);
             }
@@ -287,7 +301,8 @@ public sealed class HavreService
                         dernierSucces = maintenant;
                         fantomesVides = false;
                         // Le site ne rend jamais soi-meme ; garde de plus : le heros local n'est ni un fantome ni une ligne a inviter.
-                        entree.Presents = autres.Where(h => !string.Equals(h.HeroId, entree.Hero.Id, StringComparison.Ordinal)).ToList();
+                        entree.BrutDuSite = autres.Where(h => !string.Equals(h.HeroId, entree.Hero.Id, StringComparison.Ordinal)).ToList();
+                        entree.Presents = HavrePur.Marquer(entree.BrutDuSite, InvitantsDuMoment?.Invoke(), GroupeDuMoment?.Invoke());
                         Ecrire(chemins.Fantomes, HavrePur.FantomesJson(Ms(maintenant), entree.Presents, null));
                         Change?.Invoke();
                     }
@@ -317,6 +332,24 @@ public sealed class HavreService
                             Change?.Invoke();
                         }
                     }
+                }
+
+                // Les reperes du coeur (qui m'invite, qui est du groupe) suivent l'etat des invitations a chaque tour, meme entre deux sondages.
+                if (entree.BrutDuSite.Count > 0)
+                {
+                    var marques = HavrePur.Marquer(entree.BrutDuSite, InvitantsDuMoment?.Invoke(), GroupeDuMoment?.Invoke());
+                    if (!marques.SequenceEqual(entree.Presents))
+                    {
+                        entree.Presents = marques;
+                        Ecrire(chemins.Fantomes, HavrePur.FantomesJson(Ms(maintenant), marques, null));
+                        Change?.Invoke();
+                    }
+                }
+
+                if (HavrePur.LireInteraction(Lire(chemins.Interaction)) is { } interaction && interaction.T != entree.InteractionTraitee)
+                {
+                    entree.InteractionTraitee = interaction.T;
+                    QuandOnInteragit?.Invoke(interaction);
                 }
 
                 if (HavrePur.LirePortail(Lire(chemins.Portail)) is { } portail && portail.T != entree.PortailTraite)
@@ -448,7 +481,7 @@ public sealed class HavreService
             await _site.DeverrouillerAsync(verrou.HeroId, verrou.Jeton, CancellationToken.None).ConfigureAwait(false);
         }
 
-        foreach (var f in new[] { c.HeroIn, c.HeroOut, c.HeroMeta, c.Moi, c.Fantomes, c.Portail })
+        foreach (var f in new[] { c.HeroIn, c.HeroOut, c.HeroMeta, c.Moi, c.Fantomes, c.Portail, c.Interaction })
         {
             try
             {
