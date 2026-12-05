@@ -1,0 +1,526 @@
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using RetroBat.Api.Multiplayer;
+
+namespace RetroBat.Api.Adventure.Havre;
+
+/// <summary>Les dossiers du havre d'un univers : sauvegardes de RetroArch et dossier d'echange du coeur (CONTRAT.md, « Dossier d'echange »).</summary>
+public sealed record HavreChemins(string DossierDeSauvegardes, string Echange)
+{
+    public static HavreChemins Pour(string racine, string univers)
+    {
+        var sauvegardes = Path.Combine(racine, "state", "nelfeplay", "haven", univers);
+        return new HavreChemins(sauvegardes, Path.Combine(sauvegardes, "devilutionx-nelfeplay", univers, "haven"));
+    }
+
+    public string HeroIn => Path.Combine(Echange, "hero.in");
+
+    public string HeroOut => Path.Combine(Echange, "hero.out");
+
+    public string HeroMeta => Path.Combine(Echange, "hero.json");
+
+    public string PlayerIni => Path.Combine(Echange, "player.ini");
+
+    public string Moi => Path.Combine(Echange, "me.json");
+
+    public string Fantomes => Path.Combine(Echange, "ghosts.json");
+
+    public string Portail => Path.Combine(Echange, "portal.json");
+
+    public string EnAttente => Path.Combine(DossierDeSauvegardes, "en_attente");
+
+    public string Perdus => Path.Combine(DossierDeSauvegardes, "perdus");
+}
+
+/// <summary>Ce que le lanceur reçoit : le jeu installe et les dossiers, deja prepares.</summary>
+public sealed record HavreLancement(MultiplayerInstalledGame Jeu, string Univers, HavreChemins Chemins);
+
+/// <summary>Le Diablo du havre une fois lance : sa fin, et la demande de fermeture douce.</summary>
+public interface IHavreSession
+{
+    Task Sortie { get; }
+
+    void DemanderLaFermeture();
+}
+
+/// <summary>Lance le jeu en mode havre (lancement direct, sans salle ni netplay). Null : refuse.</summary>
+public interface IHavreLanceur
+{
+    Task<IHavreSession?> LancerAsync(HavreLancement lancement, CancellationToken ct);
+}
+
+/// <summary>
+/// LE HAVRE (05/12, CONTRAT.md « Havre de Diablo ») : entrer avec son heros, tenir son verrou, relayer les positions par le site, deposer le heros a la
+/// sortie. Une seule entree a la fois. Les pannes sont rangees : site injoignable (le depot attend dans <c>en_attente</c>, les fantomes se vident),
+/// coeur ferme brutalement (le dernier <c>hero.out</c> fait foi), verrou perdu (le heros joue reste dans <c>perdus</c>, jamais depose).
+/// </summary>
+public sealed class HavreService
+{
+    private readonly IHavreSite _site;
+    private readonly IHavreLanceur _lanceur;
+    private readonly ILogger? _journal;
+    private readonly Func<DateTime> _maintenant;
+    private readonly Func<TimeSpan, CancellationToken, Task> _attendre;
+    private readonly string _racine;
+    private readonly object _verrou = new();
+    private Entree? _entree;
+
+    public HavreService(IHavreSite site, IHavreLanceur lanceur, string racine, ILogger? journal = null, Func<DateTime>? maintenant = null,
+        Func<TimeSpan, CancellationToken, Task>? attendre = null)
+    {
+        _site = site;
+        _lanceur = lanceur;
+        _racine = racine;
+        _journal = journal;
+        _maintenant = maintenant ?? (() => DateTime.UtcNow);
+        _attendre = attendre ?? ((duree, ct) => Task.Delay(duree, ct));
+    }
+
+    private sealed class Entree
+    {
+        public required HeroDuJoueur Hero { get; init; }
+
+        public required string Univers { get; init; }
+
+        public string JeuId { get; init; } = string.Empty;
+
+        public required HavreChemins Chemins { get; init; }
+
+        public required string EmpreinteDEntree { get; init; }
+
+        public VerrouDuHeros? Verrou { get; set; }
+
+        public IHavreSession? Session { get; set; }
+
+        public IReadOnlyList<HeroPresent> Presents { get; set; } = [];
+
+        public bool VerrouPerdu { get; set; }
+
+        public long PortailTraite { get; set; }
+
+        public string SeanceId { get; } = Guid.NewGuid().ToString("N");
+    }
+
+    /// <summary>Le havre change (entree, presents, sortie) : le panneau se redessine.</summary>
+    public event Action? Change;
+
+    /// <summary>Un portail est franchi dans le havre (<c>portal.json</c> neuf) : le panneau decide du depart (<see cref="HavrePur.DecisionDuPortail"/>).</summary>
+    public event Action<PortailFranchi>? QuandUnPortailEstFranchi;
+
+    public bool EnCours { get { lock (_verrou) return _entree is not null; } }
+
+    public HeroDuJoueur? HerosDuHavre { get { lock (_verrou) return _entree?.Hero; } }
+
+    /// <summary>L'identifiant du jeu du havre en cours (<c>devilutionx/diablo</c>) ; null hors havre.</summary>
+    public string? JeuDuHavre { get { lock (_verrou) return _entree?.JeuId; } }
+
+    public string? UniversDuHavre { get { lock (_verrou) return _entree?.Univers; } }
+
+    public IReadOnlyList<HeroPresent> Presents { get { lock (_verrou) return _entree?.Presents ?? []; } }
+
+    /// <summary>Entre dans le havre avec ce heros. Rend la raison d'un refus (<c>busy</c>, <c>locked</c>, <c>offline</c>, <c>hero_unavailable</c>, <c>launch_failed</c>...) ou null.</summary>
+    public async Task<string?> EntrerAsync(MultiplayerInstalledGame jeu, string univers, HeroDuJoueur hero, string? poignee, CancellationToken ct)
+    {
+        var chemins = HavreChemins.Pour(_racine, univers);
+        lock (_verrou)
+        {
+            if (_entree is not null)
+            {
+                return "busy";
+            }
+
+            // Une reservation vide : la seconde entree attend la premiere.
+            _entree = new Entree { Hero = hero, Univers = univers, JeuId = jeu.Game.Id, Chemins = chemins, EmpreinteDEntree = string.Empty };
+        }
+
+        try
+        {
+            await RetenterLesDepotsAsync(ct).ConfigureAwait(false);
+            var verrou = await _site.VerrouillerAsync(hero.Id, ct).ConfigureAwait(false);
+            if (!verrou.Ok || verrou.Valeur is null)
+            {
+                _journal?.LogInformation("HAVRE : heros {Heros} non verrouille ({Raison})", hero.Nom, verrou.Raison);
+                return verrou.Raison ?? "hero_unavailable";
+            }
+
+            var maintenant = _maintenant();
+            var pris = new VerrouDuHeros(hero.Id, verrou.Valeur.Jeton, verrou.Valeur.Generation, maintenant, maintenant, maintenant);
+            var recu = await _site.RecupererAsync(hero.Id, ct).ConfigureAwait(false);
+            if (!recu.Ok || recu.Valeur is null || !string.Equals(HavrePur.Hex(recu.Valeur.Octets), recu.Valeur.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                await _site.DeverrouillerAsync(hero.Id, pris.Jeton, CancellationToken.None).ConfigureAwait(false);
+                _journal?.LogWarning("HAVRE : heros {Heros} non recupere ({Raison})", hero.Nom, recu.Raison ?? "empreinte fausse");
+                return recu.Ok ? "bad_hash" : recu.Raison ?? "offline";
+            }
+
+            if (!Preparer(chemins, univers, recu.Valeur.Octets, poignee, hero with { Nom = recu.Valeur.RenameTo ?? hero.Nom }))
+            {
+                await _site.DeverrouillerAsync(hero.Id, pris.Jeton, CancellationToken.None).ConfigureAwait(false);
+                return "disk";
+            }
+
+            var entree = new Entree { Hero = hero, Univers = univers, JeuId = jeu.Game.Id, Chemins = chemins, EmpreinteDEntree = HavrePur.Hex(recu.Valeur.Octets), Verrou = pris };
+            var session = await _lanceur.LancerAsync(new HavreLancement(jeu, univers, chemins), ct).ConfigureAwait(false);
+            if (session is null)
+            {
+                await _site.DeverrouillerAsync(hero.Id, pris.Jeton, CancellationToken.None).ConfigureAwait(false);
+                return "launch_failed";
+            }
+
+            entree.Session = session;
+            lock (_verrou)
+            {
+                _entree = entree;
+            }
+
+            _journal?.LogInformation("HAVRE : {Heros} entre dans le havre de {Univers}", hero.Nom, univers);
+            Change?.Invoke();
+            _ = Task.Run(() => TournerAsync(entree));
+            return null;
+        }
+        finally
+        {
+            lock (_verrou)
+            {
+                if (_entree is { Session: null })
+                {
+                    _entree = null;
+                }
+            }
+        }
+    }
+
+    /// <summary>Demande la sortie du havre (fermeture douce du jeu) ; le depot se fait quand il est sorti. Rend quand c'est fini ou apres 90 s.</summary>
+    public async Task QuitterAsync()
+    {
+        Entree? entree;
+        lock (_verrou)
+        {
+            entree = _entree;
+        }
+
+        if (entree?.Session is not { } session)
+        {
+            return;
+        }
+
+        session.DemanderLaFermeture();
+        try
+        {
+            await session.Sortie.WaitAsync(TimeSpan.FromSeconds(90)).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+        }
+    }
+
+    private bool Preparer(HavreChemins chemins, string univers, byte[] octets, string? poignee, HeroDuJoueur hero)
+    {
+        try
+        {
+            Directory.CreateDirectory(chemins.Echange);
+            foreach (var vieux in new[] { chemins.HeroOut, chemins.HeroMeta, chemins.Moi, chemins.Fantomes, chemins.Portail })
+            {
+                File.Delete(vieux);
+            }
+
+            HavrePur.EcrireAtomique(chemins.HeroIn, octets);
+            var ini = HavrePur.PlayerIni(poignee, hero.Nom);
+            HavrePur.EcrireAtomique(chemins.PlayerIni, ini);
+            // Le coeur lit l'identite la ou l'aventure la pose (identity_file du catalogue) : le meme fichier y est aussi range.
+            HavrePur.EcrireAtomique(Path.Combine(chemins.DossierDeSauvegardes, "devilutionx-nelfeplay", univers, "adventure", "player.ini"), ini);
+            HavrePur.EcrireAtomique(chemins.Fantomes, HavrePur.FantomesJson(_maintenant().Ticks / TimeSpan.TicksPerMillisecond, [], null));
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _journal?.LogWarning(ex, "HAVRE : dossier d'echange non prepare");
+            return false;
+        }
+    }
+
+    private async Task TournerAsync(Entree entree)
+    {
+        var chemins = entree.Chemins;
+        var echecs = 0;
+        var dernierSucces = _maintenant();
+        var fantomesVides = false;
+        MaPosition? precedente = null;
+        var auRepos = false;
+        using var arret = new CancellationTokenSource();
+        var fin = entree.Session!.Sortie;
+        try
+        {
+            while (!fin.IsCompleted)
+            {
+                var maintenant = _maintenant();
+                var position = HavrePur.LirePosition(Lire(chemins.Moi));
+                auRepos = position is not null && precedente is not null && position.X == precedente.X && position.Y == precedente.Y && !position.Marche;
+                precedente = position ?? precedente;
+
+                if (entree.Verrou is { } verrou && !entree.VerrouPerdu)
+                {
+                    switch (HavrePur.ConduiteDuVerrou(verrou, maintenant))
+                    {
+                        case SuiteDuVerrou.Battre:
+                            var battement = await _site.BattreAsync(verrou.HeroId, verrou.Jeton, CancellationToken.None).ConfigureAwait(false);
+                            entree.Verrou = verrou with { DernierEssai = maintenant, DernierBattementReussi = battement.Ok ? maintenant : verrou.DernierBattementReussi };
+                            if (!battement.Ok && battement.Raison == "lock_lost")
+                            {
+                                entree.VerrouPerdu = true;
+                            }
+
+                            break;
+                        case SuiteDuVerrou.Perdu:
+                            entree.VerrouPerdu = true;
+                            _journal?.LogWarning("HAVRE : verrou de {Heros} perdu (aucun battement reussi)", entree.Hero.Nom);
+                            break;
+                    }
+                }
+
+                if (position is not null && entree.Verrou is { } v2)
+                {
+                    var reponse = await _site.SonderAsync(entree.Univers, v2.HeroId, v2.Jeton, position, CancellationToken.None).ConfigureAwait(false);
+                    if (reponse.Ok && reponse.Valeur is { } autres)
+                    {
+                        echecs = 0;
+                        dernierSucces = maintenant;
+                        fantomesVides = false;
+                        // Le site ne rend jamais soi-meme ; garde de plus : le heros local n'est ni un fantome ni une ligne a inviter.
+                        entree.Presents = autres.Where(h => !string.Equals(h.HeroId, entree.Hero.Id, StringComparison.Ordinal)).ToList();
+                        Ecrire(chemins.Fantomes, HavrePur.FantomesJson(Ms(maintenant), entree.Presents, null));
+                        Change?.Invoke();
+                    }
+                    else if (reponse.Raison == "no_lock" && !entree.VerrouPerdu)
+                    {
+                        // Le site ne reconnait plus le verrou (echu, ou repris) : un nouveau verrou, sinon le heros est tenu pour perdu.
+                        var neuf = await _site.VerrouillerAsync(v2.HeroId, CancellationToken.None).ConfigureAwait(false);
+                        if (neuf.Ok && neuf.Valeur is not null)
+                        {
+                            entree.Verrou = v2 with { Jeton = neuf.Valeur.Jeton, Generation = neuf.Valeur.Generation, DernierBattementReussi = maintenant, DernierEssai = maintenant };
+                        }
+                        else if (neuf.Raison != "offline")
+                        {
+                            entree.VerrouPerdu = true;
+                        }
+
+                        echecs++;
+                    }
+                    else
+                    {
+                        echecs++;
+                        if (!fantomesVides && maintenant - dernierSucces >= HavrePur.PeremptionDesFantomes)
+                        {
+                            fantomesVides = true;
+                            entree.Presents = [];
+                            Ecrire(chemins.Fantomes, HavrePur.FantomesJson(Ms(maintenant), [], null));
+                            Change?.Invoke();
+                        }
+                    }
+                }
+
+                if (HavrePur.LirePortail(Lire(chemins.Portail)) is { } portail && portail.T != entree.PortailTraite)
+                {
+                    entree.PortailTraite = portail.T;
+                    QuandUnPortailEstFranchi?.Invoke(portail);
+                }
+
+                try
+                {
+                    await Task.WhenAny(fin, _attendre(HavrePur.CadenceDuSondage(echecs, auRepos), arret.Token)).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _journal?.LogWarning(ex, "HAVRE : boucle du havre interrompue");
+        }
+
+        try
+        {
+            await FinirAsync(entree).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _journal?.LogWarning(ex, "HAVRE : sortie du havre en erreur");
+        }
+        finally
+        {
+            lock (_verrou)
+            {
+                _entree = null;
+            }
+
+            Change?.Invoke();
+        }
+    }
+
+    /// <summary>Une ecriture de la boucle : un fichier que le coeur est en train de lire (partage refuse) se reessaie au tour suivant, jamais la fin du havre.</summary>
+    private void Ecrire(string chemin, string texte)
+    {
+        try
+        {
+            HavrePur.EcrireAtomique(chemin, texte);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _journal?.LogDebug(ex, "HAVRE : {Fichier} non ecrit ce tour-ci", Path.GetFileName(chemin));
+        }
+    }
+
+    private static long Ms(DateTime t) => new DateTimeOffset(DateTime.SpecifyKind(t, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
+
+    private static string? Lire(string chemin)
+    {
+        try
+        {
+            return File.Exists(chemin) ? File.ReadAllText(chemin) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A la sortie : le dernier <c>hero.out</c> (s'il a change) est depose, puis le verrou est rendu. Les pannes se rangent, rien ne se perd.</summary>
+    private async Task FinirAsync(Entree entree)
+    {
+        var c = entree.Chemins;
+        byte[]? octets = null;
+        try
+        {
+            octets = File.Exists(c.HeroOut) ? File.ReadAllBytes(c.HeroOut) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _journal?.LogWarning(ex, "HAVRE : hero.out illisible");
+        }
+
+        var meta = HavrePur.LireHeroJson(Lire(c.HeroMeta));
+        var empreinte = octets is { Length: > 0 } ? HavrePur.Hex(octets) : null;
+        // Le couple hero.json + hero.out ne vaut que si l'empreinte annoncee est celle du fichier (sinon le coeur l'ecrivait encore) : sans cela, rien ne se depose.
+        var coherent = meta is null || empreinte is null || string.Equals(meta.Sha256, empreinte, StringComparison.OrdinalIgnoreCase);
+        if (!coherent)
+        {
+            _journal?.LogWarning("HAVRE : hero.out et hero.json ne concordent pas, aucun depot pour {Heros}", entree.Hero.Nom);
+        }
+
+        var change = coherent && empreinte is not null && !string.Equals(empreinte, entree.EmpreinteDEntree, StringComparison.OrdinalIgnoreCase);
+        var niveau = meta?.Niveau ?? entree.Hero.Niveau;
+        var verrou = entree.Verrou;
+        if (verrou is null)
+        {
+            return;
+        }
+
+        if (change && octets is not null)
+        {
+            if (entree.VerrouPerdu)
+            {
+                Ranger(c.Perdus, entree.Hero.Id, octets, null);
+                _journal?.LogWarning("HAVRE : verrou perdu, le heros {Heros} de la sortie est range sans depot", entree.Hero.Nom);
+                return;
+            }
+
+            var depot = await _site.DeposerAsync(verrou.HeroId, verrou.Jeton, verrou.Generation, octets, niveau, entree.SeanceId, CancellationToken.None).ConfigureAwait(false);
+            if (depot.Ok)
+            {
+                _journal?.LogInformation("HAVRE : heros {Heros} depose (version {Seq})", entree.Hero.Nom, depot.Valeur);
+            }
+            else if (depot.Raison == "offline")
+            {
+                Ranger(c.EnAttente, entree.Hero.Id, octets, new JsonObject { ["hero_id"] = verrou.HeroId, ["token"] = verrou.Jeton, ["generation"] = verrou.Generation, ["level"] = niveau, ["session"] = entree.SeanceId });
+                _journal?.LogWarning("HAVRE : site injoignable, le depot de {Heros} attend", entree.Hero.Nom);
+                return;
+            }
+            else
+            {
+                Ranger(c.Perdus, entree.Hero.Id, octets, null);
+                _journal?.LogWarning("HAVRE : depot de {Heros} refuse ({Raison}), le heros est range", entree.Hero.Nom, depot.Raison);
+            }
+        }
+
+        if (!entree.VerrouPerdu)
+        {
+            await _site.DeverrouillerAsync(verrou.HeroId, verrou.Jeton, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        foreach (var f in new[] { c.HeroIn, c.HeroOut, c.HeroMeta, c.Moi, c.Fantomes, c.Portail })
+        {
+            try
+            {
+                File.Delete(f);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    private void Ranger(string dossier, string heroId, byte[] octets, JsonObject? meta)
+    {
+        try
+        {
+            var nom = heroId + "-" + _maintenant().ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            Directory.CreateDirectory(dossier);
+            HavrePur.EcrireAtomique(Path.Combine(dossier, nom + ".hero"), octets);
+            if (meta is not null)
+            {
+                HavrePur.EcrireAtomique(Path.Combine(dossier, nom + ".json"), meta.ToJsonString());
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _journal?.LogWarning(ex, "HAVRE : heros non range");
+        }
+    }
+
+    /// <summary>Les depots qui attendaient un site joignable (a l'entree suivante) : deposes, ou ranges dans <c>perdus</c> si le site refuse.</summary>
+    internal async Task RetenterLesDepotsAsync(CancellationToken ct)
+    {
+        var dossier = Path.Combine(_racine, "state", "nelfeplay", "haven");
+        if (!Directory.Exists(dossier))
+        {
+            return;
+        }
+
+        foreach (var meta in Directory.EnumerateFiles(dossier, "*.json", SearchOption.AllDirectories).Where(f => f.Contains(Path.DirectorySeparatorChar + "en_attente" + Path.DirectorySeparatorChar, StringComparison.Ordinal)).ToList())
+        {
+            try
+            {
+                var octets = File.ReadAllBytes(Path.ChangeExtension(meta, ".hero"));
+                if (JsonNode.Parse(File.ReadAllText(meta)) is not JsonObject o)
+                {
+                    continue;
+                }
+
+                var depot = await _site.DeposerAsync(o["hero_id"]!.GetValue<string>(), o["token"]!.GetValue<string>(), o["generation"]!.GetValue<long>(), octets,
+                    o["level"]!.GetValue<int>(), o["session"]?.GetValue<string>(), ct).ConfigureAwait(false);
+                if (depot.Raison == "offline")
+                {
+                    return;
+                }
+
+                if (!depot.Ok)
+                {
+                    var perdus = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(meta))!, "perdus");
+                    Directory.CreateDirectory(perdus);
+                    File.Move(Path.ChangeExtension(meta, ".hero"), Path.Combine(perdus, Path.GetFileName(Path.ChangeExtension(meta, ".hero"))), overwrite: true);
+                }
+                else
+                {
+                    File.Delete(Path.ChangeExtension(meta, ".hero"));
+                }
+
+                File.Delete(meta);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or KeyNotFoundException or NullReferenceException or FormatException)
+            {
+                _journal?.LogWarning(ex, "HAVRE : depot en attente illisible ({Fichier})", Path.GetFileName(meta));
+            }
+        }
+    }
+}

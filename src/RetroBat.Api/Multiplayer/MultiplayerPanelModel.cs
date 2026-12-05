@@ -23,7 +23,35 @@ public sealed class MultiplayerPanelModel
         InviteFriends,
         WaitingForFriends,
         WaitingForPlayers,
+        /// <summary>Le quatrieme onglet d'un jeu a heros (05/12) : seulement quand <see cref="AvecHeroes"/> ; jamais dans <see cref="Onglets"/>.</summary>
+        Heroes,
     }
+
+    /// <summary>L'index de l'onglet HEROES quand il existe : apres les trois onglets fixes.</summary>
+    public const int IndexDesHeroes = 3;
+
+    private bool _avecHeroes;
+
+    /// <summary>
+    /// HEROES (05/12) : le jeu a un univers de heros (catalogue Adventure, <c>"heroes": {"universe": ...}</c>) : un quatrieme onglet, a droite de MY ADVENTURES.
+    /// Droite sur MY ADVENTURES y va ; droite sur HEROES (le dernier) rend la main. Sans heros, l'onglet n'existe pas et le modele revient a trois onglets.
+    /// </summary>
+    public bool AvecHeroes
+    {
+        get => _avecHeroes;
+        set
+        {
+            _avecHeroes = value;
+            if (!value && _onglet == IndexDesHeroes)
+            {
+                _onglet = Onglets.Count - 1;
+                _ligne = -1;
+            }
+        }
+    }
+
+    /// <summary>L'index du dernier onglet : celui d'ou droite rend la main a ES.</summary>
+    public int DernierIndex => _avecHeroes ? IndexDesHeroes : Onglets.Count - 1;
 
     public static readonly IReadOnlyList<Onglet> Onglets = [Onglet.InviteFriends, Onglet.WaitingForFriends, Onglet.WaitingForPlayers];
 
@@ -36,6 +64,7 @@ public sealed class MultiplayerPanelModel
     {
         Onglet.InviteFriends => "INVITE",
         Onglet.WaitingForFriends => "WAITING FOR FRIENDS",
+        Onglet.Heroes => "HEROES",
         _ => "FOR PLAYERS…",
     };
 
@@ -77,7 +106,7 @@ public sealed class MultiplayerPanelModel
 
     public Foyer Etat { get; private set; } = Foyer.Ferme;
 
-    public Onglet OngletCourant => Onglets[_onglet];
+    public Onglet OngletCourant => _onglet == IndexDesHeroes ? Onglet.Heroes : Onglets[_onglet];
 
     public int IndexOnglet => _onglet;
 
@@ -158,6 +187,11 @@ public sealed class MultiplayerPanelModel
 
     private static int IndexDe(Onglet onglet)
     {
+        if (onglet == Onglet.Heroes)
+        {
+            return IndexDesHeroes;
+        }
+
         for (var i = 0; i < Onglets.Count; i++)
         {
             if (Onglets[i] == onglet)
@@ -197,13 +231,15 @@ public sealed class MultiplayerPanelModel
         }
     }
 
-    private bool LignesAChoisir => Etat == Foyer.Panneau && (OngletCourant == Onglet.InviteFriends || (ListeDAventures && OngletCourant == Onglet.WaitingForPlayers));
+    private bool LignesAChoisir => Etat == Foyer.Panneau && LigneChoisissable;
+
+    private bool LigneChoisissable => OngletCourant == Onglet.InviteFriends || OngletCourant == Onglet.Heroes || (ListeDAventures && OngletCourant == Onglet.WaitingForPlayers);
 
     /// <summary>Le nombre de lignes de l'onglet courant, pour borner ▲▼.</summary>
     public void PoserLesLignes(int nombre)
     {
         _lignes = Math.Max(0, nombre);
-        _ligne = !(OngletCourant == Onglet.InviteFriends || (ListeDAventures && OngletCourant == Onglet.WaitingForPlayers)) || _lignes == 0 ? -1 : Math.Clamp(_ligne, -1, _lignes - 1);
+        _ligne = !LigneChoisissable || _lignes == 0 ? -1 : Math.Clamp(_ligne, -1, _lignes - 1);
     }
 
     public Effet Gauche()
@@ -237,7 +273,7 @@ public sealed class MultiplayerPanelModel
         }
 
         _aNavigue = true;
-        if (_onglet == Onglets.Count - 1)
+        if (_onglet == DernierIndex)
         {
             // DROITE sur le dernier onglet (retour du user, 04/12) : la main revient a ES, le panneau RESTE OUVERT (gauche y revient).
             Etat = Foyer.MenuEs;

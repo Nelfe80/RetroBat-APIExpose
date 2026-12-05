@@ -142,6 +142,7 @@ public sealed partial class AdventureSeanceService
 
         _seances.TryRemove(room.Room, out _);
         seance.Suivi?.Cancel();
+        await DeposerLeHerosAsync(room, seance).ConfigureAwait(false);
         if (Stockage is not { } stockage)
         {
             return;

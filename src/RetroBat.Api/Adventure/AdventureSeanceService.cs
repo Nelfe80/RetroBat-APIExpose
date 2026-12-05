@@ -97,6 +97,10 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
     private readonly Func<DateTime> _maintenant;
     private readonly Func<string?> _langueDeLaBorne;
     private readonly ILogger<AdventureSeanceService>? _journal;
+
+    /// <summary>LE HEROS NAIT D'UNE AVENTURE (05/12) : a la fin de la seance d'un jeu a heros, naissance ou version de plus du heros joue. Pose par Program.cs ; absent : rien.</summary>
+    public Havre.HerosDeSeance? Heros { get; set; }
+
     private readonly ConcurrentDictionary<string, Seance> _seances = new(StringComparer.Ordinal);
 
     internal sealed class Seance
@@ -982,6 +986,8 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
             return;
         }
 
+        await DeposerLeHerosAsync(room, seance).ConfigureAwait(false);
+
         seance.Suivi?.Cancel();
         if (seance.Groupe is not null)
         {
@@ -1023,6 +1029,26 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
         }
     }
 
+
+    /// <summary>Le heros joue devient celui du joueur (naissance) ou sa version suivante, pour un jeu qui porte un univers de heros. Jamais bloquant.</summary>
+    internal async Task DeposerLeHerosAsync(MultiplayerRoom room, Seance seance)
+    {
+        if (Heros is not { } heros || _catalogue?.Entrees(out _).FirstOrDefault(e => e.Jeu.Id == room.Game)?.Jeu.Heroes?.Universe is not { Length: > 0 } univers)
+        {
+            return;
+        }
+
+        try
+        {
+            using var limite = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var suite = await heros.FinDeSeanceAsync(univers, seance.DossierDesSauvegardes, room.Players.FirstOrDefault(j => j.You)?.Handle, seance.Aventure.Id, limite.Token).ConfigureAwait(false);
+            _journal?.LogInformation("ADVENTURE : heros de la seance de {Aventure} : {Suite}", seance.Aventure.Id, suite);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException)
+        {
+            _journal?.LogDebug(ex, "ADVENTURE : heros de la seance non depose");
+        }
+    }
 
     // ── pour les routes locales ────────────────────────────────────────────────────────────────────
 

@@ -609,6 +609,7 @@ public sealed partial class MultiplayerPanelService
         var enAventure = EnAventure(jeu);
         _ = Task.Run(() => QuitterLesSallesSeulesAsync(jeu.Game.Id));
         if (enAventure) _ = ChargerLesAventuresAsync(jeu);
+        if (JeuAHeros(jeu, enAventure)) _ = ChargerLesHerosAsync(jeu);
         if (rejoindre && !enAventure)
         {
             var refus = await _session.RejoindreAsync(cheminDuJeu, ct).ConfigureAwait(false);
@@ -818,6 +819,12 @@ public sealed partial class MultiplayerPanelService
     /// </summary>
     private async Task PartirAsync(MultiplayerInstalledGame jeu)
     {
+        // Le havre se ferme avant l'aventure (le heros est depose et libere) : le groupe part de la ville de l'aventure.
+        if (Havre is { EnCours: true } havreOuvert)
+        {
+            await havreOuvert.QuitterAsync().ConfigureAwait(false);
+        }
+
         var room = RoomDuJeu();
         if (room is null)
         {
@@ -1450,7 +1457,10 @@ public sealed partial class MultiplayerPanelService
 
     /// <summary>Pose le drapeau de l'onglet de la salle d'un jeu d'Adventure (ni salle, ni offre, ni aventure qui vient de s'ouvrir : cache). Sous le verrou.</summary>
     private void RecalculerLOngletDeSalle()
-        => _modele.OngletDeSalleCache = false;   // 04/12 : trois onglets fixes, l'onglet du milieu est toujours la
+    {
+        _modele.OngletDeSalleCache = false;   // 04/12 : trois onglets fixes, l'onglet du milieu est toujours la
+        _modele.AvecHeroes = JeuAHeros(_jeu, _jeu is { } pourLesHeros && EnAventure(pourLesHeros));   // 05/12 : le quatrieme onglet HEROES
+    }
 
     private void PoserLaPorteDeLEntree()
         => _modele.PoserLaPorte(_jeu is { } aventureDeLaPorte && EnAventure(aventureDeLaPorte)
@@ -1702,6 +1712,12 @@ public sealed partial class MultiplayerPanelService
     /// </summary>
     public async Task AccepterInvitationAsync(string identifiant, CancellationToken ct = default)
     {
+        // Rejoindre une aventure depuis le havre : le havre se ferme d'abord (heros depose, verrou rendu).
+        if (Havre is { EnCours: true } havreOuvert)
+        {
+            await havreOuvert.QuitterAsync().ConfigureAwait(false);
+        }
+
         MultiplayerInvitation? invitation;
         lock (_verrou)
         {
@@ -1873,7 +1889,11 @@ public sealed partial class MultiplayerPanelService
                 _ = QuitterToutAsync();
                 return;
             case MultiplayerPanelModel.Effet.AgirSurLaLigne:
-                if (_modele.ListeDAventures && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForPlayers)
+                if (_modele.OngletCourant == MultiplayerPanelModel.Onglet.Heroes)
+                {
+                    _ = Task.Run(AgirSurUnHeroAsync);
+                }
+                else if (_modele.ListeDAventures && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForPlayers)
                 {
                     _ = Task.Run(ChoisirLAventureAsync);
                 }
@@ -1887,6 +1907,11 @@ public sealed partial class MultiplayerPanelService
                 if (_modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForPlayers && _jeu is { } pourLesAventures && EnAventure(pourLesAventures))
                 {
                     _ = ChargerLesAventuresAsync(pourLesAventures);
+                }
+
+                if (_modele.OngletCourant == MultiplayerPanelModel.Onglet.Heroes && _jeu is { } pourLesHeros && Havre is not { EnCours: true })
+                {
+                    _ = ChargerLesHerosAsync(pourLesHeros);
                 }
 
                 // FOR PLAYERS… et FOR FRIENDS sont deux gamerooms : passer de l'un a l'autre en change (28/10).
@@ -1997,6 +2022,7 @@ public sealed partial class MultiplayerPanelService
 
     private void SurChangement(MultiplayerEtat etat)
     {
+        FermerLeHavreSiUneAventurePart(etat);
         MultiplayerRoom? aPresenter = null;
         lock (_verrou)
         {
@@ -2417,8 +2443,10 @@ public sealed partial class MultiplayerPanelService
         => salle || (invitations == 0 && aventures == 0) ? MultiplayerPanelModel.Onglet.WaitingForFriends : MultiplayerPanelModel.Onglet.WaitingForPlayers;
 
     /// <summary>Pur : les trois onglets d'un jeu d'Adventure, toujours presents, dans l'ordre : INVITE, le milieu (nom de l'aventure de la salle, NEW ADVENTURE sinon), MY ADVENTURES.</summary>
-    internal static IReadOnlyList<string> OngletsAventure(string titreInvite, string? nomDeLaSalle, string titreNouvelle, string titreListe)
-        => [titreInvite, InvitationsCiblees.TitreDeLOngletDeSalle(nomDeLaSalle, titreNouvelle), titreListe];
+    internal static IReadOnlyList<string> OngletsAventure(string titreInvite, string? nomDeLaSalle, string titreNouvelle, string titreListe, string? titreHeroes = null)
+        => titreHeroes is null
+            ? [titreInvite, InvitationsCiblees.TitreDeLOngletDeSalle(nomDeLaSalle, titreNouvelle), titreListe]
+            : [titreInvite, InvitationsCiblees.TitreDeLOngletDeSalle(nomDeLaSalle, titreNouvelle), titreListe, titreHeroes];
 
     /// <summary>Pur : la consigne a poser AU CENTRE de l'onglet CREATE (le joueur n'a aucune aventure pour ce jeu), vide sinon (liste, chargement, hors ligne).</summary>
     internal static string ConsigneAuCentre(RetroBat.Api.Adventure.AventuresDuJeu? etat, string ligneDuHaut)
@@ -2485,6 +2513,8 @@ public sealed partial class MultiplayerPanelService
         // (▲▼ puis A en choisit une), ou « NO ADVENTURE YET ».
         var nouvelle = estAventure && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForPlayers;
         _modele.ListeDAventures = estAventure;
+        _modele.AvecHeroes = JeuAHeros(jeu, estAventure);
+        var surLesHeros = _modele.AvecHeroes && _modele.OngletCourant == MultiplayerPanelModel.Onglet.Heroes;
         // LES INVITATIONS (04/12) : celles du genre de CE panneau, la plus recente d'abord ; celle d'un autre genre pour ce jeu dit ou aller.
         var genreDuPanneau = estAventure ? GenreDInvitation.Aventure : GenreDInvitation.Multiplayer;
         var toutes = jeu is null ? [] : LesInvitations();
@@ -2500,7 +2530,20 @@ public sealed partial class MultiplayerPanelService
         string? infoDeLaNouvelle = null;
         var consigne = string.Empty;
         // INVITE sans ami : le texte au centre (jamais rien). « LOADING » tant que la liste n'est pas lue ; le site muet ne se distingue pas d'une liste vide.
-        if (!surUneSalle && lignes.Count == 0)
+        List<LeaderboardOverlayService.LigneDeDefi>? lignesDesHeros = null;
+        if (surLesHeros)
+        {
+            // L'ONGLET HEROES (05/12) : les heros du joueur, ou les heros presents dans le havre ; ni amis ni salle.
+            lignes = [];
+            var havre = Havre is { EnCours: true } h ? h : null;
+            var mesHeros = _heros is { } lus && jeu is not null && lus.Jeu == jeu.Game.Id ? lus.Liste : null;
+            var presentsDuHavre = havre?.Presents;
+            lignesDesHeros = LesLignesDesHeros(mesHeros, presentsDuHavre, havre is not null, Texte);
+            consigne = ConsigneDesHeros(mesHeros, _heros is { } deja && jeu is not null && deja.Jeu == jeu.Game.Id, presentsDuHavre, havre is not null, Texte);
+            infoDeLaNouvelle = InfoDesHeros(havre is not null, presentsDuHavre?.Count ?? 0, Texte);
+            _modele.PoserLesLignes(lignesDesHeros?.Count ?? 0);
+        }
+        else if (!surUneSalle && lignes.Count == 0)
         {
             consigne = _amisLus ? Texte("multiplayer.friends.none", "No friends online") : Texte("adventure.new.loading", "LOADING...");
         }
@@ -2525,7 +2568,7 @@ public sealed partial class MultiplayerPanelService
                 _modele.PreselectionnerLaLigne(0);
             }
         }
-        else
+        else if (!surLesHeros)
         {
             _modele.PoserLesLignes(lignes.Count(ligne => !ligne.Libre));
         }
@@ -2533,7 +2576,9 @@ public sealed partial class MultiplayerPanelService
         var laFiche = LaFicheDeLaLigne(jeu?.Game.Id, nouvelle && consigne.Length == 0, Texte, invitations.Count);
         var (selection, selectionCourante) = surUneSalle ? LaBandeDesPersonnages() : (null, -1);
 
-        var message = _refus is "adventure_started" ? Texte("adventure.new.started", "NEW ADVENTURE STARTED")
+        var message = _refus is { } refusDuHavre && refusDuHavre.StartsWith("haven:", StringComparison.Ordinal)
+                ? Texte("haven.refused." + refusDuHavre[6..], TexteDuRefusDuHavre(refusDuHavre[6..]))
+            : _refus is "adventure_started" ? Texte("adventure.new.started", "NEW ADVENTURE STARTED")
             : _refus is "adventure_selected" ? Texte("adventure.new.selected", "ADVENTURE SELECTED")
             : _refus is "adventure_duplicated" ? Texte("adventure.duplicate.done", "Adventure \"{name}\" created from the latest save. The original does not change.").Replace("{name}", _copieFaite ?? string.Empty, StringComparison.Ordinal).Replace("%nom%", _copieFaite ?? string.Empty, StringComparison.Ordinal)
             : _refus is { Length: > 0 } refus ? TexteDuRefus(refus, estAventure, T, Texte)
@@ -2553,7 +2598,7 @@ public sealed partial class MultiplayerPanelService
                 // ADVENTURE : « reprendre » est la salle de l'aventure (retiree sans salle), « nouvelle » en commence une autre (A maintenu).
                 // 04/12 : trois onglets FIXES. Celui du milieu est la grille de la salle : NEW ADVENTURE, ou le NOM DE L'AVENTURE de la salle (coupe).
                 ? OngletsAventure(MultiplayerPanelModel.Titre(MultiplayerPanelModel.Onglet.InviteFriends), NomDeLAventureDeLaSalle(RoomDuJeu()),
-                    Texte("adventure.tab.new", "NEW ADVENTURE"), T("adventure.tab.list"))
+                    Texte("adventure.tab.new", "NEW ADVENTURE"), T("adventure.tab.list"), _modele.AvecHeroes ? Texte("heroes.tab", "HEROES") : null)
                 : MultiplayerPanelModel.Onglets.Select(MultiplayerPanelModel.Titre).ToList(),
             _modele.IndexAffiche,
             _modele.Etat == MultiplayerPanelModel.Foyer.Panneau,
@@ -2561,7 +2606,7 @@ public sealed partial class MultiplayerPanelService
             infoDeLaNouvelle ?? (estAventure ? InfoDuJeuAventure(
                 room is not null ? NomDuJeu(room.Game) : jeu!.Game.Name,
                 _aventures is { } vues && vues.Jeu == (room?.Game ?? jeu!.Game.Id) ? vues.Contenu.Version : null, Texte) : classique ? T(classe ? "multiplayer.info.classic_ranked" : room is { EstClassic: true } && _jeuOuvert is { } ouvertInfo && _session.ProposeLesDeuxModes(ouvertInfo) ? T("multiplayer.info.classic_mode") : T("multiplayer.info.classic")) : LeRoulement(jeu?.Game, DateTimeOffset.UtcNow, T)),
-            nouvelle ? string.Empty : presents + "/" + max,
+            nouvelle || surLesHeros ? string.Empty : presents + "/" + max,
             room is { State: "countdown", CountdownMs: { } ms } ? DateTime.UtcNow.AddMilliseconds(ms) : null,
             lignes,
             _modele.Ligne,
@@ -2585,8 +2630,9 @@ public sealed partial class MultiplayerPanelService
             // Un jeu vu depuis la collection ADVENTURE (ou la seance d'une aventure) porte le logo d'ADVENTURE, pas celui de MULTIPLAYER.
             Logo: jeu is not null && EnAventure(jeu) ? RetroBat.Api.Adventure.AdventureCollection.Logo : null,
             Consigne: consigne,
-            ListeDAventures: nouvelle && consigne.Length == 0 ? LesLignesDeLaListe(_aventures is { } lues2 && lues2.Jeu == jeu!.Game.Id ? lues2.Contenu : null, jeu!.Game.Name, Texte, invitations) : null,
-            ColonnesDeLaListe: nouvelle ? [Texte("adventure.column.date", "DATE"), Texte("adventure.column.players", "PLAYERS")] : null,
+            ListeDAventures: surLesHeros ? lignesDesHeros : nouvelle && consigne.Length == 0 ? LesLignesDeLaListe(_aventures is { } lues2 && lues2.Jeu == jeu!.Game.Id ? lues2.Contenu : null, jeu!.Game.Name, Texte, invitations) : null,
+            ColonnesDeLaListe: surLesHeros ? [Texte("heroes.column.class", "CLASS"), Texte("heroes.column.level", "LEVEL")]
+                : nouvelle ? [Texte("adventure.column.date", "DATE"), Texte("adventure.column.players", "PLAYERS")] : null,
             FicheDeLAventure: laFiche.Champs,
             CleDeLaCapture: laFiche.Sha,
             CaptureDeLAventure: laFiche.Capture);
@@ -3505,6 +3551,19 @@ public sealed partial class MultiplayerPanelService
         {
             aides.Add(new("dpad_updown", T("multiplayer.help.choose")));
             aides.Add(new(_glypheValider, T("multiplayer.help.invite")));
+        }
+        else if (_modele.OngletCourant == MultiplayerPanelModel.Onglet.Heroes)
+        {
+            if (_modele.Ligne >= -1 && Havre is { EnCours: true, Presents.Count: > 0 })
+            {
+                aides.Add(new("dpad_updown", T("multiplayer.help.choose")));
+                aides.Add(new(_glypheValider, Texte("haven.help.invite", "invite")));
+            }
+            else if (Havre is not { EnCours: true } && _heros is { Liste.Count: > 0 })
+            {
+                aides.Add(new("dpad_updown", T("multiplayer.help.choose")));
+                aides.Add(new(_glypheValider, Texte("heroes.help.enter", "enter the haven")));
+            }
         }
         else if (_modele.ListeDAventures && _modele.OngletCourant == MultiplayerPanelModel.Onglet.WaitingForPlayers)
         {

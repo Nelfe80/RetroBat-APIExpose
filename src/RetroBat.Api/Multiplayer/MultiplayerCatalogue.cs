@@ -168,6 +168,13 @@ public sealed record MultiplayerGame
     [JsonPropertyName("identity_file")]
     public string? IdentityFile { get; init; }
 
+    /// <summary>
+    /// JEU A HEROS (05/12, Heroes v0.2 et Havres v0.1) : le jeu porte un univers de heros personnels (<c>"heroes": {"universe": "diablo"}</c>) ; son
+    /// panneau Adventure a alors un quatrieme onglet HEROES. Absent : trois onglets, aucun havre.
+    /// </summary>
+    [JsonPropertyName("heroes")]
+    public MultiplayerHeroes? Heroes { get; init; }
+
     /// <summary>Options du coeur propres a ce jeu (un reglage DIP d'arcade), les memes sur toutes les bornes.</summary>
     [JsonPropertyName("options")]
     public IReadOnlyDictionary<string, string>? Options { get; init; }
@@ -2715,4 +2722,11 @@ public sealed class MultiplayerCatalogueStore
     };
 
     private static string Propre(string? valeur) => (valeur ?? string.Empty).Trim().ToLowerInvariant();
+}
+
+/// <summary>L'univers de heros d'un jeu (<c>diablo</c>), cle de ses heros, de son havre et de ses verrous.</summary>
+public sealed record MultiplayerHeroes
+{
+    [JsonPropertyName("universe")]
+    public string Universe { get; init; } = string.Empty;
 }
