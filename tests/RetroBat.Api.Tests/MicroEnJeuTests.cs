@@ -148,6 +148,19 @@ public sealed class MicroEnJeuTests
         => Salle(room, jeu, "countdown", false, 2) with { CountdownMs = resteMs };
 
     [Fact]
+    public void L_annulation_de_l_hote_sans_invite_part_au_plus_tard_a_140_s_du_lancement_de_la_salle()
+    {
+        var lancee = new DateTime(2026, 12, 6, 0, 57, 0, DateTimeKind.Utc);
+        Assert.Equal(TimeSpan.FromSeconds(140), MultiplayerPanelService.TempsAvantAnnulation(lancee, lancee));
+        // Le jeu arrive 85 s apres le lancement de la salle : il ne reste que 55 s, pas 150.
+        Assert.Equal(TimeSpan.FromSeconds(55), MultiplayerPanelService.TempsAvantAnnulation(lancee, lancee.AddSeconds(85)));
+        Assert.Equal(TimeSpan.Zero, MultiplayerPanelService.TempsAvantAnnulation(lancee, lancee.AddSeconds(140)));
+        Assert.Equal(TimeSpan.Zero, MultiplayerPanelService.TempsAvantAnnulation(lancee, lancee.AddSeconds(200)));
+        // Marge sous la tolerance du site (150 s).
+        Assert.True(MultiplayerPanelService.LimiteDAnnulation < TimeSpan.FromSeconds(150));
+    }
+
+    [Fact]
     public void Sortir_du_panneau_quitte_une_salle_en_attente_ou_un_decompte_qui_a_du_temps()
     {
         Assert.True(MultiplayerPanelService.PeutQuitterEnSortant(Salle("a", "sf2", "waiting", false, 1), null));

@@ -1014,7 +1014,7 @@ public sealed class MultiplayerLaunchService : IHostedService
             // 90 s) n'est pas son arrivee. Le journal de RetroArch dit « a rejoint ... joueur N » ; jusque-la l'ecran de lancement reste
             // (« On attend <pseudo>... »), 150 s au plus depuis le jeu. Sans invite alors, la rencontre est annulee, jamais jouee seul.
             var attendus = Math.Max(1, room.Players.Count(joueur => joueur.Seat is not null) - 1);
-            var reste = PatienceDeLArrivee - (DateTime.UtcNow - debut);
+            var reste = TimeSpan.FromTicks(Math.Min((PatienceDeLArrivee - (DateTime.UtcNow - debut)).Ticks, _panneau.TempsAvantLAnnulation().Ticks));
             var vus = await _attente.AttendreLesInvitesAsync(MultiplayerAttenteDesInvites.CheminDuJournal, attendus,
                 reste > TimeSpan.Zero ? reste : TimeSpan.Zero, null, jeton, depuisLaLigne).ConfigureAwait(false);
             if (vus >= attendus)

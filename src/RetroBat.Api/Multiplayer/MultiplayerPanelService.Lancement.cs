@@ -23,6 +23,29 @@ public sealed partial class MultiplayerPanelService
 {
     private static readonly TimeSpan AttenteTropLongue = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan TenueMax = TimeSpan.FromSeconds(150);
+
+    /// <summary>
+    /// LA LIMITE D'ANNULATION D'UN HOTE SANS INVITE (06/12) : le site ne compte pas un depart d'hote comme un abandon tant qu'on est « avant le vrai
+    /// depart » : sans <c>guests_in_at</c>, seulement dans les 150 s (DEPART_PRESUME_SECONDES) depuis le passage de la salle en launching. La borne
+    /// annule donc au plus tard 140 s apres l'heure ou elle a vu la salle partir (jamais depuis l'arrivee du jeu, qui vient jusqu'a 85 s plus tard).
+    /// </summary>
+    internal static readonly TimeSpan LimiteDAnnulation = TimeSpan.FromSeconds(140);
+
+    /// <summary>Le temps qu'il reste avant l'annulation, depuis l'heure de lancement de la salle ; zero une fois la limite passee. Pur.</summary>
+    internal static TimeSpan TempsAvantAnnulation(DateTime lanceeUtc, DateTime maintenantUtc)
+    {
+        var reste = lanceeUtc + LimiteDAnnulation - maintenantUtc;
+        return reste > TimeSpan.Zero ? reste : TimeSpan.Zero;
+    }
+
+    /// <summary>Le temps qu'il reste a l'hote pour que son invite arrive, avant d'annuler (voir <see cref="LimiteDAnnulation"/>).</summary>
+    public TimeSpan TempsAvantLAnnulation()
+    {
+        lock (_verrou)
+        {
+            return _presenteeDepuis == default ? LimiteDAnnulation : TempsAvantAnnulation(_presenteeDepuis, DateTime.UtcNow);
+        }
+    }
     /// <summary>Le plancher de la tenue de l'invite, et sa tenue entiere quand le journal de RetroArch ne se lit pas.</summary>
     internal static readonly TimeSpan TenueDeLInvite = TimeSpan.FromSeconds(3);
     /// <summary>
