@@ -120,35 +120,18 @@ public class MultiplayerPanelModelTests
     }
 
     [Fact]
-    public void B_maintenu_avec_la_main_quitte_la_salle_et_ne_quitte_plus_tout_sans_la_main()
+    public void B_court_et_B_maintenu_ferment_pareil_le_service_quitte_la_salle()
     {
         var m = new M();
         m.Ouvrir();
         m.Gauche();
-        Assert.Equal(M.Effet.QuitterLaGameroom, m.AnnulerMaintenu());
+        Assert.Equal(M.Effet.Fermer, m.AnnulerMaintenu());
         Assert.Equal(M.Foyer.Ferme, m.Etat);
         Assert.Equal(M.Effet.Rien, m.AnnulerMaintenu());
 
-        // Sans la main : plus d'effet « tout quitter », le panneau se ferme seulement.
+        // Sans la main (ES navigue, le panneau reste affiche) : meme effet, le service quitte la salle.
         m.Ouvrir();
-        Assert.Equal(M.Effet.Fermer, m.AnnulerMaintenu());
-        Assert.Equal(M.Foyer.Ferme, m.Etat);
-        m.Ouvrir();
-        m.Gauche();
-        Assert.True(m.RendreLaMain());
-        Assert.NotEqual(M.Effet.QuitterTouteLaSelection, m.AnnulerMaintenu());
-    }
-
-    [Fact]
-    public void R_maintenu_quitte_toute_la_selection_seulement_avec_la_main()
-    {
-        var m = new M();
-        Assert.Equal(M.Effet.Rien, m.ToutQuitterMaintenu());   // ferme
-        m.Ouvrir();
-        Assert.Equal(M.Effet.Rien, m.ToutQuitterMaintenu());   // affiche sans la main
-        Assert.Equal(M.Foyer.MenuEs, m.Etat);
-        m.Gauche();
-        Assert.Equal(M.Effet.QuitterTouteLaSelection, m.ToutQuitterMaintenu());
+        Assert.Equal(M.Effet.Fermer, m.Annuler());
         Assert.Equal(M.Foyer.Ferme, m.Etat);
     }
 

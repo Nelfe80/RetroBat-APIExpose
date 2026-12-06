@@ -144,35 +144,45 @@ public sealed class MicroEnJeuTests
             Players = Enumerable.Range(0, presents).Select(_ => new MultiplayerJoueur { Present = true }).ToList(),
         };
 
+    private static MultiplayerRoom SalleDecompte(string room, string jeu, int resteMs)
+        => Salle(room, jeu, "countdown", false, 2) with { CountdownMs = resteMs };
+
     [Fact]
-    public void Chaque_panneau_ne_voit_que_ses_salles()
+    public void Sortir_du_panneau_quitte_une_salle_en_attente_ou_un_decompte_qui_a_du_temps()
     {
-        var salles = new[]
-        {
-            Salle("a", "sf2", "waiting", false, 1), Salle("b", "mana", "waiting", true, 1),
-            Salle("c", "kirby", "countdown", true, 2), Salle("d", "zelda", "playing", true, 2),
-        };
-        Assert.Equal(["a"], MultiplayerPanelService.SelectionDuPanneau(salles, false).Select(r => r.Room));
-        Assert.Equal(["b", "c"], MultiplayerPanelService.SelectionDuPanneau(salles, true).Select(r => r.Room));
+        Assert.True(MultiplayerPanelService.PeutQuitterEnSortant(Salle("a", "sf2", "waiting", false, 1), null));
+        Assert.True(MultiplayerPanelService.PeutQuitterEnSortant(SalleDecompte("a", "sf2", 12_000), null));
+        Assert.True(MultiplayerPanelService.PeutQuitterEnSortant(Salle("a", "sf2", "countdown", false, 2), null));   // decompte sans reste connu
+        Assert.True(MultiplayerPanelService.PeutQuitterEnSortant(Salle("b", "mana", "waiting", true, 1), null));      // aventure : meme regle
     }
 
     [Fact]
-    public void B_maintenu_sans_la_main_quitte_toute_la_selection_du_genre_du_panneau_sauf_le_lancement_en_cours()
+    public void Sortir_du_panneau_ne_casse_ni_une_partie_lancee_ni_les_dernieres_secondes_d_un_decompte()
+    {
+        // Le decompte se fige dans ses 5 dernieres secondes (site) : la marge du sondage porte la garde a 6 s.
+        Assert.False(MultiplayerPanelService.PeutQuitterEnSortant(SalleDecompte("a", "sf2", 5_000), null));
+        Assert.False(MultiplayerPanelService.PeutQuitterEnSortant(SalleDecompte("a", "sf2", 6_000), null));
+        Assert.True(MultiplayerPanelService.PeutQuitterEnSortant(SalleDecompte("a", "sf2", 6_001), null));
+        Assert.False(MultiplayerPanelService.PeutQuitterEnSortant(Salle("a", "sf2", "launching", false, 2), null));
+        Assert.False(MultiplayerPanelService.PeutQuitterEnSortant(Salle("a", "sf2", "playing", false, 2), null));
+        Assert.False(MultiplayerPanelService.PeutQuitterEnSortant(Salle("a", "sf2", "finished", false, 2), null));
+        // Le jeu demarre sur cette borne : jamais, meme en attente.
+        Assert.False(MultiplayerPanelService.PeutQuitterEnSortant(Salle("a", "sf2", "waiting", false, 1), "a"));
+        Assert.True(MultiplayerPanelService.PeutQuitterEnSortant(Salle("a", "sf2", "waiting", false, 1), "autre"));
+    }
+
+    [Fact]
+    public void Une_seule_salle_a_la_fois_les_autres_jeux_en_attente_se_quittent_sans_toucher_aux_parties_ni_aux_aventures()
     {
         var salles = new[]
         {
-            Salle("a", "sf2", "waiting", false, 1), Salle("a2", "tmnt", "countdown", false, 2),
-            Salle("b", "mana", "waiting", true, 1), Salle("c", "kirby", "countdown", true, 2),
-            Salle("d", "zelda", "playing", true, 2), Salle("e", "mk", "playing", false, 2),
+            Salle("a", "sf2", "waiting", false, 1), Salle("a2", "tmnt", "waiting", false, 1), Salle("a3", "mk", "playing", false, 2),
+            Salle("b", "mana", "waiting", true, 1), SalleDecompte("c", "kof", 3_000), SalleDecompte("d", "fatal", 20_000),
         };
-        // MULTIPLAYER : seulement les salles qui ne sont pas des aventures, en attente ou en decompte.
-        Assert.Equal(["a", "a2"], MultiplayerPanelService.SallesAQuitter(salles, false, null).Select(r => r.Room));
-        // Adventure : les aventures en attente ou en decompte, jamais celle qui joue.
-        Assert.Equal(["b", "c"], MultiplayerPanelService.SallesAQuitter(salles, true, null).Select(r => r.Room));
-        // Une salle dont le jeu demarre sur cette borne n'est jamais quittee (meme garde que QuitterAsync).
-        Assert.Equal(["a"], MultiplayerPanelService.SallesAQuitter(salles, false, "a2").Select(r => r.Room));
-        Assert.Equal(["c"], MultiplayerPanelService.SallesAQuitter(salles, true, "b").Select(r => r.Room));
-        Assert.Empty(MultiplayerPanelService.SallesAQuitter([], false, null));
+        // Le panneau de sf2 s'ouvre : tmnt (attente) et fatal (decompte long) se quittent ; mk joue, kof est fige, mana est une aventure.
+        Assert.Equal(["a2", "d"], MultiplayerPanelService.SallesDAutresJeux(salles, "sf2", null).Select(r => r.Room));
+        Assert.Equal(["d"], MultiplayerPanelService.SallesDAutresJeux(salles, "sf2", "a2").Select(r => r.Room));
+        Assert.Empty(MultiplayerPanelService.SallesDAutresJeux([], "sf2", null));
     }
 
     [Theory]

@@ -6,8 +6,8 @@ namespace RetroBat.Api.Multiplayer;
 ///
 /// Les onglets se rangent de droite a gauche pour suivre le geste : on entre depuis le menu d'ES par
 /// ◄ sur WAITING FOR PLAYERS…, puis ◄ mene a WAITING FOR FRIENDS, puis a INVITE FRIENDS (le mur).
-/// ► sur l'onglet de droite rend la main a ES. B rend aussi la main ; B MAINTENU quitte la gameroom
-/// (V24-07) ; ▲▼ choisit une ligne ; A agit sur la ligne (inviter un ami).
+/// ► sur l'onglet de droite rend la main a ES. B ferme le panneau ET quitte la gameroom
+/// (06/12) ; ▲▼ choisit une ligne ; A agit sur la ligne (inviter un ami).
 ///
 /// LES GAMEROOMS D'AMIS (28/10) : FOR PLAYERS… est la gameroom publique, WAITING FOR FRIENDS une gameroom reservee aux
 /// amis de son ouvreur ; passer de l'un a l'autre change de gameroom (le service s'en charge). X regle, chez l'ouvreur, le
@@ -83,9 +83,6 @@ public sealed class MultiplayerPanelModel
         Fermer,
         ChargerLOnglet,
         AgirSurLaLigne,
-        QuitterLaGameroom,
-        /// <summary>R maintenu avec la main au panneau (04/12, un seul B ferme) : toutes les salles de la selection en attente.</summary>
-        QuitterTouteLaSelection,
     }
 
     private int _onglet = Onglets.Count - 1;
@@ -323,7 +320,7 @@ public sealed class MultiplayerPanelModel
             case Foyer.Panneau:
             case Foyer.MenuEs:
                 // UN SEUL B FERME (04/12) : avec la main, le panneau se ferme et la rend a ES d'un coup (le B est deja relache,
-                // ES ne le voit pas). Fermer le panneau veut dire attendre depuis « Votre selection » (V24-09).
+                // ES ne le voit pas). Fermer le panneau d'un jeu quitte sa salle (06/12) : le service s'en charge.
                 Fermer();
                 return Effet.Fermer;
             default:
@@ -347,33 +344,7 @@ public sealed class MultiplayerPanelModel
     }
 
     /// <summary>
-    /// B maintenu : avec la main au panneau, le joueur quitte la gameroom du jeu affiche. Panneau seulement affiche (ES a la
-    /// main) : comme un B court, il se ferme. Tout quitter est a R (<see cref="ToutQuitterMaintenu"/>, 04/12).
+    /// B maintenu (06/12) : comme B court. Fermer le panneau d'un jeu, c'est quitter sa salle (le service s'en charge) : un geste de plus n'a plus de sens.
     /// </summary>
-    public Effet AnnulerMaintenu()
-    {
-        switch (Etat)
-        {
-            case Foyer.Panneau:
-                Fermer();
-                return Effet.QuitterLaGameroom;
-            case Foyer.MenuEs:
-                Fermer();
-                return Effet.Fermer;
-            default:
-                return Effet.Rien;
-        }
-    }
-
-    /// <summary>R maintenu, avec la main au panneau seulement : quitter toutes les salles de la selection (decision du user du 04/12).</summary>
-    public Effet ToutQuitterMaintenu()
-    {
-        if (Etat != Foyer.Panneau)
-        {
-            return Effet.Rien;
-        }
-
-        Fermer();
-        return Effet.QuitterTouteLaSelection;
-    }
+    public Effet AnnulerMaintenu() => Annuler();
 }

@@ -15,8 +15,8 @@ namespace RetroBat.Api.Multiplayer;
 ///     place dans une gameroom tout de suite, deja pret, et voit qui l'attend ;
 ///   - la PRESENTATION, « Les joueurs se synchronisent… », du decompte jusqu'a l'arrivee du jeu ;
 ///   - le RESULTAT, apres la partie : les joueurs, la duree, « Rejouer » (A maintenu), retour a ES en 12 s ;
-///   - en haut d'ES, le rappel de « Votre selection » (panneau ferme, le joueur attend toujours) et le
-///     toast d'une invitation (A maintenu pour rejoindre, B pour refuser).
+///   - en haut d'ES, les messages passagers et l'abandon en cours (06/12 : plus de « Votre selection », on n'attend qu'UNE salle,
+///     panneau ouvert ; le joueur la quitte des qu'il n'est plus sur le panneau de ce jeu).
 ///
 /// La fenetre, le focus et l'habillage sont ceux du panneau de classement
 /// (<see cref="LeaderboardOverlayService"/>) ; l'appui long et la lecture de la manette restent a
@@ -150,12 +150,10 @@ public sealed partial class MultiplayerPanelService
     private string? _refus;
     private DateTime? _validerDepuis;
     private DateTime? _annulerDepuis;
-    private DateTime? _toutQuitterDepuis;
     private string _glypheValider = "button_a";
     private string _glypheAnnuler = "button_b";
     private string _glypheX = "button_x";
     private string _glypheL = "button_l";
-    private string _glypheR = "button_r";
     private string _langue = "";
 
     /// <summary>Un passage d'une gameroom a l'autre a la fois (FOR PLAYERS… et FOR FRIENDS, 28/10).</summary>
@@ -248,9 +246,6 @@ public sealed partial class MultiplayerPanelService
                 case "ui.frontend.stopped":
                     QuandEsSeFerme();
                     break;
-                case "ui.game.started":
-                    EndormirLaSelection();
-                    break;
                 case "ui.game.ended":
                     lock (_verrou)
                     {
@@ -259,21 +254,10 @@ public sealed partial class MultiplayerPanelService
 
                     RafraichirLesCartesApres(InvitationApresUnePartie + TimeSpan.FromMilliseconds(200));
                     break;
-                case "panel.input.pressed" or "ui.game.selected.raw" or "ui.system.selected.raw":
-                    ReveillerLaSelection();
-                    break;
             }
         });
     }
 
-    /// <summary>
-    /// LA SELECTION DORT PENDANT UNE PARTIE (retour du user du 26/10 : au sortir d'une partie et de son ecran de fin, la
-    /// carte « Votre selection » clignotait). Elle s'efface au lancement d'un jeu et ne revient qu'au premier geste du
-    /// joueur dans ES : un appui, un jeu ou un systeme selectionne. Ni le « game-selected » qu'ES envoie de lui-meme apres
-    /// une partie, ni l'appui qui ferme l'ecran de fin ne la reveillent : il faut le panneau ferme depuis 2 s et la partie
-    /// finie depuis 3 s.
-    /// </summary>
-    private bool _selectionEndormie;
     private DateTime _fermeDepuisUtc = DateTime.MinValue;
     private DateTime _finDePartieUtc = DateTime.MinValue;
 
@@ -295,56 +279,6 @@ public sealed partial class MultiplayerPanelService
             await Task.Delay(delai).ConfigureAwait(false);
             MettreAJourLeBandeau();
         });
-
-    private void EndormirLaSelection()
-    {
-        lock (_verrou)
-        {
-            if (_selectionEndormie)
-            {
-                return;
-            }
-            _selectionEndormie = true;
-        }
-        MettreAJourLeBandeau();
-    }
-
-    private void ReveillerLaSelection()
-    {
-        lock (_verrou)
-        {
-            var maintenant = DateTime.UtcNow;
-            if (!_selectionEndormie || _mode != Mode.Ferme
-                || maintenant - _fermeDepuisUtc < TimeSpan.FromSeconds(2)
-                || maintenant - _finDePartieUtc < TimeSpan.FromSeconds(3)
-                || EnJeu())
-            {
-                return;
-            }
-            _selectionEndormie = false;
-        }
-        MettreAJourLeBandeau();
-    }
-
-    private bool _classementOuvert;
-
-    /// <summary>
-    /// LE CLASSEMENT DE L'APPUI LONG EST OUVERT (retour du user du 26/10) : le menu du jeu d'ES s'ouvre a droite, et la
-    /// carte « Votre selection » du haut a droite en cachait le debut. Elle se tait le temps du panneau ; une invitation,
-    /// elle, passe toujours.
-    /// </summary>
-    public void PoserLeClassementOuvert(bool ouvert)
-    {
-        lock (_verrou)
-        {
-            if (_classementOuvert == ouvert)
-            {
-                return;
-            }
-            _classementOuvert = ouvert;
-        }
-        MettreAJourLeBandeau();
-    }
 
     private readonly RetroBat.Domain.Interfaces.IEmulationStationNotificationService? _notifications;
     private readonly HashSet<string> _propositionsVues = new(StringComparer.OrdinalIgnoreCase);
@@ -448,7 +382,7 @@ public sealed partial class MultiplayerPanelService
         if (ouvert)
         {
             _journal.LogInformation("MULTIPLAYER : EmulationStation fermee, le panneau se ferme");
-            Fermer();
+            QuitterLePanneau("ES ferme");
         }
         _cartes?.Cacher();
     }
@@ -516,7 +450,7 @@ public sealed partial class MultiplayerPanelService
     /// Rend faux quand le jeu n'est pas MULTIPLAYER sur cette borne.
     /// </summary>
     public async Task<bool> OuvrirAsync(string cheminDuJeu, string glypheValider, string glypheAnnuler, CancellationToken ct, bool rejoindre = true,
-        string glypheX = "", string glypheL = "", string glypheR = "")
+        string glypheX = "", string glypheL = "")
     {
         var jeu = _session.JeuDe(cheminDuJeu);
         if (jeu is null)
@@ -585,7 +519,6 @@ public sealed partial class MultiplayerPanelService
             _glypheAnnuler = glypheAnnuler.Length > 0 ? glypheAnnuler : _glypheAnnuler;
             _glypheX = glypheX.Length > 0 ? glypheX : _glypheX;
             _glypheL = glypheL.Length > 0 ? glypheL : _glypheL;
-            _glypheR = glypheR.Length > 0 ? glypheR : _glypheR;
             _langue = "";
             _mode = Mode.Panneau;
             _retour?.Cancel();
@@ -608,6 +541,7 @@ public sealed partial class MultiplayerPanelService
         // des autres jeux se ferment.
         var enAventure = EnAventure(jeu);
         _ = Task.Run(() => QuitterLesSallesSeulesAsync(jeu.Game.Id));
+        if (!enAventure) _ = Task.Run(() => QuitterLesAutresSallesAsync(jeu.Game.Id));
         if (enAventure) _ = ChargerLesAventuresAsync(jeu);
         if (JeuAHeros(jeu, enAventure)) _ = ChargerLesHerosAsync(jeu);
         if (rejoindre && !enAventure)
@@ -1059,7 +993,6 @@ public sealed partial class MultiplayerPanelService
             _fermeDepuisUtc = DateTime.UtcNow;
             _validerDepuis = null;
             _annulerDepuis = null;
-            _toutQuitterDepuis = null;
             _retour?.Cancel();
         }
 
@@ -1109,43 +1042,6 @@ public sealed partial class MultiplayerPanelService
     internal static IReadOnlyList<MultiplayerRoom> SallesSeules(IEnumerable<MultiplayerRoom> rooms, string? sauf)
         => rooms.Where(r => r.AdventureId is not null && r.State == "waiting" && r.Game != sauf && r.Players.Count(j => j.Present) <= 1).ToList();
 
-    /// <summary>La selection d'un panneau : les salles d'aventure pour ADVENTURE, les autres pour MULTIPLAYER (en attente ou en decompte). Pur.</summary>
-    internal static IEnumerable<MultiplayerRoom> SelectionDuPanneau(IEnumerable<MultiplayerRoom> rooms, bool aventure)
-        => rooms.Where(r => r.State is "waiting" or "countdown" && (r.AdventureId is not null) == aventure);
-
-    /// <summary>
-    /// R MAINTENU DANS LE PANNEAU (04/12, un seul B ferme) : les salles de la selection du panneau a quitter. Jamais celle dont le jeu demarre sur
-    /// cette borne (<paramref name="lancementEnCours"/>, meme garde que QuitterAsync). Pur.
-    /// </summary>
-    internal static IReadOnlyList<MultiplayerRoom> SallesAQuitter(IEnumerable<MultiplayerRoom> rooms, bool aventure, string? lancementEnCours)
-        => SelectionDuPanneau(rooms, aventure).Where(r => lancementEnCours is null || r.Room != lancementEnCours).ToList();
-
-    private async Task QuitterToutAsync()
-    {
-        var aventure = _jeu is { } jeuAffiche && EnAventure(jeuAffiche);
-        Fermer();
-        try
-        {
-            var enLancement = _session.LancementEnCours;
-            var rooms = _session.Etat.Rooms.ToList();
-            foreach (var room in SelectionDuPanneau(rooms, aventure))
-            {
-                if (enLancement is not null && room.Room == enLancement)
-                {
-                    _journal.LogInformation("MULTIPLAYER : R maintenu ignore, {Room} est en cours de lancement", room.Room);
-                    continue;
-                }
-
-                await _session.QuitterAsync(room.Room).ConfigureAwait(false);
-                _journal.LogInformation("MULTIPLAYER : gameroom {Room} de {Jeu} quittee (R maintenu, toute la selection)", room.Room, room.Game);
-            }
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            _journal.LogWarning(ex, "MULTIPLAYER : R maintenu, sortie de la selection echouee");
-        }
-    }
-
     private async Task QuitterLesSallesSeulesAsync(string? sauf)
     {
         try
@@ -1164,16 +1060,15 @@ public sealed partial class MultiplayerPanelService
     }
 
     /// <summary>
-    /// Une autre fenetre est passee devant ES (un rendu de replay, un editeur sur un autre ecran), ou le
-    /// joueur ne touche plus a rien : le panneau reste a l'ecran, on y attend un joueur. Seul le foyer revient a ES.
+    /// Une autre fenetre est passee devant ES, ou le joueur ne touche plus a rien. 06/12 : le PANNEAU NE PERD PLUS la main tout seul (cause du
+    /// defaut : le filet de 45 s sans geste, voir LeaderboardInputService) : on y attend UNE salle, devant l'ecran, jusqu'a B, un autre jeu ou
+    /// un depart. Seul l'ecran de resultat perd la manette.
     /// </summary>
     public void RendreLaMain()
     {
-        bool change;
         bool resultat;
         lock (_verrou)
         {
-            change = _mode == Mode.Panneau && _modele.RendreLaMain();
             // Le resultat qui perd la manette ne sert plus : le « valider » du bouton OK irait aussi a ES. Avant de l'avoir
             // prise (RetroArch sort encore, ES n'est pas encore revenu), il reste.
             resultat = _mode == Mode.Resultat && _resultatALaMain && !EnJeu();
@@ -1185,12 +1080,6 @@ public sealed partial class MultiplayerPanelService
             _raisonDeFermeture = "lost";
             Fermer();
             return;
-        }
-
-        if (change)
-        {
-            _journal.LogInformation("MULTIPLAYER : le panneau reste ouvert et rend la main a ES.");
-            Rafraichir();
         }
     }
 
@@ -1209,7 +1098,6 @@ public sealed partial class MultiplayerPanelService
             _modele.Fermer();
             _mode = Mode.Ferme;
             _fermeDepuisUtc = DateTime.UtcNow;
-            _selectionEndormie = true;
         }
 
         _session.PanneauOuvert = false;
@@ -1625,37 +1513,6 @@ public sealed partial class MultiplayerPanelService
         Appliquer(effet);
     }
 
-    /// <summary>
-    /// R (04/12) : maintenu avec la main au panneau, il quitte toutes les salles de la selection (la garde du lancement en cours
-    /// est dans QuitterToutAsync). Court, ou sans la main : rien.
-    /// </summary>
-    public void ToutQuitter(bool appuye)
-    {
-        MultiplayerPanelModel.Effet effet;
-        (string Nom, MultiplayerPanelModel.Foyer Foyer, int Onglet) geste;
-        lock (_verrou)
-        {
-            if (appuye)
-            {
-                _toutQuitterDepuis = DateTime.UtcNow;
-                return;
-            }
-
-            var maintenu = Maintenu(_toutQuitterDepuis);
-            _toutQuitterDepuis = null;
-            if (!maintenu || _mode != Mode.Panneau)
-            {
-                return;
-            }
-
-            geste = ("R maintenu", _modele.Etat, _modele.IndexOnglet);
-            effet = _modele.ToutQuitterMaintenu();
-        }
-
-        NoterLeGeste(geste.Nom, effet, geste.Foyer, geste.Onglet);
-        Appliquer(effet);
-    }
-
     /// <summary>Le bouton « annuler » : relache court, il rend la main ou ferme ; maintenu, il quitte la gameroom.</summary>
     public void Annuler(bool appuye)
     {
@@ -1884,13 +1741,16 @@ public sealed partial class MultiplayerPanelService
                 _overlay.RendreLeFocus();
                 break;
             case MultiplayerPanelModel.Effet.Fermer:
-                Fermer();
-                return;
-            case MultiplayerPanelModel.Effet.QuitterLaGameroom:
-                _ = QuitterAsync();
-                return;
-            case MultiplayerPanelModel.Effet.QuitterTouteLaSelection:
-                _ = QuitterToutAsync();
+                // Fermer le panneau d'un jeu, c'est quitter sa salle (06/12) ; l'ecran de fin et la presentation se ferment seulement.
+                if (_mode == Mode.Panneau)
+                {
+                    _ = QuitterAsync();
+                }
+                else
+                {
+                    Fermer();
+                }
+
                 return;
             case MultiplayerPanelModel.Effet.AgirSurLaLigne:
                 if (_modele.OngletCourant == MultiplayerPanelModel.Onglet.Heroes)
@@ -1953,21 +1813,108 @@ public sealed partial class MultiplayerPanelService
         _overlay.RendreLeFocus();
     }
 
-    private async Task QuitterAsync()
+    /// <summary>La derniere fenetre d'un decompte ou la composition est figee (site : VERROU_FIN_SECONDES 5 s) + la marge du sondage (1 s).</summary>
+    internal static readonly TimeSpan FinDeDecompteGardee = TimeSpan.FromSeconds(6);
+
+    /// <summary>
+    /// SORTIR DU PANNEAU = SORTIR DE LA SALLE (decision du user du 06/12) : peut-on quitter cette salle sans casser une partie ? Jamais celle dont le jeu
+    /// demarre sur cette borne (<paramref name="lancementEnCours"/>), jamais une salle lancee (<c>launching</c>, <c>playing</c>) ni finie, jamais un decompte dans
+    /// ses dernieres secondes (la composition est figee : un joueur qui part le casserait pour les autres). Une salle qui attend ou dont le decompte a du
+    /// temps se quitte. Pur.
+    /// </summary>
+    internal static bool PeutQuitterEnSortant(MultiplayerRoom room, string? lancementEnCours)
+    {
+        if (lancementEnCours is not null && room.Room == lancementEnCours)
+        {
+            return false;
+        }
+
+        return room.State switch
+        {
+            "waiting" => true,
+            "countdown" => room.CountdownMs is not { } ms || TimeSpan.FromMilliseconds(ms) > FinDeDecompteGardee,
+            _ => false,
+        };
+    }
+
+    /// <summary>
+    /// Le panneau se ferme et le joueur quitte sa salle (B, retour au carrousel, autre jeu, autre collection, lancement hors MULTIPLAYER, ES ferme),
+    /// sauf une partie lancee ou un decompte qui finit (<see cref="PeutQuitterEnSortant"/> : alors la salle reste et la partie suit son cours).
+    /// </summary>
+    private async Task QuitterAsync(string raison = "B", bool pourLeJeu = false)
     {
         var room = RoomDuJeu();
-        Fermer();
-        if (room is not null && _session.LancementEnCours == room.Room)
+        if (pourLeJeu)
         {
-            // Son jeu demarre sur cette borne : la quitter maintenant ferait refuser la session aux autres.
-            _journal.LogInformation("MULTIPLAYER : B maintenu ignore, {Room} est en cours de lancement", room.Room);
+            FermerPourLeJeu();   // un jeu demarre : la fenetre s'efface sans reprendre le premier plan a l'emulateur
+        }
+        else
+        {
+            Fermer();
+        }
+
+        if (room is null)
+        {
             return;
         }
 
-        if (room is not null)
+        if (!PeutQuitterEnSortant(room, _session.LancementEnCours))
         {
-            await _session.QuitterAsync(room.Room).ConfigureAwait(false);
-            _journal.LogInformation("MULTIPLAYER : gameroom {Room} quittee (B maintenu)", room.Room);
+            // Son jeu demarre sur cette borne, ou son decompte finit : la quitter maintenant ferait refuser la session aux autres.
+            _journal.LogInformation("MULTIPLAYER : panneau ferme ({Raison}), {Room} garde : elle est {Etat}", raison, room.Room, room.State);
+            return;
+        }
+
+        await _session.QuitterAsync(room.Room).ConfigureAwait(false);
+        _journal.LogInformation("MULTIPLAYER : gameroom {Room} quittee (panneau ferme : {Raison})", room.Room, raison);
+    }
+
+    /// <summary>
+    /// Le joueur n'est plus sur le panneau de ce jeu (appele par l'entree : retour au carrousel, autre jeu choisi). Panneau affiche : il ferme et quitte la
+    /// salle ; presentation ou resultat : rien ne change (la partie est lancee, l'ecran de lancement tient).
+    /// </summary>
+    public void QuitterLePanneau(string raison, bool pourLeJeu = false)
+    {
+        bool panneau;
+        lock (_verrou)
+        {
+            panneau = _mode == Mode.Panneau;
+        }
+
+        if (panneau)
+        {
+            _ = QuitterAsync(raison, pourLeJeu);
+        }
+        else if (pourLeJeu)
+        {
+            FermerPourLeJeu();
+        }
+        else
+        {
+            Fermer();
+        }
+    }
+
+    /// <summary>
+    /// UNE SEULE SALLE A LA FOIS (06/12) : a l'ouverture du panneau d'un jeu MULTIPLAYER, les salles en attente d'un autre jeu MULTIPLAYER (restes d'une
+    /// borne d'avant, jamais quittees) se quittent, avec la meme garde que la sortie. Les salles d'aventure ont leur regle (<see cref="SallesSeules"/>). Pur.
+    /// </summary>
+    internal static IReadOnlyList<MultiplayerRoom> SallesDAutresJeux(IEnumerable<MultiplayerRoom> rooms, string jeu, string? lancementEnCours)
+        => rooms.Where(r => r.AdventureId is null && r.Game != jeu && PeutQuitterEnSortant(r, lancementEnCours)).ToList();
+
+    private async Task QuitterLesAutresSallesAsync(string jeu)
+    {
+        try
+        {
+            foreach (var room in SallesDAutresJeux(_session.Etat.Rooms, jeu, _session.LancementEnCours))
+            {
+                _journal.LogInformation("MULTIPLAYER : salle {Room} de {Jeu} quittee, on n'attend qu'une salle a la fois", room.Room, room.Game);
+                await _session.QuitterAsync(room.Room, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _journal.LogDebug(ex, "MULTIPLAYER : sortie des autres salles ignoree");
         }
     }
 
@@ -2185,28 +2132,6 @@ public sealed partial class MultiplayerPanelService
                     cartes.Add(new MultiplayerToastOverlay.Carte("MULTIPLAYER", message, string.Empty, Alerte: true));
                 }
 
-                // Un seul bloc « Votre selection », un jeu par ligne (retour du user du 22/10).
-                // UNE SELECTION PAR PANNEAU (27/11) : les salles MULTIPLAYER dans « YOUR SELECTION », celles d'aventure dans « YOUR ADVENTURES ».
-                foreach (var aventures in new[] { false, true })
-                {
-                var lignes = _mode != Mode.Ferme || _classementOuvert || _selectionEndormie ? [] : SelectionDuPanneau(_session.Etat.Rooms, aventures).Take(3).Select(room =>
-                {
-                    var absent = room.Players.Any(j => j.You && !j.Present);
-                    return new MultiplayerToastOverlay.Ligne(
-                        NomDuJeu(room.Game),
-                        // [AMIS] devant le compte d'une gameroom d'amis, comme dans le panneau (demande du user du 29/10).
-                        (room.EntreAmis ? "[" + Texte("multiplayer.selection.friends", "FRIENDS") + "]  " : string.Empty)
-                        // [1CC MULTI] devant une coop qui concourt (31/10) : la partie entre au classement, sans rien a choisir.
-                        + (_session.Concourt(room.Game) ? "[" + MultiplayerScoring.Etiquette + "]  " : string.Empty)
-                        + room.Players.Count(j => j.Present) + "/" + room.Max + "   " + (absent ? T("multiplayer.selection.away")
-                            : room.EntreAmis ? Texte("multiplayer.selection.help_friends", "waiting for friends") : T("multiplayer.selection.help")),
-                        room is { State: "countdown", CountdownMs: { } ms } ? DateTime.UtcNow.AddMilliseconds(ms) : null);
-                }).ToList();
-                if (lignes.Count > 0)
-                {
-                    cartes.Add(new MultiplayerToastOverlay.Carte(aventures ? Texte("adventure.selection", "YOUR ADVENTURES") : T("multiplayer.selection"), string.Empty, string.Empty, Lignes: lignes));
-                }
-                }
             }
         }
 
@@ -2622,15 +2547,6 @@ public sealed partial class MultiplayerPanelService
             Disposition: surUneSalle
                 ? DispositionPour(max)
                 : LeaderboardOverlayService.DispositionDesJoueurs.Liste,
-            // « VOTRE SELECTION » en haut a gauche du panneau (demande du user du 26/10), les memes jeux que la carte d'ES.
-            // Une gameroom d'amis s'y dit « [AMIS] » devant son compte (question du user du 28/10).
-            MaSelection: SelectionDuPanneau(_session.Etat.Rooms, estAventure).Take(3)
-                .Select(r => new LeaderboardOverlayService.JeuDeMaSelection(
-                    NomDuJeu(r.Game), (r.EntreAmis ? "[" + Texte("multiplayer.selection.friends", "FRIENDS") + "]  " : string.Empty)
-                        + r.Players.Count(j => j.Present) + "/" + r.Max,
-                    RoomDuJeu() is { } courante && r.Room == courante.Room))
-                .ToList(),
-            TitreDeMaSelection: estAventure ? Texte("adventure.selection", "YOUR ADVENTURES") : T("multiplayer.selection"),
             // Un jeu vu depuis la collection ADVENTURE (ou la seance d'une aventure) porte le logo d'ADVENTURE, pas celui de MULTIPLAYER.
             Logo: jeu is not null && EnAventure(jeu) ? RetroBat.Api.Adventure.AdventureCollection.Logo : null,
             Consigne: consigne,
@@ -3635,13 +3551,8 @@ public sealed partial class MultiplayerPanelService
             }
         }
 
-        // UN SEUL B FERME (04/12) : B ferme le panneau et rend la main, B maintenu quitte la salle du jeu, R maintenu quitte toute la selection.
-        aides.Add(new(_glypheAnnuler, T("multiplayer.help.close")));
-        aides.Add(new(_glypheAnnuler, T("multiplayer.help.leave")));
-        if (SelectionDuPanneau(_session.Etat.Rooms, _jeu is { } affiche && EnAventure(affiche)).Any())
-        {
-            aides.Add(new(_glypheR, Texte("multiplayer.help.leave_all", "hold: leave all")));
-        }
+        // UN SEUL GESTE (06/12) : B ferme le panneau ET quitte la salle (on n'attend qu'une salle, panneau ouvert).
+        aides.Add(new(_glypheAnnuler, Texte("multiplayer.help.back_leave", "close and leave")));
 
         return aides;
     }

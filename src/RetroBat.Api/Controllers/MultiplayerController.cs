@@ -115,7 +115,7 @@ public sealed class MultiplayerController : ControllerBase
         var onglets = MultiplayerPanelModel.Onglets.Select(MultiplayerPanelModel.Titre).ToList();
         var aides = new List<LeaderboardOverlayService.Aide>
         {
-            new("dpad_leftright", T("multiplayer.help.tab")), new("button_b", T("multiplayer.help.close")), new("button_b", T("multiplayer.help.leave")),
+            new("dpad_leftright", T("multiplayer.help.tab")), new("button_b", "close and leave"),
         };
         LeaderboardOverlayService.JoueurMultiplayer Joueur(string nom, string pays, string couleur, bool hote, bool moi, bool present, int? barres, string etat)
             => new(nom, pays, couleur, hote, moi, present, barres, etat, T("multiplayer.host"));
@@ -131,14 +131,7 @@ public sealed class MultiplayerController : ControllerBase
         };
         var socle = new LeaderboardOverlayService.ContenuMultiplayer(onglets, 2, false, T("multiplayer.badge.classic"), T("multiplayer.info.classic"),
             "1/2", null, deux.Take(1).ToList(), 0, string.Empty, string.Empty,
-            [new("dpad_left", T("multiplayer.help.open")), new("button_b", T("multiplayer.help.close"))],
-            MaSelection:
-            [
-                new("Street Fighter II' Champion Edition", "1/2", true),
-                new("Street Fighter III: 3rd Strike", "1/2", false),
-                new("Bomber Man World", "3/4", false),
-            ],
-            TitreDeMaSelection: T("multiplayer.selection"));
+            [new("dpad_left", T("multiplayer.help.open")), new("button_b", T("multiplayer.help.close"))]);
         try
         {
             byte[] png = vue switch
@@ -227,12 +220,6 @@ public sealed class MultiplayerController : ControllerBase
                 "cards" => MultiplayerToastOverlay.Apercu(style,
                 [
                     new(T("multiplayer.invitation.title"), textes.Format("multiplayer.invitation", langue, ("player", "PLAYER 2"), ("game", "Metal Slug 3")), T("multiplayer.invitation.help"), DateTime.UtcNow.AddSeconds(17), Alerte: true),
-                    new(T("multiplayer.selection"), string.Empty, string.Empty, Lignes:
-                    [
-                        new("Street Fighter II' Champion Edition", "1/2   " + T("multiplayer.selection.help")),
-                        new("Street Fighter III: 3rd Strike", "1/2   " + T("multiplayer.selection.help")),
-                        new("Bomber Man World", "3/4   " + T("multiplayer.selection.help"), DateTime.UtcNow.AddSeconds(4)),
-                    ]),
                 ], new Rectangle(0, 0, 1920, 1200)),
                 _ => [],
             };

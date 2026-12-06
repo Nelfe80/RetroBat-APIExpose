@@ -303,8 +303,8 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
             {
                 if (_multiplayer is { PanneauAffiche: true } panneauDesGamerooms)
                 {
-                    _logger.LogInformation("MULTIPLAYER : retour au carrousel des systemes, le panneau se ferme.");
-                    panneauDesGamerooms.Fermer();
+                    _logger.LogInformation("MULTIPLAYER : retour au carrousel des systemes, le panneau se ferme et la salle est quittee.");
+                    panneauDesGamerooms.QuitterLePanneau("carrousel");
                 }
                 if (_panneauDesDefis is { Ouvert: true } defisAuCarrousel)
                 {
@@ -337,8 +337,8 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
                 if (jeuVu.Length > 0 && (!string.Equals(jeuVu, _jeuAffiche, StringComparison.OrdinalIgnoreCase)
                         || !string.Equals(systemeVu, _systemeAffiche, StringComparison.OrdinalIgnoreCase)))
                 {
-                    _logger.LogInformation("MULTIPLAYER : la selection a change ({Jeu}), le panneau se ferme.", jeuVu);
-                    multiplayerOuvert.Fermer();
+                    _logger.LogInformation("MULTIPLAYER : la selection a change ({Jeu}), le panneau se ferme et la salle est quittee.", jeuVu);
+                    multiplayerOuvert.QuitterLePanneau("autre jeu");
                 }
                 return;
             }
@@ -405,7 +405,8 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
                 // L'emulateur prend le premier plan : on s'efface sans le disputer a ES.
                 if (_multiplayer is { Ouvert: true } panneauMultiplayer)
                 {
-                    panneauMultiplayer.FermerPourLeJeu();
+                    // Un jeu hors MULTIPLAYER part (le sien passe par l'ecran de lancement, plus haut) : le joueur n'est plus sur le panneau, il quitte la salle.
+                    panneauMultiplayer.QuitterLePanneau("lancement d'un autre jeu", pourLeJeu: true);
                 }
                 _panneauDesDefis?.FermerPourLeJeu();
                 _modele.Fermer();
@@ -537,12 +538,6 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
                 {
                     // LE MODE DE LA SALLE (02/12) : L passe NELFEPLAY a CLASSIC, pour un jeu de niveau NelfePlay.
                     panneau.ChangerLeMode();
-                }
-                else if (string.Equals(identite, "r", StringComparison.OrdinalIgnoreCase) || (slot is not null && slot == SlotDeLIdentite("r")))
-                {
-                    // TOUT QUITTER (04/12) : R MAINTENU avec la main au panneau quitte toutes les salles de la selection. R se reconnait a son
-                    // IDENTITE (retropad « r ») autant qu'a son slot : une manette dont la cartographie de borne n'a pas R restait sourde.
-                    panneau.ToutQuitter(appuye);
                 }
                 else if (slot is not null && slot == SlotDeLIdentite("y"))
                 {
@@ -792,11 +787,12 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
                 }
 
                 EntrerSiLeJoueurNAPasBouge();
-                // Le menu du jeu d'ES est a droite tant que le classement est ouvert : la carte « Votre selection » se tait.
-                _multiplayer?.PoserLeClassementOuvert(_modele.Etat != LeaderboardPanelModel.Foyer.Ferme);
 
                 // Le filet : si nous tenons la manette et que plus rien n'arrive, on la rend.
-                if (_overlay.TropLongSilence())
+                //
+                // 06/12 : JAMAIS pour le panneau MULTIPLAYER (cause prouvee de la « perte de focus toute seule » : au bout de 45 s sans geste, ce filet
+                // passait le foyer du panneau a ES). Le joueur attend UNE salle devant l'ecran : il garde la main jusqu'a B, un autre jeu ou un depart.
+                if (_multiplayer is not { PanneauAffiche: true } && _overlay.TropLongSilence())
                 {
                     // On rend la main a ES sans fermer : le classement reste sous les yeux, et
                     // le joueur retrouve sa manette. Fermer coupait la lecture d'un coup.
@@ -842,7 +838,7 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
                 // seulement la main a ES. Un jeu qui demarre le ferme toujours (ui.game.started).
                 if (_multiplayer is { Ouvert: true } multiplayer && !EsEstDevant() && !_overlay.EstAuPremierPlan())
                 {
-                    multiplayer.RendreLaMain();
+                    multiplayer.RendreLaMain();   // 06/12 : sans effet sur le panneau (seul l'ecran de resultat perd la manette)
                 }
                 if (_panneauDesDefis is { Ouvert: true } defisDevant && !renduDevant && !EsEstDevant() && !_overlay.EstAuPremierPlan())
                 {
@@ -891,7 +887,7 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
             _systemeAffiche = systeme;
             _ouvertureUtc = DateTime.UtcNow;
             _entrerA = _ouvertureUtc + EntreeAutomatique;
-            await _multiplayer.OuvrirAsync(cheminDuJeu, Glyphe(SlotValider), Glyphe(SlotAnnuler), ct, glypheX: Glyphe(SlotDeLIdentite("x")), glypheL: Glyphe(SlotDeLIdentite("l")), glypheR: Glyphe(SlotDeLIdentite("r"))).ConfigureAwait(false);
+            await _multiplayer.OuvrirAsync(cheminDuJeu, Glyphe(SlotValider), Glyphe(SlotAnnuler), ct, glypheX: Glyphe(SlotDeLIdentite("x")), glypheL: Glyphe(SlotDeLIdentite("l"))).ConfigureAwait(false);
             return;
         }
 
