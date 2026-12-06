@@ -34,6 +34,12 @@ jobs:
         run: |
           "NELFEPLAY_DATAPACK=$env:GITHUB_WORKSPACE\RetroBat-DataPack" >> $env:GITHUB_ENV
 
+      - name: Stage DataPack fonts for screen rendering tests
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path resources/theme/fonts | Out-Null
+          Copy-Item -Path "$env:NELFEPLAY_DATAPACK/theme/fonts/*" -Destination resources/theme/fonts -Recurse -Force
+
       - name: Setup .NET 8
         uses: actions/setup-dotnet@v4
         with:
