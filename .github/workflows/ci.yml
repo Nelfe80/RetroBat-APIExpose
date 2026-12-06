@@ -21,6 +21,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Checkout RetroBat-DataPack
+        uses: actions/checkout@v4
+        with:
+          repository: Nelfe80/RetroBat-DataPack
+          ref: main
+          path: RetroBat-DataPack
+          persist-credentials: false
+
+      - name: Configure DataPack path
+        shell: pwsh
+        run: |
+          "NELFEPLAY_DATAPACK=$env:GITHUB_WORKSPACE\RetroBat-DataPack" >> $env:GITHUB_ENV
+
       - name: Setup .NET 8
         uses: actions/setup-dotnet@v4
         with:
