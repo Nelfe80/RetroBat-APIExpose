@@ -148,6 +148,17 @@ public sealed class MicroEnJeuTests
         => Salle(room, jeu, "countdown", false, 2) with { CountdownMs = resteMs };
 
     [Fact]
+    public void La_place_se_donne_au_lanceur_en_arguments_pour_que_le_lanceur_recent_ne_l_efface_pas()
+    {
+        Assert.Equal(["-netplay_device_layout", "custom_slot", "-netplay_custom_slot", "2"], MultiplayerLaunchPlan.ArgumentsDeLaPlace([2]));
+        // Deux ports par place (Title Fight : 1 et 3 pour l'hote), dans l'ordre, sans doublon.
+        Assert.Equal(["-netplay_device_layout", "custom_slot", "-netplay_custom_slot", "1_3"], MultiplayerLaunchPlan.ArgumentsDeLaPlace([3, 1, 3]));
+        // Hors 1 a 16 : rien (le lanceur ne les lirait pas).
+        Assert.Empty(MultiplayerLaunchPlan.ArgumentsDeLaPlace([0, 17, -1]));
+        Assert.Empty(MultiplayerLaunchPlan.ArgumentsDeLaPlace([]));
+    }
+
+    [Fact]
     public void L_annulation_de_l_hote_sans_invite_part_au_plus_tard_a_140_s_du_lancement_de_la_salle()
     {
         var lancee = new DateTime(2026, 12, 6, 0, 57, 0, DateTimeKind.Utc);

@@ -261,8 +261,24 @@ public static class MultiplayerLaunchPlan
         }
 
         morceaux.AddRange(netplay);
+        morceaux.AddRange(ArgumentsDeLaPlace(jeu.PortsDeLaPlace(place)));
         morceaux.AddRange(["-rom", '"' + rom.Replace("\"", "") + '"']);
         return string.Join(' ', morceaux.Where(morceau => morceau.Length > 0));
+    }
+
+    /// <summary>
+    /// LA PLACE EN ARGUMENTS DU LANCEUR (06/12, cause PROUVEE du « joueur 1 » de l'hote en place 2) : depuis le 03/11/2026 le lanceur RetroBat remet
+    /// <c>netplay_request_device_p1..p16</c> a <c>false</c> quand l'option <c>netplay_device_layout</c> n'est pas donnee, ce qui efface la pose de
+    /// <see cref="Place(IReadOnlyCollection{int})"/> faite avant lui. <c>custom_slot</c> + <c>netplay_custom_slot</c> (ports separes par « _ »,
+    /// de 1 a 16) est le seul reglage qu'il applique tel quel, a l'hote comme a l'invite. Un lanceur d'avant le 03/11 ignore ces arguments : la pose
+    /// du cfg continue de servir. Rien sans port valide. Pur.
+    /// </summary>
+    public static IReadOnlyList<string> ArgumentsDeLaPlace(IEnumerable<int> ports)
+    {
+        var valides = ports.Where(port => port is >= 1 and <= 16).Distinct().Order().ToList();
+        return valides.Count == 0
+            ? []
+            : ["-netplay_device_layout", "custom_slot", "-netplay_custom_slot", string.Join('_', valides.Select(port => port.ToString(CultureInfo.InvariantCulture)))];
     }
 
     /// <summary>

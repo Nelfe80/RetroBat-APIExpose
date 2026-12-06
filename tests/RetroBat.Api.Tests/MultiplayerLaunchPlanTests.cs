@@ -36,7 +36,7 @@ public class MultiplayerLaunchPlanTests : IDisposable
             "-p1index 0 -system fbneo -emulator libretro -core fbneo -retroachievements 0 -OnScreenMsg 0"
             + " -rewind 0 -autosave 0 -runahead 0 -fastforward_ratio 1.000000 -netplay true -netplaymode host"
             + " -netplay.nickname NELFEPLAY_player_ab12cd34 -netplay.password aaaa1111 -netplay.spectatepassword bbbb2222"
-            + " -netplay.relay madrid -netplay.port 55435 -netplay_public_announce true -rom \"E:\\RetroBat\\roms\\fbneo\\mslug3.zip\"",
+            + " -netplay.relay madrid -netplay.port 55435 -netplay_public_announce true -netplay_device_layout custom_slot -netplay_custom_slot 2 -rom \"E:\\RetroBat\\roms\\fbneo\\mslug3.zip\"",
             ligne);
     }
 
@@ -58,7 +58,7 @@ public class MultiplayerLaunchPlanTests : IDisposable
 
         var ligne = MultiplayerLaunchPlan.Arguments("", "nes", "nestopia", @"E:\RetroBat\roms\nes\Micro Mages.zip", jeu, 1, [])!;
 
-        Assert.Contains(" -fastforward_ratio 1.000000 -autre_reglage 1 -nestopia_select_adapter ntsc -rom ", ligne);
+        Assert.Contains(" -fastforward_ratio 1.000000 -autre_reglage 1 -nestopia_select_adapter ntsc -netplay_device_layout custom_slot -netplay_custom_slot 1 -rom ", ligne);
         Assert.DoesNotContain("pce_multitap", ligne);
         Assert.DoesNotContain("douteux", ligne);
     }
