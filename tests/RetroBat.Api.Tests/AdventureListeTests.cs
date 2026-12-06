@@ -184,15 +184,18 @@ public sealed class AdventureListeTests
         var (lignes, haut) = MultiplayerPanelService.LesAventures(new AventuresDuJeu("Europe", 4,
             [new AventureLigne("a1", "Europe", 3, t, true, "Kirby #2", ["alice", "bob", "carl"]), new AventureLigne("a0", "Europe", 2, t.AddDays(-2), false, "Kirby #1", ["alice", "bob"])]),
             "Kirby", 4, Texte);
-        var dossier = Path.Combine("E:" + Path.DirectorySeparatorChar, "claude_travail", "temp", "adventure_panel");
-        Directory.CreateDirectory(dossier);
         var style = EsMenuStyle.Lire(null);
         var contenu = new LeaderboardOverlayService.ContenuMultiplayer(["INVITE", "ADVENTURE", "NEW ADVENTURE (HOLD A)"], 2, true, string.Empty, haut, string.Empty, null,
             lignes, 0, string.Empty, string.Empty, [new("dpad_leftright", "TAB")], Logo: AdventureCollection.Logo,
             Disposition: LeaderboardOverlayService.DispositionDesJoueurs.Liste);
         var png = LeaderboardOverlayService.ApercuMultiplayer(style, contenu, "", "", "", Microsoft.Extensions.Logging.Abstractions.NullLogger<LeaderboardOverlayService>.Instance);
         Assert.NotEmpty(png);
-        File.WriteAllBytes(Path.Combine(dossier, "4-liste-des-aventures.png"), png);
+        var sortie = Environment.GetEnvironmentVariable("NELFEPLAY_APERCUS");
+        if (!string.IsNullOrWhiteSpace(sortie))
+        {
+            var dossier = Directory.CreateDirectory(Path.Combine(sortie, "adventure_panel"));
+            File.WriteAllBytes(Path.Combine(dossier.FullName, "4-liste-des-aventures.png"), png);
+        }
     }
 
     [Fact]
@@ -206,8 +209,6 @@ public sealed class AdventureListeTests
         Assert.Equal(string.Empty, MultiplayerPanelService.ConsigneAuCentre(null, haut));
         Assert.Equal(string.Empty, MultiplayerPanelService.ConsigneAuCentre(new AventuresDuJeu("", 4, null), haut));
 
-        var dossier = Path.Combine("E:" + Path.DirectorySeparatorChar, "claude_travail", "temp", "adventure", "captures_create");
-        Directory.CreateDirectory(dossier);
         var style = EsMenuStyle.Lire(null);
         var log = Microsoft.Extensions.Logging.Abstractions.NullLogger<LeaderboardOverlayService>.Instance;
         var aides = new List<LeaderboardOverlayService.Aide> { new("dpad_leftright", "TAB") };
@@ -218,9 +219,15 @@ public sealed class AdventureListeTests
             [], -1, string.Empty, string.Empty, aides, Logo: AdventureCollection.Logo, Consigne: haut);
         var pngAvant = LeaderboardOverlayService.ApercuMultiplayer(style, avant, "", "", "", log);
         var pngApres = LeaderboardOverlayService.ApercuMultiplayer(style, apres, "", "", "", log);
+        Assert.NotEmpty(pngAvant);
         Assert.NotEmpty(pngApres);
-        File.WriteAllBytes(Path.Combine(dossier, "avant.png"), pngAvant);
-        File.WriteAllBytes(Path.Combine(dossier, "apres.png"), pngApres);
+        var sortie = Environment.GetEnvironmentVariable("NELFEPLAY_APERCUS");
+        if (!string.IsNullOrWhiteSpace(sortie))
+        {
+            var dossier = Directory.CreateDirectory(Path.Combine(sortie, "adventure", "captures_create"));
+            File.WriteAllBytes(Path.Combine(dossier.FullName, "avant.png"), pngAvant);
+            File.WriteAllBytes(Path.Combine(dossier.FullName, "apres.png"), pngApres);
+        }
     }
 
     [Fact]

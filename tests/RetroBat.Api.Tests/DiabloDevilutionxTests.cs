@@ -464,8 +464,8 @@ public class DiabloDevilutionxTests : IDisposable
     private static string? CataloguesDuDataPack(string collection)
     {
         var env = Environment.GetEnvironmentVariable("NELFEPLAY_DATAPACK");
-        var dossier = !string.IsNullOrEmpty(env) ? env : @"E:\RetroBat\plugins\RetroBat-DataPack";
-        var chemin = Path.Combine(dossier, collection, "catalogue.json");
+        if (!string.IsNullOrWhiteSpace(env)) return Path.Combine(env, collection, "catalogue.json");
+        var chemin = Path.Combine(@"E:\RetroBat\plugins\RetroBat-DataPack", collection, "catalogue.json");
         // Le Data Pack du poste peut etre en retard sur cette branche : le test ne juge que s'il a l'entree.
         return File.Exists(chemin) && File.ReadAllText(chemin).Contains("\"devilutionx/diablo\"", StringComparison.Ordinal) ? chemin : null;
     }
@@ -494,8 +494,8 @@ public class DiabloDevilutionxTests : IDisposable
         Assert.Equal("2", options["devilutionx_nelfeplay_seat"]);
         Assert.Equal("none", options["devilutionx_nelfeplay_checkpoint"]);
         Assert.Equal("devilutionx-nelfeplay/diablo/adventure/player.ini", jeu.IdentityFile);
-        Assert.False(jeu.AdmisPar(new Version(1, 9, 237)));
-        Assert.True(jeu.AdmisPar(new Version(1, 9, 238)));
+        Assert.False(jeu.AdmisPar(new Version(1, 9, 241)));
+        Assert.True(jeu.AdmisPar(new Version(1, 9, 242)));
     }
 
     [Fact]

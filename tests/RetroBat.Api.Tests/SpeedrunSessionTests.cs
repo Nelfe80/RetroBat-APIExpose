@@ -209,12 +209,14 @@ public class SpeedrunSessionTests
     {
         Assert.Equal(1, GreenHill1.Version);
         Assert.Equal(["genesis_plus_gx"], GreenHill1.Coeurs);
-        // Le .MEM certifie est celui du mode Debug depuis le 02/11 (9e914108) : c'est la v2, ouverte, qui doit s'y tenir. La v1
-        // (00bf82c7) est declassee.
-        var enVigueur = Reglement.Lire(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Reglements", "sonic-the-hedgehog.green-hill-1.v2.json")));
-        Assert.Equal(2, enVigueur.Version);
-        if (MemCertifie() is not { } mem) return;
-        Assert.Empty(enVigueur.VerifierContre(File.ReadAllBytes(mem)));
+        var dossier = Path.Combine(AppContext.BaseDirectory, "Reglements");
+        var v2 = Reglement.Lire(File.ReadAllText(Path.Combine(dossier, "sonic-the-hedgehog.green-hill-1.v2.json")));
+        Assert.Equal(2, v2.Version);
+        Assert.Empty(v2.VerifierContre(File.ReadAllBytes(Path.Combine(dossier, "sonic-the-hedgehog.MEM"))));
+
+        var v3 = Reglement.Lire(File.ReadAllText(Path.Combine(dossier, "sonic-the-hedgehog.green-hill-1.v3.json")));
+        Assert.Equal(3, v3.Version);
+        Assert.Empty(v3.VerifierContre(File.ReadAllBytes(MemCertifie())));
     }
 
     [Fact]
@@ -760,14 +762,18 @@ public class SpeedrunSessionTests
         }
     }
 
-    private static string? MemCertifie()
+    private static string MemCertifie()
     {
+        var relatif = Path.Combine("ram", "megadrive", "sonic-the-hedgehog.MEM");
+        var dataPack = Environment.GetEnvironmentVariable("NELFEPLAY_DATAPACK");
+        if (!string.IsNullOrWhiteSpace(dataPack)) return Path.Combine(dataPack, relatif);
+
         for (var d = new DirectoryInfo(AppContext.BaseDirectory); d is not null; d = d.Parent)
         {
-            var c = Path.Combine(d.FullName, "RetroBat-DataPack", "ram", "megadrive", "sonic-the-hedgehog.MEM");
+            var c = Path.Combine(d.FullName, "RetroBat-DataPack", relatif);
             if (File.Exists(c)) return c;
         }
 
-        return null;
+        throw new FileNotFoundException("Le .MEM certifie de Sonic est introuvable dans RetroBat-DataPack.", relatif);
     }
 }

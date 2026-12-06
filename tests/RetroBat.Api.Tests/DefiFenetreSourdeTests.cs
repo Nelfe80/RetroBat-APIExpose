@@ -160,8 +160,13 @@ public class DefiFenetreSourdeTests
         using var borne = await PremierLancement(r);
         await Attendre(() => borne.S.EtatChargeUtc is not null);
         await Attendre(() => borne.S.Instantane()?.Etat == SessionSpeedrun.Armed);
-        await borne.Depart(borne.RetroArch.Chargement(0) + 500, 700);
+        var premierDepartMs = borne.RetroArch.Chargement(0) + 500;
+        // Le wrapper avance a la cadence du coeur, quel que soit le delai de la relance sur la borne de test.
+        long FrameA(long emisMs) => 700L + (long)Math.Round((emisMs - premierDepartMs) * r.Cadence / 1000.0);
+
+        await borne.Depart(premierDepartMs, FrameA(premierDepartMs));
         await Attendre(() => borne.S.Instantane()?.Etat == SessionSpeedrun.Running, 60);
+        Assert.Equal(700L, borne.S.Instantane()!.Depart?.Frame);
 
         for (var n = 1; n <= 10; n++)
         {
@@ -171,13 +176,14 @@ public class DefiFenetreSourdeTests
             var t0 = borne.RetroArch.Chargement(n);
 
             // le depart de l'ancienne partie encore dans le tube, puis celui de l'etat recharge, 0,5 s apres la commande
-            await borne.Depart(t0 - 200, 1000L * n);
-            await borne.Depart(t0 + 500, 1000L * n + 500);
+            var frameAttendue = FrameA(t0 + 500);
+            await borne.Depart(t0 - 200, FrameA(t0 - 200));
+            await borne.Depart(t0 + 500, frameAttendue);
             await relance;
 
-            for (var i = 0; i < 150 && !(borne.S.Instantane()?.Etat == SessionSpeedrun.Running && borne.S.Instantane()!.Depart?.Frame == 1000L * n + 500); i++) await Task.Delay(30);
+            for (var i = 0; i < 150 && !(borne.S.Instantane()?.Etat == SessionSpeedrun.Running && borne.S.Instantane()!.Depart?.Frame == frameAttendue); i++) await Task.Delay(30);
             var vu = borne.S.Instantane();
-            Assert.True(vu?.Etat == SessionSpeedrun.Running && vu.Depart?.Frame == 1000L * n + 500, $"relance {n} : etat {vu?.Etat}, depart {vu?.Depart?.Frame} | " + string.Join(" | ", borne.Journal.Lignes.TakeLast(25)));
+            Assert.True(vu?.Etat == SessionSpeedrun.Running && vu.Depart?.Frame == frameAttendue, $"relance {n} : etat {vu?.Etat}, depart {vu?.Depart?.Frame} | " + string.Join(" | ", borne.Journal.Lignes.TakeLast(25)));
         }
 
         await borne.S.StopAsync(default);

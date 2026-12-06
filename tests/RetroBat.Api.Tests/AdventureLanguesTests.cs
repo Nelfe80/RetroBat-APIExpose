@@ -747,8 +747,6 @@ oms\" + v.Key + ".zip", null, v.Content.Md5.Single())))
         Assert.Equal("ADVENTURES UNAVAILABLE (OFFLINE)", RetroBat.Api.Multiplayer.MultiplayerPanelService.LesAventures(new AventuresDuJeu("", 4, null), "x", 4, Texte).Lignes[0].Nom);
 
         // Le rendu : avant (l'onglet vide de la 1.9.223), apres (sans aventure, puis avec des aventures).
-        var dossier = Path.Combine("E:" + Path.DirectorySeparatorChar, "claude_travail", "temp", "adventure_panel");
-        Directory.CreateDirectory(dossier);
         var style = RetroBat.Api.Leaderboard.EsMenuStyle.Lire(null);
         var onglets = new[] { "INVITE", "ADVENTURE", "NEW ADVENTURE (HOLD A)" };
         var aides = new List<RetroBat.Api.Leaderboard.LeaderboardOverlayService.Aide> { new("dpad_leftright", "TAB"), new("button_b", "BACK"), new("button_b", "HOLD: LEAVE") };
@@ -756,12 +754,19 @@ oms\" + v.Key + ".zip", null, v.Content.Md5.Single())))
             string.Empty, string.Empty, aides, Logo: AdventureCollection.Logo);
         byte[] Rendre(RetroBat.Api.Leaderboard.LeaderboardOverlayService.ContenuMultiplayer c)
             => RetroBat.Api.Leaderboard.LeaderboardOverlayService.ApercuMultiplayer(style, c, "", "", "", NullLogger<RetroBat.Api.Leaderboard.LeaderboardOverlayService>.Instance);
-        File.WriteAllBytes(Path.Combine(dossier, "1-avant-onglet-vide.png"), Rendre(socle));
+        var avant = Rendre(socle);
         var apres0 = Rendre(socle with { Badge = string.Empty, Info = vide.Haut, Compte = string.Empty, Lignes = vide.Lignes, Disposition = RetroBat.Api.Leaderboard.LeaderboardOverlayService.DispositionDesJoueurs.Liste });
-        File.WriteAllBytes(Path.Combine(dossier, "2-apres-aucune-aventure.png"), apres0);
         var apres1 = Rendre(socle with { Badge = string.Empty, Info = avec.Haut, Compte = string.Empty, Lignes = avec.Lignes, Disposition = RetroBat.Api.Leaderboard.LeaderboardOverlayService.DispositionDesJoueurs.Liste });
-        File.WriteAllBytes(Path.Combine(dossier, "3-apres-avec-aventures.png"), apres1);
+        Assert.NotEmpty(avant);
         Assert.True(apres0.Length > 1000 && apres1.Length > 1000);
+        var sortie = Environment.GetEnvironmentVariable("NELFEPLAY_APERCUS");
+        if (!string.IsNullOrWhiteSpace(sortie))
+        {
+            var dossier = Directory.CreateDirectory(Path.Combine(sortie, "adventure_panel"));
+            File.WriteAllBytes(Path.Combine(dossier.FullName, "1-avant-onglet-vide.png"), avant);
+            File.WriteAllBytes(Path.Combine(dossier.FullName, "2-apres-aucune-aventure.png"), apres0);
+            File.WriteAllBytes(Path.Combine(dossier.FullName, "3-apres-avec-aventures.png"), apres1);
+        }
     }
 
     private sealed class ReglagesDUnFichier(string chemin) : RetroBat.Domain.Interfaces.IEsSettingsStore

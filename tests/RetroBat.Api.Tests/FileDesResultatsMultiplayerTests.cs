@@ -93,7 +93,7 @@ public class FileDesResultatsMultiplayerTests : IDisposable
     public async Task Rapport_et_annulation_d_un_invite_renvoyes_dans_l_ordre_au_redemarrage()
     {
         var site = new Site(null, null);
-        var (client, file, _, avancer) = Monter(site);
+        var (client, file, horloge, avancer) = Monter(site);
         await client.RapporterAsync("0123456789abcdef0123456789abcdef", 1, CancellationToken.None);
         avancer(TimeSpan.FromMilliseconds(5));
         await client.AnnulerAsync("0123456789abcdef0123456789abcdef", "load_state", CancellationToken.None);
@@ -103,7 +103,7 @@ public class FileDesResultatsMultiplayerTests : IDisposable
         var siteRevenu = new Site();
         var clientRevenu = new MultiplayerClient(new SansFabrique(), new NelfePlayDeviceStore(NullLogger<NelfePlayDeviceStore>.Instance),
             clientDeTest: () => new HttpClient(siteRevenu) { BaseAddress = new Uri("https://nelfeplay.test") });
-        var fileRevenue = new FileDesResultatsMultiplayer(_dossier);
+        var fileRevenue = new FileDesResultatsMultiplayer(_dossier, horloge);
         Assert.Equal(2, await new RepriseDesResultatsMultiplayer(fileRevenue, clientRevenu).UnTourAsync(CancellationToken.None));
         Assert.Equal(2, siteRevenu.Recus.Count);
         Assert.Null(JsonNode.Parse(siteRevenu.Recus[0].Corps)!["voided"]);
