@@ -36,6 +36,12 @@ public sealed class MultiplayerLaunchService : IHostedService
     /// </summary>
     private static readonly TimeSpan PatienceDesInvites = TimeSpan.FromSeconds(90);
 
+    /// <summary>
+    /// L'attente de l'arrivee REELLE de l'invite (journal de RetroArch : « a rejoint ... joueur N »), du jeu a l'hote jusqu'ici : la meme que la tenue de
+    /// l'ecran de lancement (150 s). Au-dela, la rencontre est annulee (06/12).
+    /// </summary>
+    internal static readonly TimeSpan PatienceDeLArrivee = TimeSpan.FromSeconds(150);
+
     private readonly MultiplayerSessionService _session;
     private readonly MultiplayerClient _client;
     private readonly MultiplayerPanelService _panneau;
@@ -526,7 +532,7 @@ public sealed class MultiplayerLaunchService : IHostedService
         try
         {
             var attendus = Math.Max(1, room.Players.Count(joueur => joueur.Seat is not null) - 1);
-            var vus = await _attente.AttendreLesInvitesAsync(MultiplayerAttenteDesInvites.CheminDuJournal, attendus, PatienceDesInvites, liens, jeton)
+            var vus = await _attente.AttendreLesInvitesAsync(MultiplayerAttenteDesInvites.CheminDuJournal, attendus, PatienceDeLArrivee, liens, jeton)
                 .ConfigureAwait(false);
             if (vus >= attendus)
             {
@@ -951,6 +957,36 @@ public sealed class MultiplayerLaunchService : IHostedService
     }
 
     /// <summary>
+    /// LA PLACE DE L'HOTE, PROUVEE AU JOURNAL (06/12) : l'hote demande son port par <c>netplay_request_device_pN</c> (RetroArch 1.22.2, netplay_frontend.c
+    /// netplay_cmd_mode : l'hote le fait comme un client). Chez Lorenzo (hote en place 2) RetroArch a pourtant dit « joueur 1 » et l'invite, qui demandait
+    /// le port 1, a ete refuse. Cause NON prouvee (la cle est ecrite, le lanceur ne la touche pas) ; cette ligne la prouvera : le port demande, le port donne.
+    /// </summary>
+    private void VerifierLaPlaceDeLHote(MultiplayerRoom room, MultiplayerGame jeu)
+    {
+        var place = room.Players.FirstOrDefault(j => j.You)?.Seat;
+        if (place is null)
+        {
+            return;
+        }
+
+        var demandes = jeu.PortsDeLaPlace(place.Value);
+        var donnee = MultiplayerAttenteDesInvites.PlaceDonneeALHoteDuJournal(MultiplayerAttenteDesInvites.CheminDuJournal);
+        if (donnee is null)
+        {
+            _journal.LogInformation("MULTIPLAYER : place de l'hote {Room} : port(s) demande(s) {Demandes}, RetroArch ne dit pas le port pris", room.Room, string.Join(",", demandes));
+        }
+        else if (!demandes.Contains(donnee.Value))
+        {
+            _journal.LogWarning("MULTIPLAYER : place de l'hote {Room} : RetroArch a donne le port {Donne} alors que le(s) port(s) {Demandes} etai(en)t demande(s) (place {Place}) : l'invite de la place 1 sera refuse",
+                room.Room, donnee, string.Join(",", demandes), place);
+        }
+        else
+        {
+            _journal.LogInformation("MULTIPLAYER : place de l'hote {Room} : port {Donne} pris comme demande (place {Place})", room.Room, donnee, place);
+        }
+    }
+
+    /// <summary>
     /// LA BOUCLE DU DEPART (1.9.112) : tant qu'aucun invite ne se connecte, l'hote reprend son depart pret, choix compris
     /// (MultiplayerAttenteDesInvites.BouclerLeDepartAsync) ; le match ne file pas avant l'arrivee du premier invite.
     /// </summary>
@@ -969,12 +1005,30 @@ public sealed class MultiplayerLaunchService : IHostedService
         {
             var (choix, pseudos) = ChoixEtPseudos(room);
             var debut = DateTime.UtcNow;
+            VerifierLaPlaceDeLHote(room, jeu);
             var tours = await _attente.BouclerLeDepartAsync(ct => _depart.ReappliquerAsync(jeu, choix, ct, pseudos, depart),
                 MultiplayerAttenteDesInvites.CheminDuJournal, liens, PatienceDesInvites, jeton, depuisLaLigne).ConfigureAwait(false);
             _journal.LogInformation("MULTIPLAYER : depart pret de {Jeu} repris {Tours} fois en {Secondes:F0} s en attendant le premier invite ({Room})",
                 jeu.Id, tours, (DateTime.UtcNow - debut).TotalSeconds, room.Room);
-            // Le premier invite arrive, la partie part : « A VOUS DE JOUER ! » sur l'ecran de lancement.
-            _panneau.DonnerLeDepart();
+            // LE DEPART N'EST DONNE QUE QUAND L'INVITE A VRAIMENT REJOINT (06/12) : la fin de la boucle (premier signe, lien au relais, ou
+            // 90 s) n'est pas son arrivee. Le journal de RetroArch dit « a rejoint ... joueur N » ; jusque-la l'ecran de lancement reste
+            // (« On attend <pseudo>... »), 150 s au plus depuis le jeu. Sans invite alors, la rencontre est annulee, jamais jouee seul.
+            var attendus = Math.Max(1, room.Players.Count(joueur => joueur.Seat is not null) - 1);
+            var reste = PatienceDeLArrivee - (DateTime.UtcNow - debut);
+            var vus = await _attente.AttendreLesInvitesAsync(MultiplayerAttenteDesInvites.CheminDuJournal, attendus,
+                reste > TimeSpan.Zero ? reste : TimeSpan.Zero, null, jeton, depuisLaLigne).ConfigureAwait(false);
+            if (vus >= attendus)
+            {
+                _journal.LogInformation("MULTIPLAYER : {Vus}/{Attendus} invite(s) de {Room} ont rejoint la partie en ligne apres {Secondes:F0} s : le depart se donne",
+                    vus, attendus, room.Room, (DateTime.UtcNow - debut).TotalSeconds);
+                _panneau.DonnerLeDepart();
+            }
+            else
+            {
+                _journal.LogWarning("MULTIPLAYER : {Vus}/{Attendus} invite(s) de {Room} ont rejoint apres {Secondes:F0} s : la rencontre est annulee",
+                    vus, attendus, room.Room, (DateTime.UtcNow - debut).TotalSeconds);
+                _panneau.AnnulerLeDepartSansInvite();
+            }
         }
         catch (OperationCanceledException)
         {

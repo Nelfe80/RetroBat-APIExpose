@@ -105,8 +105,37 @@ public sealed class MultiplayerAttenteDesInvites
         return invites;
     }
 
-    /// <summary>Le temps qu'un lien d'invite au relais doit tenir pour compter comme une arrivee que le journal n'a pas dite.</summary>
+    /// <summary>Reste pour les essais : le secours par les liens au relais n'existe plus (06/12), ce delai ne sert plus.</summary>
     internal static TimeSpan LienQuiTient { get; set; } = TimeSpan.FromSeconds(8);
+
+    private static readonly Regex PlaceDeLHote = new(@"\[Netplay\]\s+[^""\r\n]*?(?:joueur|player)\s+(?<n>\d+)\s*$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// LA PLACE QUE RETROARCH A DONNEE A L'HOTE (06/12) : sa propre ligne, sans pseudo ni « (ping: N ms) » (« You have joined as player 2 », « Vous avez
+    /// rejoint le jeu en tant que joueur 1 »), ecrite des l'ouverture de la partie. Le numero est le PORT (1 a N), ou null si le journal ne la dit pas. Pur.
+    /// </summary>
+    internal static int? PlaceDonneeALHote(IEnumerable<string> lignes)
+    {
+        foreach (var ligne in lignes)
+        {
+            var propre = ligne.TrimEnd('\r');
+            if (propre.Contains("(ping:", StringComparison.Ordinal) || PseudoNelfePlay.IsMatch(propre))
+            {
+                continue;
+            }
+
+            if (PlaceDeLHote.Match(propre) is { Success: true } m)
+            {
+                return int.Parse(m.Groups["n"].Value, System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>La place que RetroArch a donnee a l'hote, d'apres son journal (voir <see cref="PlaceDonneeALHote"/>).</summary>
+    public static int? PlaceDonneeALHoteDuJournal(string journal) => PlaceDonneeALHote(LireLesLignes(journal));
 
     // « Queued tunnel link connection » et « Tunnel link connection completed » : RetroArch les ecrit en dur (sans
     // traduction, vu sur la borne en francais de Falken), des que le relais lui annonce un invite, avant meme qu'il se
@@ -265,25 +294,18 @@ public sealed class MultiplayerAttenteDesInvites
     }
 
     /// <summary>
-    /// Attend que <paramref name="attendus"/> invites aient rejoint leur place dans le journal (relu toutes les 500 ms), au
-    /// plus <paramref name="patience"/>. En secours, des liens au relais (<paramref name="liens"/>, voir
-    /// <see cref="RetroBat.Api.Netplay.RetroArchInvite.LiensDesInvitesAsync"/>) assez nombreux pendant <see cref="LienQuiTient"/>
-    /// valent une arrivee que le journal n'aurait pas dite. Rend le nombre d'invites vus.
+    /// Attend que <paramref name="attendus"/> invites aient REJOINT leur place d'apres le journal de RetroArch (relu toutes les 500 ms), au
+    /// plus <paramref name="patience"/>. 06/12 : plus de secours par les liens au relais (<paramref name="liens"/>, ignore, garde pour les
+    /// appelants) : un lien au relais n'est pas une arrivee (hote de Lorenzo, 06/12 : lien vu 8 s, « les invites sont a leur place »,
+    /// depart donne, l'invite n'etait pas encore la). Rend le nombre d'invites vus.
     /// </summary>
-    public async Task<int> AttendreLesInvitesAsync(string journal, int attendus, TimeSpan patience, Func<int?>? liens, CancellationToken ct)
+    public async Task<int> AttendreLesInvitesAsync(string journal, int attendus, TimeSpan patience, Func<int?>? liens, CancellationToken ct,
+        int depuisLaLigne = 0)
     {
         var limite = DateTime.UtcNow + patience;
-        DateTime? liesDepuis = null;
         while (true)
         {
-            var vus = InvitesALeurPlace(LireLesLignes(journal)).Count;
-            var lies = liens?.Invoke() ?? 0;
-            liesDepuis = lies >= attendus ? liesDepuis ?? DateTime.UtcNow : null;
-            if (vus < attendus && liesDepuis is { } depuis && DateTime.UtcNow - depuis >= LienQuiTient)
-            {
-                return Math.Max(vus, lies);
-            }
-
+            var vus = InvitesALeurPlace(LireLesLignes(journal).Skip(Math.Max(0, depuisLaLigne))).Count;
             if (vus >= attendus || DateTime.UtcNow >= limite)
             {
                 return vus;

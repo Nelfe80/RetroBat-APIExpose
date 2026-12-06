@@ -280,8 +280,9 @@ public sealed partial class MultiplayerPanelService
 
                 if (hote && depuis >= TenueMax)
                 {
-                    _journal.LogWarning("MULTIPLAYER : l'ecran de lancement tenait depuis {Secondes:F0} s, le depart se donne", depuis.TotalSeconds);
-                    DonnerLeDepart();
+                    // 06/12 : plus de depart donne a l'hote SEUL (il jouait puis « NON DISPUTEE ») : l'invite n'a jamais rejoint, la rencontre est annulee.
+                    _journal.LogWarning("MULTIPLAYER : l'ecran de lancement tenait depuis {Secondes:F0} s sans invite arrive, la rencontre est annulee", depuis.TotalSeconds);
+                    AnnulerLeDepartSansInvite();
                     return;
                 }
 
@@ -292,6 +293,21 @@ public sealed partial class MultiplayerPanelService
         catch (OperationCanceledException)
         {
         }
+    }
+
+    /// <summary>
+    /// L'INVITE N'EST JAMAIS ARRIVE (06/12) : au terme de la tenue, l'hote ne joue pas seul. La rencontre est annulee : le jeu se ferme (comme B
+    /// maintenu pendant l'attente), un message passager le dit, la salle suit son cours (l'hote qui part la ferme chez le site). Sans effet une fois
+    /// le depart donne.
+    /// </summary>
+    public void AnnulerLeDepartSansInvite()
+    {
+        if (!QuitterLeLancement())
+        {
+            return;
+        }
+
+        Signaler(Texte("multiplayer.launch.cancelled", "Nobody joined: the match is cancelled"));
     }
 
     /// <summary>

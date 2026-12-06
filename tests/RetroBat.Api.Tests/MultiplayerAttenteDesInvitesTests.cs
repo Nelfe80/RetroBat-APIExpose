@@ -20,6 +20,17 @@ public class MultiplayerAttenteDesInvitesTests
     }
 
     [Fact]
+    public void La_place_donnee_a_l_hote_se_lit_dans_sa_propre_ligne_dans_toutes_les_langues()
+    {
+        Assert.Equal(1, MultiplayerAttenteDesInvites.PlaceDonneeALHote(["[INFO] [Netplay] Vous avez rejoint le jeu en tant que joueur 1"]));
+        Assert.Equal(2, MultiplayerAttenteDesInvites.PlaceDonneeALHote(["[INFO] [Core] x", "[INFO] [Netplay] You have joined as player 2"]));
+        // Jamais la ligne d'un invite (pseudo, ping) ni un nombre d'ailleurs.
+        Assert.Null(MultiplayerAttenteDesInvites.PlaceDonneeALHote(
+            ["[INFO] [Netplay] NELFEPLAY_Kayl_42f2 a rejoint le jeu en tant que joueur 2 (ping: 40 ms)", "[INFO] [Netplay] Emplacement de connexion 0"]));
+        Assert.Null(MultiplayerAttenteDesInvites.PlaceDonneeALHote([]));
+    }
+
+    [Fact]
     public void Le_journal_dit_quels_invites_sont_a_leur_place()
     {
         string[] journal =
@@ -131,9 +142,13 @@ public class MultiplayerAttenteDesInvitesTests
             Assert.Empty(ra.Envoyees);
             // Sans journal (RetroArch ne l'a pas encore cree), personne.
             Assert.Equal(0, await attente.AttendreLesInvitesAsync(journal + ".absent", 1, TimeSpan.Zero, null, CancellationToken.None));
-            // Un journal muet, mais un lien d'invite au relais qui tient : l'invite est la.
+            // 06/12 : un journal muet et un lien d'invite au relais NE VALENT PLUS une arrivee (hote de Lorenzo : lien vu, invite pas encore la).
             debut = DateTime.UtcNow;
-            Assert.Equal(1, await attente.AttendreLesInvitesAsync(journal + ".absent", 1, TimeSpan.FromSeconds(10), () => 1, CancellationToken.None));
+            Assert.Equal(0, await attente.AttendreLesInvitesAsync(journal + ".absent", 1, TimeSpan.FromMilliseconds(800), () => 1, CancellationToken.None));
+            Assert.True(DateTime.UtcNow - debut >= TimeSpan.FromMilliseconds(700));
+            // Seule l'arrivee reelle compte, et pas celle d'avant la ligne de depart (spectateur de consoles reliees).
+            Assert.Equal(0, await attente.AttendreLesInvitesAsync(journal, 1, TimeSpan.Zero, null, CancellationToken.None, depuisLaLigne: 5));
+            Assert.Equal(1, await attente.AttendreLesInvitesAsync(journal, 1, TimeSpan.Zero, null, CancellationToken.None, depuisLaLigne: 0));
             Assert.True(DateTime.UtcNow - debut < TimeSpan.FromSeconds(3));
         }
         finally
