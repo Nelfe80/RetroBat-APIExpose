@@ -233,19 +233,21 @@ public class NettoyageDisqueTests : IDisposable
     {
         EmpreinteEnCache.Oublier();
         var exe = Path.Combine(_racine, "retroarch.exe");
-        File.WriteAllText(exe, "premier");
+        File.WriteAllText(exe, "initial!");
+        File.SetLastWriteTimeUtc(exe, Maintenant);
         var a = EmpreinteEnCache.Sha256De(exe);
         var b = EmpreinteEnCache.Sha256De(exe);
         Assert.Equal(a, b);
         Assert.Equal(1, EmpreinteEnCache.Lectures);
 
-        File.WriteAllText(exe, "second!");                       // autre taille
+        File.WriteAllText(exe, "second!");                       // autre taille, meme date
+        File.SetLastWriteTimeUtc(exe, Maintenant);
         var c = EmpreinteEnCache.Sha256De(exe);
         Assert.NotEqual(a, c);
         Assert.Equal(2, EmpreinteEnCache.Lectures);
 
         File.WriteAllText(exe, "autre!!");                       // meme taille, autre date
-        File.SetLastWriteTimeUtc(exe, DateTime.UtcNow.AddMinutes(-5));
+        File.SetLastWriteTimeUtc(exe, Maintenant.AddMinutes(1));
         Assert.NotEqual(c, EmpreinteEnCache.Sha256De(exe));
         Assert.Equal(3, EmpreinteEnCache.Lectures);
         Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(exe))).ToLowerInvariant(), EmpreinteEnCache.Sha256De(exe));
