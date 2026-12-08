@@ -84,6 +84,18 @@ public sealed class NativeScenePresentationTests
     }
 
     [Fact]
+    public void Le_relachement_d_un_bouton_d_ES_ne_valide_pas_l_ecran_Windows_suivant()
+    {
+        var buttons = new LeaderboardInputService.NativeCabinetButtons();
+        Assert.True(buttons.Consume(true, true, 1, "a"));
+        Assert.False(buttons.Consume(false, true, 2, "a"));
+        Assert.True(buttons.Consume(false, false, 1, "a"));
+        Assert.False(buttons.Consume(false, false, 2, "a"));
+        Assert.False(buttons.Consume(false, true, 1, "a"));
+        Assert.False(buttons.Consume(false, false, 1, "a"));
+    }
+
+    [Fact]
     public void Une_notification_est_passive_et_un_message_se_ferme_sur_OK()
     {
         var toast = JsonSerializer.SerializeToElement(NativePresentationMessages.Notification("notice", "Invitation"));

@@ -661,50 +661,58 @@ public sealed partial class DefisPanelService
 
     private void Rafraichir() => _overlay.MontrerDefis(Contenu());
 
+    internal void AvecLePanneauNatif(Action<ContenuDefis> acte)
+    {
+        lock (_verrou)
+        {
+            if (_modele.Etat == DefisPanelModel.Foyer.Panneau) acte(Contenu());
+        }
+    }
+
     internal ContenuDefis Contenu()
     {
-        lock (_verrou) return ComposerLaVue() with { NativeRom = _chemin };
+        lock (_verrou) return ComposerLaVue() with
+        {
+            NativeRom = _chemin, NativeKeys = new(_glypheValider, _glypheAnnuler, _glypheX, _glypheDefier, _glypheLb, _glypheRb)
+        };
     }
 
     private ContenuDefis ComposerLaVue()
     {
-        lock (_verrou)
-        {
-            var onglet = _modele.OngletCourant;
-            if (onglet == DefisPanelModel.Onglet.Records && VueCourante is { } vue) return ContenuDesRecords(vue);
-            if (onglet == DefisPanelModel.Onglet.MassRun && SalleDuJeu() is { } salle) return ContenuMassRun(salle) with { NativeContext = salle.Id.ToString() };
-            var lignes = _lignes.GetValueOrDefault(onglet) ?? [];
-            var choisissables = Choisissables(lignes);
-            var courante = choisissables.Count == 0 ? -1 : lignes.IndexOf(choisissables[Math.Min(_modele.Ligne, choisissables.Count - 1)]);
-            var defi = courante >= 0 ? lignes[courante].Defi : null;
-            var bandeaux = onglet == DefisPanelModel.Onglet.Challenges;
-            // (12/11) le selecteur ouvert ne lance rien : Y n'y fait rien, le bouton du bas s'efface
-            var selecteur = SelecteurOuvert() ? SelecteurAfficheDesFantomes() : null;
-            var entrainement = onglet == DefisPanelModel.Onglet.Training;
-            var action = onglet == DefisPanelModel.Onglet.Challenges
-                ? T("speedrun.panel.launch_challenge", "Launch the challenge")
-                : entrainement ? T("speedrun.panel.launch_training", "Launch the training")
-                : T("speedrun.panel.launch_speedrun", "Launch the speedrun");
-            return new ContenuDefis(
-                _modele.Onglets.Select(DefisPanelModel.Titre).ToList(),
-                _modele.Onglets.ToList().IndexOf(onglet),
-                _modele.Etat == DefisPanelModel.Foyer.Panneau,
-                bandeaux,
-                bandeaux ? []
-                    : entrainement ? ["", T("speedrun.panel.played", "PLAYED")]
-                    : [T("speedrun.panel.record", "RECORD"), T("speedrun.panel.you", "YOU")],
-                lignes.Select(l => l.Defi is { } d ? l.Ligne with { NativeKey = d.ChallengeId + "." + d.Version } : l.Ligne).ToList(),
-                courante,
-                bandeaux || defi is null ? [] : entrainement ? FicheDEntrainement(defi) : Fiche(defi),
-                defi is null || selecteur is not null ? null : new Aide(_glypheDefier, action),
-                Aides(),
-                // TRAINING (14/11) : la ligne au-dessus de la liste dit qu'ici rien n'est classe
-                Bandeau: entrainement ? T("speedrun.panel.training.banner", "Free practice: no ranking, nothing is sent") : "",
-                Message: _message.Length > 0 ? _message : T("speedrun.panel.empty", "No open challenge for this game"),
-                Pseudo: Pseudo,
-                EnLigne: LiaisonNelfePlay.EnLigne,
-                Selecteur: selecteur);
-        }
+        var onglet = _modele.OngletCourant;
+        if (onglet == DefisPanelModel.Onglet.Records && VueCourante is { } vue) return ContenuDesRecords(vue);
+        if (onglet == DefisPanelModel.Onglet.MassRun && SalleDuJeu() is { } salle) return ContenuMassRun(salle) with { NativeContext = salle.Id.ToString() };
+        var lignes = _lignes.GetValueOrDefault(onglet) ?? [];
+        var choisissables = Choisissables(lignes);
+        var courante = choisissables.Count == 0 ? -1 : lignes.IndexOf(choisissables[Math.Min(_modele.Ligne, choisissables.Count - 1)]);
+        var defi = courante >= 0 ? lignes[courante].Defi : null;
+        var bandeaux = onglet == DefisPanelModel.Onglet.Challenges;
+        // (12/11) le selecteur ouvert ne lance rien : Y n'y fait rien, le bouton du bas s'efface
+        var selecteur = SelecteurOuvert() ? SelecteurAfficheDesFantomes() : null;
+        var entrainement = onglet == DefisPanelModel.Onglet.Training;
+        var action = onglet == DefisPanelModel.Onglet.Challenges
+            ? T("speedrun.panel.launch_challenge", "Launch the challenge")
+            : entrainement ? T("speedrun.panel.launch_training", "Launch the training")
+            : T("speedrun.panel.launch_speedrun", "Launch the speedrun");
+        return new ContenuDefis(
+            _modele.Onglets.Select(DefisPanelModel.Titre).ToList(),
+            _modele.Onglets.ToList().IndexOf(onglet),
+            _modele.Etat == DefisPanelModel.Foyer.Panneau,
+            bandeaux,
+            bandeaux ? []
+                : entrainement ? ["", T("speedrun.panel.played", "PLAYED")]
+                : [T("speedrun.panel.record", "RECORD"), T("speedrun.panel.you", "YOU")],
+            lignes.Select(l => l.Defi is { } d ? l.Ligne with { NativeKey = d.ChallengeId + "." + d.Version } : l.Ligne).ToList(),
+            courante,
+            bandeaux || defi is null ? [] : entrainement ? FicheDEntrainement(defi) : Fiche(defi),
+            defi is null || selecteur is not null ? null : new Aide(_glypheDefier, action),
+            Aides(),
+            // TRAINING (14/11) : la ligne au-dessus de la liste dit qu'ici rien n'est classe
+            Bandeau: entrainement ? T("speedrun.panel.training.banner", "Free practice: no ranking, nothing is sent") : "",
+            Message: _message.Length > 0 ? _message : T("speedrun.panel.empty", "No open challenge for this game"),
+            Pseudo: Pseudo,
+            EnLigne: LiaisonNelfePlay.EnLigne,
+            Selecteur: selecteur);
     }
 
     /// <summary>RECORDS : le type choisi au bouton X, et l'epreuve choisie a LB et RB quand le type en a plusieurs.</summary>

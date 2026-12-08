@@ -108,6 +108,10 @@ async Task CheckPanel(string name, Action show, Action? refresh = null)
         await Capture(name + "-updated");
     }
     await Input("b");
+    var back = await Event("panel-input", a => a.Length == 5 && a[0] == wire && a[2] == "back" && a[3] == "press" && a[4] == instance);
+    await Wait(() => input.Count(e => e.Sequence == back.Sequence && e.Args[0] == viewId) == 1, "API did not receive bound Back");
+    // The dedicated Escape key bypasses declarative bindings and closes the real panel.
+    await Input("select");
     var close = await Event("panel-closed", a => a.SequenceEqual(new[] { wire, instance, "back" }));
     await Wait(() => input.Count(e => e.Sequence == close.Sequence) == 1 && !overlay.NativeOwnsInput,
         "API did not release the panel after Back");
@@ -147,6 +151,7 @@ await Event("panel-closed", a => a[0] == dialog.Args[0] && a[2] == "back");
 await Wait(() => !messages.OwnsInput, "API retained input after dismissal");
 
 var scope = await client.ProbeAsync("theme-data") ?? throw new InvalidOperationException("Theme capability missing");
+await Capture("07-theme-before");
 var selectedGame = new MultiplayerInstalledGame(new MultiplayerGame { Id = "nes/pair", Name = "Pair" }, rom, null, "pair-fixture");
 var values = NelfePlayThemePresentation.Values(selectedGame, new MultiplayerEtat([], [], null, DateTime.UtcNow));
 if (!await client.ThemeDataAsync(scope, new { selectionSequence = scope.SelectionSequence, values }))
@@ -154,6 +159,26 @@ if (!await client.ThemeDataAsync(scope, new { selectionSequence = scope.Selectio
 await Capture("07-theme");
 if (!await client.ThemeDataAsync(scope, new { selectionSequence = scope.SelectionSequence, values = new Dictionary<string, object>() }))
     throw new InvalidDataException("ES failed to clear theme fields");
+await Capture("07-theme-cleared");
+(int Badge, int Title) ThemePixels(string name)
+{
+    using var frame = new Bitmap(Path.Combine(evidence, name + ".png"));
+    int badge = 0, title = 0;
+    for (int y = frame.Height / 8; y < frame.Height * 3 / 4; y += 2)
+        for (int x = frame.Width / 2; x < frame.Width; x += 2)
+        {
+            var p = frame.GetPixel(x, y);
+            if (p.R > 180 && p.G < 60 && p.B is > 65 and < 145) badge++;
+            if (p.R < 80 && p.G > 170 && p.B > 170) title++;
+        }
+    return (badge, title);
+}
+var before = ThemePixels("07-theme-before");
+var rendered = ThemePixels("07-theme");
+var cleared = ThemePixels("07-theme-cleared");
+Console.WriteLine($"Theme pixels (badge, title): {before} -> {rendered} -> {cleared}");
+if (rendered.Badge < Math.Max(before.Badge, cleared.Badge) + 100 || rendered.Title < Math.Max(before.Title, cleared.Title) + 5)
+    throw new InvalidDataException("NelfePlay theme fields did not produce the expected badge and title pixels.");
 
 using (var response = await http.PostAsync("launch", new StringContent(rom))) response.EnsureSuccessStatusCode();
 var launch = await Event("game-launching", a => a.Length >= 2 && EsReturnedGame.SamePath(a[0], rom) && a[1] == "nes", 30);

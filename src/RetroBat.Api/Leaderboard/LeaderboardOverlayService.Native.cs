@@ -10,6 +10,7 @@ public sealed partial class LeaderboardOverlayService
     private readonly NativePresentationMessages? _presentationMessages;
     private readonly IOptionsMonitor<ApiExposeOptions>? _presentationOptions;
     private PresentationOwner? _presentationOwner;
+    private PresentationOwner? _classicFocusPending;
     private Task _previousPresentation = Task.CompletedTask;
     private long _presentationVersion;
 
@@ -17,14 +18,25 @@ public sealed partial class LeaderboardOverlayService
     {
         internal CancellationTokenSource Stop { get; } = new();
         internal string Id { get; } = "nelfe." + Guid.NewGuid().ToString("N");
+        internal bool WantsFocus;
         internal NativePanelView? Panel;
         internal NativeSceneView? Scene;
     }
 
     internal bool NativeOwnsInput
     {
+        get { lock (_gate) return _presentationOwner is not null || !_previousPresentation.IsCompleted ||
+            _classicFocusPending is not null || _presentationMessages?.OwnsInput == true; }
+    }
+
+    // A fallback window must be visible before Windows can give it input. Cabinet events
+    // stay suspended until the activation and model update have both completed.
+    private bool HideClassicWindow
+    {
         get { lock (_gate) return _presentationOwner is not null || _presentationMessages?.OwnsInput == true; }
     }
+
+    internal event Action<bool>? ClassicFocusRestored;
 
     internal NativePanelView? NativeCurrentPanel
     {
@@ -42,6 +54,7 @@ public sealed partial class LeaderboardOverlayService
 
     private void CancelPresentationLocked()
     {
+        _classicFocusPending = null;
         if (_presentationOwner is null) return;
         _presentationOwner.Stop.Cancel();
         _presentationOwner = null;
@@ -56,12 +69,15 @@ public sealed partial class LeaderboardOverlayService
     // even if the first open was still awaiting its acknowledgement.
     private bool ChoosePresentationLocked(bool forceWindows = false)
     {
+        var wasFocused = ANousLaMain || _presentationOwner?.WantsFocus == true || _classicFocusPending is not null;
         CancelPresentationLocked();
         var previous = _previousPresentation;
         var family = PresentationFamilyLocked();
         var useNative = !forceWindows && _presentation is not null && NativePresentationPolicy.Allows(_presentationOptions?.CurrentValue, family);
         if (!useNative && previous.IsCompleted) return false;
-        var owner = new PresentationOwner();
+        var owner = new PresentationOwner { WantsFocus = wasFocused };
+        // SDL refuses a native panel while the old WinForms pane still has the foreground.
+        var returnWindowToEs = useNative && _forme is { IsHandleCreated: true } && EstAuPremierPlan();
         _presentationOwner = owner;
         _forme?.Cacher();
         _previousPresentation = Task.Run(async () =>
@@ -70,6 +86,7 @@ public sealed partial class LeaderboardOverlayService
             {
                 await previous.ConfigureAwait(false);
                 if (owner.Stop.IsCancellationRequested) return;
+                if (returnWindowToEs && !EmulatorForeground.FocusEmulationStation()) { ShowClassic(owner); return; }
                 if (useNative) await RunPresentationAsync(owner, family).ConfigureAwait(false);
                 else ShowClassic(owner);
             }
@@ -97,8 +114,36 @@ public sealed partial class LeaderboardOverlayService
         {
             if (_presentationOwner != owner || !Affiche) return;
             _presentationOwner = null;
+            if (owner.WantsFocus || ANousLaMain) _classicFocusPending = owner;
             ANousLaMain = false;
             ShowWindowsPanel();
+        }
+    }
+
+    private void RestoreClassicFocus(Panneau form)
+    {
+        PresentationOwner? pending;
+        lock (_gate)
+        {
+            pending = _classicFocusPending;
+            if (pending is null || !Affiche || HideClassicWindow) return;
+        }
+        // Called by the window thread, after Show(), also on the first cold start.
+        try
+        {
+            var focused = form.Imposer();
+            lock (_gate)
+            {
+                if (pending != _classicFocusPending || !Affiche) return;
+                ANousLaMain = focused;
+                _dernierGeste = DateTime.UtcNow;
+            }
+            if (!focused) form.RefuserLActivation();
+            ClassicFocusRestored?.Invoke(focused);
+        }
+        finally
+        {
+            lock (_gate) { if (_classicFocusPending == pending) _classicFocusPending = null; }
         }
     }
 
@@ -220,8 +265,8 @@ public sealed partial class LeaderboardOverlayService
         {
             if (token.IsCancellationRequested) return;
             lock (_gate) { owner.Panel = frame.Panel; owner.Scene = frame.Scene; }
-            if (surface == "panel") SetNativeFocus(owner, context.GameMenuInstance == 0);
-            else ANousLaMain = true;
+            if (surface == "panel") SetNativeFocus(owner, !session.AttachedToGameMenu);
+            else { lock (_gate) { if (_presentationOwner == owner) { owner.WantsFocus = true; ANousLaMain = true; } } }
             while (!token.IsCancellationRequested)
             {
                 var events = await session.PollAsync(token).ConfigureAwait(false);
@@ -269,6 +314,7 @@ public sealed partial class LeaderboardOverlayService
         lock (_gate)
         {
             if (_presentationOwner != owner || !Affiche) return;
+            owner.WantsFocus = panel;
             ANousLaMain = panel;
             _dernierGeste = DateTime.UtcNow;
         }

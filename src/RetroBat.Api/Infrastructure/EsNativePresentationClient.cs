@@ -86,23 +86,55 @@ public sealed class EsNativePresentationClient
              lease < (surface == "overlay" ? 1 : 5) || lease > 300)) return new(true, null);
 
         var cursor = new Cursor(context.Epoch, context.Latest);
+        var observed = new List<EsPresentationEvent>();
+        var dock = surface == "panel" && body.TryGetProperty("dock", out _);
+        var explicitMenu = body.TryGetProperty("gameMenuInstance", out var rawMenu) && rawMenu.ValueKind == JsonValueKind.Number
+            && rawMenu.TryGetUInt64(out var requestedMenu) ? requestedMenu : 0;
+        var selection = context.SelectionSequence.ToString(CultureInfo.InvariantCulture);
+        var candidate = context.GameMenuInstance;
+        ulong menuAtOpen = 0;
+        ulong attachedMenu = explicitMenu;
+        bool openedHere = false;
+        void ObserveOpening(EsPresentationEvent ev)
+        {
+            if (dock)
+            {
+                // ES may open Extended after the HTTP probe, then attach this dock while applying its queued POST.
+                // The same UI operation emits panel-opened followed by focus on the attached menu.
+                if (ev.Name == "game-options-opened")
+                    candidate = ev.Args.Length == 3 && ev.Args[2] == selection ? ev.Sequence : 0;
+                else if (ev.Name == "game-options-closed" && ev.Args.Length == 1 &&
+                    ev.Args[0] == candidate.ToString(CultureInfo.InvariantCulture)) candidate = 0;
+                else if (ev.Name == "panel-opened" && ev.Args.FirstOrDefault() == id)
+                {
+                    openedHere = true;
+                    menuAtOpen = candidate;
+                }
+                else if (ev.Name == "game-options-focus" && ev.Args.Length == 2)
+                {
+                    if (openedHere && menuAtOpen != 0 && ev.Args[1] == "menu" &&
+                        ev.Args[0] == menuAtOpen.ToString(CultureInfo.InvariantCulture)) attachedMenu = menuAtOpen;
+                    observed.Add(ev);
+                }
+                else if (ev.Name == "command-result" && ev.Args.Length == 4 && ev.Args[1] == "panel.open" && ev.Args[2] == id)
+                    openedHere = false;
+            }
+            if (ev.Args.FirstOrDefault() == id && ev.Name.StartsWith(surface + "-", StringComparison.Ordinal)) observed.Add(ev);
+        }
         try
         {
             var caps = await _http.GetFromJsonAsync<JsonElement>("caps", Json, ct).ConfigureAwait(false);
             if (!Supports(caps, surface) || (surface == "panel" && !AllowsPanel(caps, body)) ||
-                !await ReadNewAsync(cursor, _ => { }, ct).ConfigureAwait(false))
+                !await ReadNewAsync(cursor, ObserveOpening, ct).ConfigureAwait(false))
                 return new(true, null);
         }
         catch (Exception ex) when (IsTransportError(ex)) { return new(true, null); }
 
-        var observed = new List<EsPresentationEvent>();
         var outcome = await CommandAsync(HttpMethod.Post, surface, body, surface + ".open", id, cursor,
-            ev => { if (ev.Args.FirstOrDefault() == id && ev.Name.StartsWith(surface + "-", StringComparison.Ordinal)) observed.Add(ev); else if (ev.Name == "game-options-focus") observed.Add(ev); },
-            ct, recoverOpen: true).ConfigureAwait(false);
+            ObserveOpening, ct, recoverOpen: true).ConfigureAwait(false);
         var opened = observed.FirstOrDefault(e => e.Name == surface + "-opened");
         if (outcome != Outcome.Done || opened is null) return new(outcome == Outcome.Refused && opened is null, null);
-        var gameMenu = body.TryGetProperty("gameMenuInstance", out var raw) && raw.ValueKind == JsonValueKind.Number && raw.TryGetUInt64(out var menu) ? menu : 0;
-        var session = new EsPresentationSession(this, surface, id, opened.Sequence, gameMenu, cursor, lease);
+        var session = new EsPresentationSession(this, surface, id, opened.Sequence, attachedMenu, cursor, lease);
         foreach (var ev in observed) session.Observe(ev);
         session.BeginRenewal();
         return new(false, session);

@@ -7,6 +7,18 @@ public sealed partial class MultiplayerPanelService
     private EsReturnedGame? _nativeResultGame;
     private bool _nativeRematchConfirmation;
 
+    internal bool NoterLeFoyerDuBilan(bool pris)
+    {
+        lock (_verrou)
+        {
+            if (_mode != Mode.Resultat) return false;
+            _resultatALaMain = pris;
+            if (!pris) _raisonDeFermeture = "lost";
+        }
+        if (!pris) Fermer(false);
+        return true;
+    }
+
     private void OnNativeResultAction(EsReturnedGame expected, string action)
     {
         lock (_verrou)

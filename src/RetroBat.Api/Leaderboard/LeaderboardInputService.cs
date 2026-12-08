@@ -209,6 +209,7 @@ public sealed partial class LeaderboardInputService : IHostedService, IDisposabl
         _overlay.NativeInput += EntreeNative;
         _overlay.NativeDismissed += FermerLeModeleNatif;
         _overlay.NativeFocus += FoyerNatif;
+        _overlay.ClassicFocusRestored += FoyerDuRepli;
         _abonnement = _bus.Subscribe<EventEnvelope>(SurEvenement);
         _arret = new CancellationTokenSource();
         _ = Task.Run(() => ChienDeGardeAsync(_arret.Token), CancellationToken.None);
@@ -264,6 +265,7 @@ public sealed partial class LeaderboardInputService : IHostedService, IDisposabl
         _overlay.NativeInput -= EntreeNative;
         _overlay.NativeDismissed -= FermerLeModeleNatif;
         _overlay.NativeFocus -= FoyerNatif;
+        _overlay.ClassicFocusRestored -= FoyerDuRepli;
         _arret?.Cancel();
         _abonnement?.Dispose();
         _overlay.Fermer();
@@ -447,9 +449,8 @@ public sealed partial class LeaderboardInputService : IHostedService, IDisposabl
             var appuye = string.Equals(e.Type, "panel.input.pressed", StringComparison.Ordinal);
             var relache = string.Equals(e.Type, "panel.input.released", StringComparison.Ordinal);
             if (!appuye && !relache) return;
-            if (_overlay.NativeOwnsInput) return;
-
             var (identite, systeme, slot, roleEs) = LireBouton(e.Payload);
+            if (_nativeCabinetButtons.Consume(_overlay.NativeOwnsInput, appuye, LireAppareil(e.Payload), identite)) return;
             // VALIDER ET REVENIR COMME DANS ES (2026-10-18) : le role du bouton dans EmulationStation (son « a », son « b »,
             // inverses s'il le faut) passe avant le slot ; un appareil qu'ES ne connait pas garde les slots 1 et 2. Un
             // joueur a la manette, « a » configure sur le bouton de droite, ne voyait jamais le panneau s'ouvrir.
@@ -756,6 +757,13 @@ public sealed partial class LeaderboardInputService : IHostedService, IDisposabl
                     _toursDeLaVeilleuse = 0;
                     _overlay.PoserLaVeilleuse(LeaderboardOverlayService.VeilleuseVoulue(_options.CurrentValue.Leaderboard.Veilleuse,
                         _context.Ui.State, EmulatorForeground.FenetreDEmulationStation() != IntPtr.Zero, _playback.IsBusy));
+                }
+
+                if (_overlay.NativeOwnsInput)
+                {
+                    _validerDepuis = null;
+                    _appuiDebut = null;
+                    continue;
                 }
 
                 // Le meme pour MULTIPLAYER (29/10, « a la sortie d'un jeu multiplayer, l'appui long ne fonctionne plus ») :
@@ -2462,7 +2470,12 @@ public sealed partial class LeaderboardInputService : IHostedService, IDisposabl
             DefierMode: LibelleDuMode(ModeCourant(), _reglesDuJeu),
             // Ses propres parties ne forment pas un podium (decision user 2026-10-03).
             SansPodium: _modele.VueCourante == LeaderboardPanelModel.Vue.MesRecords,
-            Pastilles: _modele.Onglets.Select(PastilleDeLOnglet).ToList()) { NativeRom = _romDuPanneau };
+            Pastilles: _modele.Onglets.Select(PastilleDeLOnglet).ToList())
+        {
+            NativeRom = _romDuPanneau,
+            NativeKeys = new(Glyphe(SlotValider), Glyphe(SlotAnnuler), Glyphe(SlotDeLIdentite("x")),
+                Glyphe(SlotDeLIdentite("y")), Glyphe(SlotDeLIdentite("l")), Glyphe(SlotDeLIdentite("r")))
+        };
     }
 
     /// <summary>

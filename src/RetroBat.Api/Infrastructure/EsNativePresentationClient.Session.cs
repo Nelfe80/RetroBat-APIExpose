@@ -23,6 +23,7 @@ public sealed class EsPresentationSession
 
     public string Id { get; }
     public ulong Instance { get; }
+    public bool AttachedToGameMenu => _menuText is not null;
     public bool Ended => _ended;
     public bool ConfirmedClosed => _confirmedClosed;
 

@@ -16,6 +16,7 @@ public sealed class EsNativePresentationClientTests
     {
         public string Epoch = "boot-1";
         public bool HasDock = true, MalformedCaps, LoseReply, Reject, Unresolved, Truncate;
+        public string? RacingMenuSelection;
         public int Mutations;
         public ulong Instance;
         public string ThemeSubject = "global";
@@ -46,7 +47,7 @@ public sealed class EsNativePresentationClientTests
                 return Reply(new { epoch = Epoch, latest = _events.Count, reset, events, state = new
                 {
                     selection = new { sequence = 19, @event = "frontend-selection", args = new[] { "gamelist", "nes", "", "nes", "D:/test.nes" } },
-                    gameMenu = new { sequence = 7, @event = "game-options-opened" }
+                    gameMenu = RacingMenuSelection is not null ? null : new { sequence = 7, @event = "game-options-opened" }
                 } });
             }
 
@@ -61,8 +62,12 @@ public sealed class EsNativePresentationClientTests
                 {
                     var body = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
                     Assert.Equal(Id, body.GetProperty("id").GetString());
+                    if (RacingMenuSelection is not null)
+                        Emit("game-options-opened", "nes", "D:/test.nes", RacingMenuSelection);
                     Emit(surface + "-opened", Id);
                     Instance = (ulong)_events.Count;
+                    if (RacingMenuSelection is not null)
+                        Emit("game-options-focus", (Instance - 1).ToString(), "menu");
                 }
                 else
                 {
@@ -155,6 +160,24 @@ public sealed class EsNativePresentationClientTests
         Assert.True(session.Ended);
         Assert.False(await session.PatchAsync(new { keepalive = true }));
         Assert.Equal(2, es.Mutations);
+    }
+
+    [Theory]
+    [InlineData("19", true)]
+    [InlineData("18", false)]
+    public async Task Dock_binds_only_to_the_menu_that_attached_during_this_open(string menuSelection, bool attached)
+    {
+        using var es = new Frontend { RacingMenuSelection = menuSelection };
+        var client = es.Client();
+        var context = (await client.ProbeAsync("panel"))!;
+        Assert.Equal(0UL, context.GameMenuInstance);
+        var session = (await client.OpenAsync(context, "panel", Id, new { id = Id, dock = "left", selectionSequence = 19 })).Session!;
+        Assert.Equal(attached, session.AttachedToGameMenu);
+        es.Emit("game-options-focus", "9000", "panel");
+        es.Emit("game-options-focus", (session.Instance - 1).ToString(), "panel");
+        var events = await session.PollAsync();
+        Assert.Equal(attached ? new[] { "menu", "panel" } : Array.Empty<string>(), events.Select(e => e.Args[1]));
+        Assert.True(await session.CloseAsync());
     }
 
     [Theory]

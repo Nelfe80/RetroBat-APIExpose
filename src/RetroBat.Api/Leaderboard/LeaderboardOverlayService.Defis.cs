@@ -87,6 +87,7 @@ public sealed partial class LeaderboardOverlayService
         SelecteurAffiche? Selecteur = null)
     {
         public string NativeRom { get; init; } = "";
+        internal NativePanelKeys NativeKeys { get; init; } = new();
         internal string NativeContext { get; init; } = "";
     }
 

@@ -2220,6 +2220,15 @@ public sealed partial class MultiplayerPanelService
     // ── la composition ─────────────────────────────────────────────────────────────────────────
 
     /// <summary>Ce que le panneau montre, compose en bloc depuis l'etat courant.</summary>
+    internal void AvecLePanneauNatif(Action<LeaderboardOverlayService.ContenuMultiplayer> acte)
+    {
+        lock (_verrou)
+        {
+            if (_mode == Mode.Panneau && _modele.Etat == MultiplayerPanelModel.Foyer.Panneau)
+                acte(Composer());
+        }
+    }
+
     internal LeaderboardOverlayService.ContenuMultiplayer Composer()
     {
         var langue = Langue();
@@ -2582,6 +2591,7 @@ public sealed partial class MultiplayerPanelService
             CleDeLaCapture: laFiche.Sha,
             CaptureDeLAventure: laFiche.Capture)
         {
+            NativeKeys = new(_glypheValider, _glypheAnnuler, _glypheX, "y", _glypheL, "r"),
             NativeRom = jeu?.Path ?? "", NativeFamily = estAventure ? "adventure" : "multiplayer",
             NativeRoom = (room?.Room ?? "") + "|" + invitations.FirstOrDefault()?.Invitation, NativeHoldMs = Math.Max(200, _options.CurrentValue.Leaderboard.LongPressMs),
         };
@@ -3551,7 +3561,7 @@ public sealed partial class MultiplayerPanelService
         // ADVENTURE (04/12) : A maintenu PART, sur l'onglet du milieu (la grille).
         if (_modele.Etat == MultiplayerPanelModel.Foyer.Panneau && AfficheLaTouchePourPartir(_modele.ListeDAventures, _modele.OngletCourant))
         {
-            aides.Add(new(_glypheValider, Texte("adventure.help.start", "hold: start")));
+            aides.Add(new(_glypheValider, Texte("adventure.help.start", "hold: start")) { NativeHold = true });
         }
 
         // X, chez l'ouvreur de la gameroom d'amis : le nombre de joueurs attendus (28/10).
@@ -3574,7 +3584,7 @@ public sealed partial class MultiplayerPanelService
         if (_jeu is { } avecInvitation && !EnAventure(avecInvitation)
             && InvitationsCiblees.PourLePanneau(LesInvitations(), avecInvitation.Game.Id, GenreDInvitation.Multiplayer).Count > 0)
         {
-            aides.Add(new(_glypheValider, Texte("multiplayer.help.join_invitation", "hold: join")));
+            aides.Add(new(_glypheValider, Texte("multiplayer.help.join_invitation", "hold: join")) { NativeHold = true });
             if (XEstLibrePourRefuser())
             {
                 aides.Add(new(_glypheX, Texte("adventure.help.decline", "DECLINE")));

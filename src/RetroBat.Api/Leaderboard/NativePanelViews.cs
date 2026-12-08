@@ -7,6 +7,17 @@ using static RetroBat.Api.Leaderboard.LeaderboardOverlayService;
 
 namespace RetroBat.Api.Leaderboard;
 
+internal sealed record NativePanelKeys(string Accept = "a", string Back = "b", string X = "x", string Y = "y",
+    string PageUp = "l", string PageDown = "r")
+{
+    public string Glyph(string button) => button switch
+    {
+        "up" or "down" => "dpad_updown", "left" or "right" => "dpad_leftright",
+        "accept" => Accept, "back" => Back, "x" => X, "y" => Y, "pageup" => PageUp, "pagedown" => PageDown,
+        _ => button
+    };
+}
+
 internal sealed record NativePanelView(string Id, string Title, string Rom, string FocusId, object View, object Actions);
 
 /// <summary>Projette les modèles déjà traduits. Les gestes ES repassent par le service qui a composé la vue.</summary>
@@ -35,7 +46,9 @@ internal static class NativePanelViews
         var labels = c.Onglets.Select((t,i) => Join(t, c.Pastilles?.ElementAtOrDefault(i))).ToArray();
         return Compose("ranking", c.Titre, c.NativeRom, labels, c.OngletCourant, items, c.LigneCourante,
             Join(c.Jeu, items.Count == 0 ? c.Message : "", c.MaPlace, c.Pseudo, c.DefierMode), "list", 0, [],
-            c.Aides.Concat(c.ActionsDeLaLigne).ToArray());
+            [.. c.Aides, .. c.ActionsDeLaLigne, .. (c.Evenements?.ElementAtOrDefault(c.LigneCourante)?.Actions ?? []),
+                new(c.NativeKeys.Y, Join(c.Defier, c.DefierMode)), new(c.NativeKeys.X, c.SuitLaLigne ? c.SuiviMot : c.SuivreMot)],
+            c.NativeKeys);
     }
 
     private static string ScoreKey(LeaderboardClient.Ligne l, bool personal)
@@ -66,7 +79,7 @@ internal static class NativePanelViews
         var text = Join(c.Badge,c.Info,c.Compte,c.Consigne,c.Bandeau,c.Message,choice?.Nom,c.Pseudo);
         return Compose(c.NativeFamily, adventure ? "NelfePlay Adventure" : "NelfePlay Multiplayer", c.NativeRom,
             c.Onglets, c.OngletCourant, items,c.LigneCourante,text,grid ? "grid" : "list",2,c.ColonnesDeLaListe ?? [],
-            c.Aides,c.NativeRoom,c.NativeHoldMs);
+            c.Aides,c.NativeKeys,c.NativeRoom,c.NativeHoldMs);
     }
 
     private static Item ChallengeItem(LigneDeDefi l, string detail, bool pinned=false)
@@ -100,14 +113,14 @@ internal static class NativePanelViews
             if (items.Count==0) info=Join(info,c.Message);
         }
         return Compose("challenges", "NelfePlay", c.NativeRom, c.Onglets, c.OngletCourant, items, selected,info,
-            "list",0,columns,c.Action is null ? c.Aides : [.. c.Aides,c.Action],c.Selecteur?.Titre ?? c.NativeContext, keepRight: c.Selecteur is not null);
+            "list",0,columns,c.Action is null ? c.Aides : [.. c.Aides,c.Action],c.NativeKeys,c.Selecteur?.Titre ?? c.NativeContext, keepRight: c.Selecteur is not null);
     }
 
     private static NativePanelView? Compose(string family,string title,string rom,IReadOnlyList<string> tabs,int tab,
         IReadOnlyList<Item> items,int selected,string info,string layout,int columns,IReadOnlyList<string> headings,
-        IReadOnlyList<Aide> help,string context="",int holdMs=600, bool keepRight=false)
+        IReadOnlyList<Aide> help,NativePanelKeys keys,string context="",int holdMs=600, bool keepRight=false)
     {
-        var description = Join(info, Help(help));
+        var description = info;
         if (!Fits(title, 160) || !Fits(description, 512) || tabs.Any(t => !Fits(t, 512)) ||
             headings.Any(h => !Fits(h, 512)) || string.IsNullOrWhiteSpace(rom) || string.IsNullOrWhiteSpace(title) || tab<0 || tab>=tabs.Count ||
             tabs.Any(string.IsNullOrWhiteSpace) || tabs.Distinct(StringComparer.Ordinal).Count()!=tabs.Count ||
@@ -178,13 +191,24 @@ internal static class NativePanelViews
         foreach (var button in new[]{"up","down","left","right","accept","back","x","y","pageup","pagedown"})
         {
             if (button == "right" && tab == tabs.Count - 1 && !keepRight) continue;
-            var glyph=button switch{"up" or "down"=>"dpad_updown","left" or "right"=>"dpad_leftright","pageup"=>"l","pagedown"=>"r",_=>button};
-            var label=help.FirstOrDefault(h=>string.Equals(h.Glyphe,glyph,StringComparison.OrdinalIgnoreCase))?.Mot;
-            if (string.IsNullOrWhiteSpace(label)) label=button switch{"up"=>"↑","down"=>"↓","left"=>"←","right"=>"→","accept"=>"✓","back"=>"↩","pageup"=>"LB","pagedown"=>"RB",_=>button.ToUpperInvariant()};
+            var glyph = keys.Glyph(button);
+            var prompts = help.Where(h => h.Glyphe.Equals(glyph, StringComparison.OrdinalIgnoreCase) ||
+                h.Glyphe.Equals(button, StringComparison.OrdinalIgnoreCase)).ToList();
+            var label = prompts.FirstOrDefault(h => !h.NativeHold)?.Mot;
+            if (string.IsNullOrWhiteSpace(label)) label = button switch
+            {
+                "up" => "↑", "down" => "↓", "left" => "←", "right" => "→", "accept" => "✓", "back" => "↩",
+                "pageup" => "LB", "pagedown" => "RB", _ => button.ToUpperInvariant()
+            };
             if (!Fits(label, 160)) return null;
-            bindings.Add(new JsonObject{["id"]=button,["scope"]="pages",["button"]=button,["label"]=label,["gesture"]="press"});
+            bindings.Add(new JsonObject { ["id"] = button, ["scope"] = "pages", ["button"] = button, ["label"] = label, ["gesture"] = "press" });
             if ((family is "adventure" or "multiplayer") && (button is "accept" or "back" or "y"))
-                bindings.Add(new JsonObject{["id"]=button,["scope"]="pages",["button"]=button,["label"]=label,["gesture"]="hold",["holdMs"]=holdMs});
+            {
+                var holdLabel = prompts.FirstOrDefault(h => h.NativeHold)?.Mot ?? label;
+                if (!Fits(holdLabel, 160)) return null;
+                bindings.Add(new JsonObject { ["id"] = button, ["scope"] = "pages", ["button"] = button,
+                    ["label"] = holdLabel, ["gesture"] = "hold", ["holdMs"] = holdMs });
+            }
         }
         if (Encoding.UTF8.GetByteCount(tree.ToJsonString())+Encoding.UTF8.GetByteCount(bindings.ToJsonString())>63000) return null;
         return new NativePanelView("nelfe-"+family,title,rom,focus,tree,bindings);
@@ -215,7 +239,7 @@ internal static class NativePanelViews
         var bytes=JsonSerializer.SerializeToUtf8Bytes(values);
         return prefix+"."+Convert.ToHexString(SHA256.HashData(bytes).AsSpan(0,12));
     }
-    private static string Help(IEnumerable<Aide> entries) => string.Join("   ",entries.Select(a=>Join(a.Glyphe,a.Mot)).Distinct());
+    private static string Help(IEnumerable<Aide> entries) => string.Join("   ",entries.Select(a => a.Mot).Where(m => m.Length > 0).Distinct());
     private static string[] Values(params string?[] parts) => parts.Select(p=>p??"").ToArray();
     private static string Join(params string?[] values) => string.Join(" · ",values.Where(s=>!string.IsNullOrWhiteSpace(s)));
 }

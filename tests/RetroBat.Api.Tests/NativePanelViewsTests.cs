@@ -89,6 +89,25 @@ public sealed class NativePanelViewsTests
     }
 
     [Fact]
+    public void Button_labels_use_semantic_roles_even_when_a_theme_supplies_custom_icon_files()
+    {
+        var keys = new NativePanelKeys(@"C:\Themes\arcade\west.svg", @"C:\Themes\arcade\east.svg");
+        var model = Multiplayer with
+        {
+            NativeKeys = keys,
+            Aides = [new(keys.Accept, "Ouvrir"), new(keys.Accept, "Partir") { NativeHold = true }, new(keys.Back, "Retour")]
+        };
+        var view = NativePanelViews.Multiplayer(model)!;
+        var bindings = (JsonArray)view.Actions;
+        string? Label(string button, string gesture) => (string?)bindings.Single(b =>
+            (string?)b!["button"] == button && (string?)b["gesture"] == gesture)!["label"];
+        Assert.Equal("Ouvrir", Label("accept", "press"));
+        Assert.Equal("Partir", Label("accept", "hold"));
+        Assert.Equal("Retour", Label("back", "press"));
+        Assert.DoesNotContain("Themes", ((JsonObject)view.View).ToJsonString());
+    }
+
+    [Fact]
     public void Speedruns_preserve_groups_columns_and_pinned_record()
     {
         var model = Defis with { Lignes = [new("Boss", Groupe:true), new("Dragon", "01:43", "2nd") { NativeKey = "dragon.2" }],

@@ -170,7 +170,10 @@ public sealed partial class LeaderboardOverlayService : IDisposable
     }
 
     /// <summary>Un glyphe d'ES et son mot, deja traduit : une consigne d'aide ou une action.</summary>
-    public sealed record Aide(string Glyphe, string Mot);
+    public sealed record Aide(string Glyphe, string Mot)
+    {
+        internal bool NativeHold { get; init; }
+    }
 
     /// <summary>
     /// LA BARRE D'AIDE NE DEBORDE JAMAIS (04/12) : le facteur (1 = rien a changer, jamais plus) qui fait tenir une largeur
@@ -224,6 +227,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
         bool SansPodium = false)
     {
         public string NativeRom { get; init; } = "";
+        internal NativePanelKeys NativeKeys { get; init; } = new();
     }
 
     private Contenu _contenu = new("", Array.Empty<string>(), 0, Array.Empty<LeaderboardClient.Ligne>(), 0, "", true, false,
@@ -410,7 +414,16 @@ public sealed partial class LeaderboardOverlayService : IDisposable
     /// <summary>Prend la manette. Faux si Windows a refuse : on ne fait alors rien croire.</summary>
     public bool PrendreLeFocus()
     {
-        if (NativeOwnsInput) return ANousLaMain;
+        lock (_gate)
+        {
+            if (_presentationOwner is { } owner)
+            {
+                // A result may request the controller while its native support is still being checked.
+                if (_multiplayer?.Fin is not null) owner.WantsFocus = true;
+                return ANousLaMain;
+            }
+            if (NativeOwnsInput) return ANousLaMain;
+        }
         var forme = _forme;
         if (forme is null || !Affiche) return false;
         var pris = forme.Imposer();
@@ -429,8 +442,13 @@ public sealed partial class LeaderboardOverlayService : IDisposable
     /// <summary>Rend la manette a EmulationStation. Verifie, et reessaye.</summary>
     public bool RendreLeFocus(string contexte = "geste")
     {
-        ANousLaMain = false;
-        if (NativeOwnsInput) return true;
+        lock (_gate)
+        {
+            ANousLaMain = false;
+            if (_presentationOwner is { } owner) owner.WantsFocus = false;
+            _classicFocusPending = null;
+            if (NativeOwnsInput) return true;
+        }
         _forme?.RefuserLActivation();
         for (var essai = 0; essai < 3; essai++)
         {
@@ -750,9 +768,10 @@ public sealed partial class LeaderboardOverlayService : IDisposable
             _minuteur = new System.Windows.Forms.Timer { Interval = 500 };
             _minuteur.Tick += (_, _) =>
             {
-                if (!_service.Affiche || _service.NativeOwnsInput) { Cacher(); return; }
+                if (!_service.Affiche || _service.HideClassicWindow) { Cacher(); return; }
                 if (!Visible) Show();
                 PasserDevant();
+                _service.RestoreClassicFocus(this);
                 var contenu = _service.Lire();
                 // Le sablier tourne : attente d'un lancement, ou replay en cours d'envoi. Le
                 // decompte MULTIPLAYER aussi : il se recalcule a chaque tour, entre deux sondages.
@@ -872,9 +891,10 @@ public sealed partial class LeaderboardOverlayService : IDisposable
             if (!IsHandleCreated) return;
             BeginInvoke(() =>
             {
-                if (!_service.Affiche || _service.NativeOwnsInput) return;
+                if (!_service.Affiche || _service.HideClassicWindow) return;
                 if (!Visible) Show();
                 PasserDevant();
+                _service.RestoreClassicFocus(this);
                 Invalidate();
                 _dessinsRestants = DessinsDeSurete;
                 // OU EST LE PANNEAU (2026-10-17 : un joueur ne le voyait pas, ES en plein ecran comme sans bordure) : sa

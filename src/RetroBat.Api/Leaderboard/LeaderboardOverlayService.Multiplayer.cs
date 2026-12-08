@@ -100,6 +100,7 @@ public sealed partial class LeaderboardOverlayService
         byte[]? CaptureDeLAventure = null)
     {
         public string NativeRom { get; init; } = "";
+        internal NativePanelKeys NativeKeys { get; init; } = new();
         public string NativeFamily { get; init; } = "multiplayer";
         internal string NativeRoom { get; init; } = "";
         internal int NativeHoldMs { get; init; } = 600;

@@ -5,6 +5,36 @@ namespace RetroBat.Api.Leaderboard;
 
 public sealed partial class LeaderboardInputService
 {
+    private readonly NativeCabinetButtons _nativeCabinetButtons = new();
+
+    internal sealed class NativeCabinetButtons
+    {
+        private readonly HashSet<(int? Device, string? Button)> _pressedInEs = [];
+
+        internal bool Consume(bool reserved, bool pressed, int? device, string? button)
+        {
+            // SDL and the ES journal can deliver release on opposite sides of a close.
+            // Only a new physical press can start a gesture in the replacement window.
+            lock (_pressedInEs)
+            {
+                var key = (device, button);
+                if (!pressed) return _pressedInEs.Remove(key) || reserved;
+                if (reserved) _pressedInEs.Add(key);
+                else _pressedInEs.Remove(key);
+                return reserved;
+            }
+        }
+    }
+
+    private void FoyerDuRepli(bool pris)
+    {
+        if (_multiplayer?.NoterLeFoyerDuBilan(pris) == true || pris) return;
+        // Windows refused the old pane; do not route an ES menu button to its business action.
+        if (_multiplayer is { PanneauAffiche: true } multi) multi.RendreLeFoyerNatif();
+        else if (_panneauDesDefis is { Ouvert: true } defis) defis.RendreLeFoyerNatif();
+        else if (_modele.Etat == LeaderboardPanelModel.Foyer.Panneau) { _modele.RendreLaMain(); Rafraichir(); }
+    }
+
     private void FoyerNatif(bool dansLePanneau)
     {
         // L'appui long d'ouverture appartient encore au menu. Le prochain relâchement
@@ -72,47 +102,54 @@ public sealed partial class LeaderboardInputService
         // une nouvelle invitation. Revalider la cible auprès du même modèle qui exécutera l'action.
         if (visible!.Id is "nelfe-multiplayer" or "nelfe-adventure" && _multiplayer is { PanneauAffiche: true } multi)
         {
-            var model = multi.Composer();
-            if (!model.NousAvonsLaMain || !GesteDuPanneauCourant(e, NativePanelViews.Multiplayer(model))) return;
-            if (direction && !hold) multi.Direction(button);
-            else switch (button)
+            multi.AvecLePanneauNatif(model =>
             {
-                case "accept": multi.ValiderNatif(hold); break;
-                case "back": multi.AnnulerNatif(hold); break;
-                case "x" when !hold: multi.Joueurs(); break;
-                case "y": multi.VocalNatif(hold); break;
-                case "pageup" when !hold: multi.ChangerLeMode(); break;
-            }
+                if (!GesteDuPanneauCourant(e, NativePanelViews.Multiplayer(model))) return;
+                if (direction && !hold) multi.Direction(button);
+                else switch (button)
+                {
+                    case "accept": multi.ValiderNatif(hold); break;
+                    case "back": multi.AnnulerNatif(hold); break;
+                    case "x" when !hold: multi.Joueurs(); break;
+                    case "y": multi.VocalNatif(hold); break;
+                    case "pageup" when !hold: multi.ChangerLeMode(); break;
+                }
+            });
         }
         else if (visible.Id == "nelfe-challenges" && !hold && _panneauDesDefis is { Ouvert: true } defis)
         {
-            var model = defis.Contenu();
-            if (!model.NousAvonsLaMain || !GesteDuPanneauCourant(e, NativePanelViews.Challenges(model))) return;
-            if (direction) defis.Direction(button);
-            else switch (button)
+            defis.AvecLePanneauNatif(model =>
             {
-                case "accept": defis.Valider(true); break;
-                case "back":
-                    if (model.Selecteur is not null) defis.Annuler(true);
-                    else defis.Fermer();
-                    break;
-                case "x": defis.X(); break;
-                case "y": defis.Defier(); break;
-                case "pageup": defis.GroupePrecedent(); break;
-                case "pagedown": defis.GroupeSuivant(); break;
-            }
+                if (!GesteDuPanneauCourant(e, NativePanelViews.Challenges(model))) return;
+                if (direction) defis.Direction(button);
+                else switch (button)
+                {
+                    case "accept": defis.Valider(true); break;
+                    case "back":
+                        if (model.Selecteur is not null) defis.Annuler(true);
+                        else defis.Fermer();
+                        break;
+                    case "x": defis.X(); break;
+                    case "y": defis.Defier(); break;
+                    case "pageup": defis.GroupePrecedent(); break;
+                    case "pagedown": defis.GroupeSuivant(); break;
+                }
+            });
         }
         else if (visible.Id == "nelfe-ranking" && !hold && _modele.Etat == LeaderboardPanelModel.Foyer.Panneau)
         {
-            if (!GesteDuPanneauCourant(e, NativePanelViews.Build(Composer(), null, null))) return;
-            if (direction) { Direction(button); return; }
-            var action = button switch
+            lock (_gate)
             {
-                "accept" => EntreePanneau.Agir, "back" => EntreePanneau.Annuler, "x" => EntreePanneau.Suivre,
-                "y" => EntreePanneau.Defier, "pageup" => EntreePanneau.PageHaut, "pagedown" => EntreePanneau.PageBas,
-                _ => (EntreePanneau?)null
-            };
-            if (action is { } a) Appliquer(_modele.Entree(a));
+                if (!GesteDuPanneauCourant(e, NativePanelViews.Build(Composer(), null, null))) return;
+                if (direction) { Direction(button); return; }
+                var action = button switch
+                {
+                    "accept" => EntreePanneau.Agir, "back" => EntreePanneau.Annuler, "x" => EntreePanneau.Suivre,
+                    "y" => EntreePanneau.Defier, "pageup" => EntreePanneau.PageHaut, "pagedown" => EntreePanneau.PageBas,
+                    _ => (EntreePanneau?)null
+                };
+                if (action is { } a) Appliquer(_modele.Entree(a));
+            }
         }
     }
 }

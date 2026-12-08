@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, str(Path("bench-source/tests/launch-bench").resolve()))
 from pair import Frontend, evidence, fingerprint, get_build, http_json, prepare, stop_ra, wait_for
 
-KEYS = {"a": 13, "b": 27, "x": 120, "y": 121, "up": 1073741906,
+KEYS = {"a": 13, "b": 8, "select": 27, "x": 120, "y": 121, "up": 1073741906,
         "down": 1073741905, "left": 1073741904, "right": 1073741903}
 THEME = """<theme><formatVersion>7</formatVersion><view name="basic,system">
 <rectangle name="roomBadge" extra="true"><pos>0.58 0.24</pos><size>0.24 0.14</size>
@@ -39,7 +39,7 @@ def main():
         ET.SubElement(keyboard, "input", name=name, type="key", id=str(key), value="1")
     ET.ElementTree(keys).write(config / "es_input.cfg", encoding="utf-8", xml_declaration=True)
     settings = ET.parse(config / "es_settings.cfg")
-    for name, value in {"InvertButtons": "true", "GameOptionsAtNorth": "false"}.items():
+    for name, value in {"InvertButtons": "false", "GameOptionsAtNorth": "false"}.items():
         for old in settings.getroot().findall(f"./*[@name='{name}']"):
             settings.getroot().remove(old)
         ET.SubElement(settings.getroot(), "bool", name=name, value=value)
