@@ -359,6 +359,16 @@ public sealed partial class DefisPanelService
     }
 
     /// <summary>Le premier plan est parti, ou plus rien n'arrive : la main revient a ES, le panneau reste.</summary>
+    internal void RendreLeFoyerNatif()
+    {
+        lock (_verrou)
+        {
+            _selecteur.Fermer();
+            if (_modele.Etat == DefisPanelModel.Foyer.Panneau) _modele.Annuler();
+        }
+        Rafraichir();
+    }
+
     public void RendreLaMain()
     {
         lock (_verrou)
@@ -651,13 +661,18 @@ public sealed partial class DefisPanelService
 
     private void Rafraichir() => _overlay.MontrerDefis(Contenu());
 
-    private ContenuDefis Contenu()
+    internal ContenuDefis Contenu()
+    {
+        lock (_verrou) return ComposerLaVue() with { NativeRom = _chemin };
+    }
+
+    private ContenuDefis ComposerLaVue()
     {
         lock (_verrou)
         {
             var onglet = _modele.OngletCourant;
             if (onglet == DefisPanelModel.Onglet.Records && VueCourante is { } vue) return ContenuDesRecords(vue);
-            if (onglet == DefisPanelModel.Onglet.MassRun && SalleDuJeu() is { } salle) return ContenuMassRun(salle);
+            if (onglet == DefisPanelModel.Onglet.MassRun && SalleDuJeu() is { } salle) return ContenuMassRun(salle) with { NativeContext = salle.Id.ToString() };
             var lignes = _lignes.GetValueOrDefault(onglet) ?? [];
             var choisissables = Choisissables(lignes);
             var courante = choisissables.Count == 0 ? -1 : lignes.IndexOf(choisissables[Math.Min(_modele.Ligne, choisissables.Count - 1)]);
@@ -678,7 +693,7 @@ public sealed partial class DefisPanelService
                 bandeaux ? []
                     : entrainement ? ["", T("speedrun.panel.played", "PLAYED")]
                     : [T("speedrun.panel.record", "RECORD"), T("speedrun.panel.you", "YOU")],
-                lignes.Select(l => l.Ligne).ToList(),
+                lignes.Select(l => l.Defi is { } d ? l.Ligne with { NativeKey = d.ChallengeId + "." + d.Version } : l.Ligne).ToList(),
                 courante,
                 bandeaux || defi is null ? [] : entrainement ? FicheDEntrainement(defi) : Fiche(defi),
                 defi is null || selecteur is not null ? null : new Aide(_glypheDefier, action),

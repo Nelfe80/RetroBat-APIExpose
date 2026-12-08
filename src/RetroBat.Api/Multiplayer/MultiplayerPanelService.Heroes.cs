@@ -69,14 +69,14 @@ public sealed partial class MultiplayerPanelService
         if (dansLeHavre)
         {
             return presents is { Count: > 0 }
-                ? presents.Select(h => new LeaderboardOverlayService.LigneDeDefi(h.Nom, ClasseLisible(h.Classe, texte), Niveau(h.Niveau))).ToList()
+                ? presents.Select(h => new LeaderboardOverlayService.LigneDeDefi(h.Nom, ClasseLisible(h.Classe, texte), Niveau(h.Niveau)) { NativeKey = h.HeroId }).ToList()
                 : null;
         }
 
         return mesHeros is { Count: > 0 }
             ? mesHeros.Select(h => h.Verrouille
-                ? new LeaderboardOverlayService.LigneDeDefi(h.Nom, ClasseLisible(h.Classe, texte), texte("heroes.locked", "IN USE ELSEWHERE"), Grise: true)
-                : new LeaderboardOverlayService.LigneDeDefi(h.Nom, ClasseLisible(h.Classe, texte), Niveau(h.Niveau))).ToList()
+                ? new LeaderboardOverlayService.LigneDeDefi(h.Nom, ClasseLisible(h.Classe, texte), texte("heroes.locked", "IN USE ELSEWHERE"), Grise: true) { NativeKey = h.Id }
+                : new LeaderboardOverlayService.LigneDeDefi(h.Nom, ClasseLisible(h.Classe, texte), Niveau(h.Niveau)) { NativeKey = h.Id }).ToList()
             : null;
     }
 

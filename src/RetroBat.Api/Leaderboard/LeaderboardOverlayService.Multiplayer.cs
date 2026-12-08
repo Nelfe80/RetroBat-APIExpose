@@ -41,7 +41,10 @@ public sealed partial class LeaderboardOverlayService
         bool ChoixModifiable = false,
         bool Abandon = false,
         IReadOnlyList<string?>? Portraits = null,
-        int RangCourant = -1);
+        int RangCourant = -1)
+    {
+        internal string NativeKey { get; init; } = "";
+    }
 
     /// <summary>Une statistique d'un joueur au resultat : son libelle et sa valeur (« COUPS », « 12 »).</summary>
     public sealed record StatDuJoueur(string Libelle, string Valeur);
@@ -94,7 +97,13 @@ public sealed partial class LeaderboardOverlayService
         IReadOnlyList<string>? ColonnesDeLaListe = null,
         IReadOnlyList<ChampDeFiche>? FicheDeLAventure = null,
         string? CleDeLaCapture = null,
-        byte[]? CaptureDeLAventure = null);
+        byte[]? CaptureDeLAventure = null)
+    {
+        public string NativeRom { get; init; } = "";
+        public string NativeFamily { get; init; } = "multiplayer";
+        internal string NativeRoom { get; init; } = "";
+        internal int NativeHoldMs { get; init; } = 600;
+    }
 
     /// <summary>
     /// La barre de partage du resultat (00quater.3) : la part des degats infliges par chaque cote d'un duel, a ses
@@ -147,6 +156,7 @@ public sealed partial class LeaderboardOverlayService
 
             etendre = _multiplayer.PleinEcran != contenu.PleinEcran;
             _multiplayer = contenu;
+            RefreshNativePresentation();
             _dernierGeste = DateTime.UtcNow;
         }
 

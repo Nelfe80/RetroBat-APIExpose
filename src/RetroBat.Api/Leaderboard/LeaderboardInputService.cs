@@ -28,7 +28,7 @@ namespace RetroBat.Api.Leaderboard;
 /// lecture de replay : devant un score en cours, rien ne doit passer devant l'ecran.
 /// </summary>
 [SupportedOSPlatform("windows")]
-public sealed class LeaderboardInputService : IHostedService, IDisposable
+public sealed partial class LeaderboardInputService : IHostedService, IDisposable
 {
     /// <summary>Les slots de la cartographie de la borne, pas des lettres de manette.</summary>
     private const int SlotValider = 1;
@@ -106,6 +106,7 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
     private Dictionary<LeaderboardPanelModel.Vue, (IReadOnlyList<LeaderboardClient.Ligne> Lignes, string Etat)> _autresMondes = new();
     private Dictionary<LeaderboardPanelModel.Vue, IReadOnlyDictionary<string, int>> _rangsDesAutres = new();
     private string _jeuAffiche = "";
+    private string _romDuPanneau = "";
     private string _systemeAffiche = "";
 
     /// <summary>Quand un panneau s'est ouvert : un systeme choisi dans la foulee de l'ouverture ne le ferme pas.</summary>
@@ -205,6 +206,9 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
     public Task StartAsync(CancellationToken cancellationToken)
     {
         if (!_options.CurrentValue.Leaderboard.Enabled) return Task.CompletedTask;
+        _overlay.NativeInput += EntreeNative;
+        _overlay.NativeDismissed += FermerLeModeleNatif;
+        _overlay.NativeFocus += FoyerNatif;
         _abonnement = _bus.Subscribe<EventEnvelope>(SurEvenement);
         _arret = new CancellationTokenSource();
         _ = Task.Run(() => ChienDeGardeAsync(_arret.Token), CancellationToken.None);
@@ -257,6 +261,9 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
+        _overlay.NativeInput -= EntreeNative;
+        _overlay.NativeDismissed -= FermerLeModeleNatif;
+        _overlay.NativeFocus -= FoyerNatif;
         _arret?.Cancel();
         _abonnement?.Dispose();
         _overlay.Fermer();
@@ -440,6 +447,7 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
             var appuye = string.Equals(e.Type, "panel.input.pressed", StringComparison.Ordinal);
             var relache = string.Equals(e.Type, "panel.input.released", StringComparison.Ordinal);
             if (!appuye && !relache) return;
+            if (_overlay.NativeOwnsInput) return;
 
             var (identite, systeme, slot, roleEs) = LireBouton(e.Payload);
             // VALIDER ET REVENIR COMME DANS ES (2026-10-18) : le role du bouton dans EmulationStation (son « a », son « b »,
@@ -786,6 +794,7 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
                     await OuvrirAsync(ct).ConfigureAwait(false);
                 }
 
+                if (_overlay.NativeOwnsInput) continue;
                 EntrerSiLeJoueurNAPasBouge();
 
                 // Le filet : si nous tenons la manette et que plus rien n'arrive, on la rend.
@@ -870,6 +879,7 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
             }
             return;
         }
+        _romDuPanneau = cheminDuJeu;
         var msConditions = chronoConditions.ElapsedMilliseconds;
         if (_versDefis && _panneauDesDefis is not null)
         {
@@ -1262,11 +1272,11 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
                             new LeaderboardOverlayService.Aide(Glyphe(SlotDeLIdentite("x")), Texte("leaderboard.watch", langue)),
                         }
                         : new[] { new LeaderboardOverlayService.Aide(Glyphe(SlotValider), Texte("leaderboard.watch", langue)) };
-                lignes.Add(new(_textes.Text("leaderboard.live", langue), d.Pseudo.Length > 0 ? d.Pseudo : d.Poignee, detail, true, actions));
+                lignes.Add(new(_textes.Text("leaderboard.live", langue), d.Pseudo.Length > 0 ? d.Pseudo : d.Poignee, detail, true, actions) { NativeKey = "live." + d.Session });
             }
             foreach (var c in _contests)
             {
-                lignes.Add(new(c.Titre.Length > 0 ? c.Titre : _textes.Text("leaderboard.contest", langue), c.Organisateur, NomDuSysteme(_systemeAffiche), c.Statut == "live"));
+                lignes.Add(new(c.Titre.Length > 0 ? c.Titre : _textes.Text("leaderboard.contest", langue), c.Organisateur, NomDuSysteme(_systemeAffiche), c.Statut == "live") { NativeKey = "contest." + c.Id });
             }
             return lignes;
         }
@@ -2452,7 +2462,7 @@ public sealed class LeaderboardInputService : IHostedService, IDisposable
             DefierMode: LibelleDuMode(ModeCourant(), _reglesDuJeu),
             // Ses propres parties ne forment pas un podium (decision user 2026-10-03).
             SansPodium: _modele.VueCourante == LeaderboardPanelModel.Vue.MesRecords,
-            Pastilles: _modele.Onglets.Select(PastilleDeLOnglet).ToList());
+            Pastilles: _modele.Onglets.Select(PastilleDeLOnglet).ToList()) { NativeRom = _romDuPanneau };
     }
 
     /// <summary>

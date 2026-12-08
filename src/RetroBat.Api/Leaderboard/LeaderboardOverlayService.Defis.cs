@@ -25,7 +25,10 @@ public sealed partial class LeaderboardOverlayService
         string Mesure = "",
         string? Image = null,
         string Badge = "",
-        bool Grise = false);
+        bool Grise = false)
+    {
+        internal string NativeKey { get; init; } = "";
+    }
 
     /// <summary>
     /// Un champ de la fiche. <paramref name="Large"/> (15/11, demande du user) : toute la largeur et jusqu'a
@@ -81,7 +84,11 @@ public sealed partial class LeaderboardOverlayService
         bool EnLigne = false,
         int? LigneEpinglee = null,
         SalleMassRun? MassRun = null,
-        SelecteurAffiche? Selecteur = null);
+        SelecteurAffiche? Selecteur = null)
+    {
+        public string NativeRom { get; init; } = "";
+        internal string NativeContext { get; init; } = "";
+    }
 
     /// <summary>
     /// L'onglet MASS RUN (style B des maquettes, sans image du niveau, D23) : deux grands compteurs, une ligne de salle, un
@@ -106,6 +113,7 @@ public sealed partial class LeaderboardOverlayService
         {
             if (_defis is null) return;   // ferme ou rendu a un autre panneau entre-temps
             _defis = contenu;
+            RefreshNativePresentation();
             _dernierGeste = DateTime.UtcNow;
         }
 

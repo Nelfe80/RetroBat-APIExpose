@@ -391,7 +391,7 @@ public sealed class MultiplayerLaunchService : IHostedService
                     issue?.Gagnante, issue is null ? null : stats, issue is null ? null : mesures?.PourLeSite(), issue?.Rangs, mission).ConfigureAwait(false);
             }
 
-            _panneau.MontrerLeResultat(room.Room, duree, stats, mesures, issue?.Rangs, mission);
+            _panneau.MontrerLeResultat(room.Room, duree, stats, mesures, issue?.Rangs, mission, partie.EsGame);
         }
         catch (Exception ex)
         {
@@ -1258,7 +1258,7 @@ public sealed class MultiplayerLaunchService : IHostedService
             }
 
             var mesuresInvite = suiviInvite is null ? null : await suiviInvite.Fin.ConfigureAwait(false);
-            _panneau.MontrerLeResultat(room.Room, duree, mesuresInvite?.AncienDesPlaces(), mesuresInvite, issueInvite?.Rangs, missionInvite);
+            _panneau.MontrerLeResultat(room.Room, duree, mesuresInvite?.AncienDesPlaces(), mesuresInvite, issueInvite?.Rangs, missionInvite, partie.EsGame);
         }
         catch (Exception ex)
         {
@@ -1284,7 +1284,7 @@ public sealed class MultiplayerLaunchService : IHostedService
     }
 
     private sealed record Partie(Process Lanceur, Dictionary<string, Dictionary<string, string?>> ARendre, DateTime Debut, GameReference Jeu,
-        string? DepartDuCoeur = null, string? NativeSessionId = null);
+        string? DepartDuCoeur = null, string? NativeSessionId = null, Leaderboard.EsReturnedGame? EsGame = null);
 
     /// <summary>Le lancement avec le PlayerDeck (pose par Program.cs : pas de changement du constructeur).</summary>
     public RetroBat.Api.Deck.DeckLaunchService? Deck { get; set; }
@@ -1599,7 +1599,8 @@ public sealed class MultiplayerLaunchService : IHostedService
         PoserLaPartieQuiConcourt(room, jeu, lancement);
         var native = manifest is null ? null : await _native.TryStartAsync(manifest, room.Room,
             () => NetplayLaunch.PreparerLeLancement(arguments, _journal),
-            (window, pid) => _panneau.CederLaPresentationAuLancement(room.Room, window, pid)).ConfigureAwait(false);
+            (window, pid) => _panneau.CederLaPresentationAuLancement(room.Room, window, pid),
+            observeGame: _options is not null && NativePresentationPolicy.Allows(_options.CurrentValue, "scenes")).ConfigureAwait(false);
         Process? lanceur;
         if (native is null)
         {
@@ -1630,7 +1631,7 @@ public sealed class MultiplayerLaunchService : IHostedService
         var finNative = native is null ? null : lanceur.WaitForExitAsync();
         _ = Task.Run(() => AnnoncerQuandLEmulateurEstLaAsync(reference, room.Room, lanceA, sansManette: native is null && manettes.Length == 0, finNative: finNative,
             hote: lancement.Role == "host" ? (room, jeu) : null, progression: progression));
-        return new Partie(lanceur, aRendre, DateTime.UtcNow, reference, departDuCoeur.Fichier, native is null ? null : manifest!.SessionId);
+        return new Partie(lanceur, aRendre, DateTime.UtcNow, reference, departDuCoeur.Fichier, native is null ? null : manifest!.SessionId, native?.EsGame);
     }
 
     /// <summary>

@@ -1,0 +1,137 @@
+using System.Text.Json.Nodes;
+using RetroBat.Api.Infrastructure;
+using RetroBat.Api.Leaderboard;
+using Xunit;
+using static RetroBat.Api.Leaderboard.LeaderboardOverlayService;
+
+namespace RetroBat.Api.Tests;
+
+public sealed class NativePanelViewsTests
+{
+    private const string Rom = @"C:\RetroBat\roms\nes\Pair.nes";
+
+    private static readonly Contenu Ranking = new("Pair", ["WORLD", "LIVE"], 0, [], 0, "No scores",
+        false, true, [], [], "World Scoring", "Replay", "Podium", "Ranking", [],
+        "Challenge", "", "Follow", "Following", false, "y", "x") { NativeRom = Rom };
+
+    private static readonly ContenuMultiplayer Multiplayer = new(["ROOM", "INVITE"], 0, true, "",
+        "Pair", "2/2", null, [], -1, "", "", []) { NativeRom = Rom, NativeRoom = "room-1", NativeHoldMs = 750 };
+
+    private static readonly ContenuDefis Defis = new(["SPEEDRUNS", "MASS RUN"], 0, true, false, [], [],
+        -1, [], null, [], Message: "No challenge") { NativeRom = Rom };
+
+    private static JsonObject Current(NativePanelView view, int tab)
+        => (JsonObject)((JsonObject)view.View)["children"]![tab]!["children"]![0]!;
+
+    private static EsPresentationEvent Press(NativePanelView view, string button, string gesture = "press")
+        => new(21, "panel-input", [view.Id, view.FocusId, button, gesture, "14"]);
+
+    [Fact]
+    public void Score_and_live_targets_follow_their_business_identity()
+    {
+        var score = new LeaderboardClient.Ligne(1, "Alice", 1000, "Lyon", "FR", "", true, null, "", false, Poignee: "alice");
+        var bob = score with { Joueur = "Bob", Poignee = "bob", Rang = 2 };
+        var first = NativePanelViews.Build(Ranking with { Lignes = [score, bob] }, null, null)!;
+        var sorted = NativePanelViews.Build(Ranking with { Lignes = [bob, score with { Valeur = 1500 }], LigneCourante = 1 }, null, null)!;
+        Assert.Equal(first.FocusId, sorted.FocusId);
+        Assert.Equal(Rom, sorted.Rom);
+        Assert.Equal("Alice", (string?)Current(sorted, 0)["children"]![1]!["label"]);
+        Assert.True(LeaderboardInputService.GesteDuPanneauCourant(Press(first, "x"), sorted));
+        var other = NativePanelViews.Build(Ranking with { Lignes = [bob] }, null, null);
+        Assert.False(LeaderboardInputService.GesteDuPanneauCourant(Press(first, "x"), other));
+
+        var live = new Evenement("LIVE", "Alice", "NES", true) { NativeKey = "live.s1" };
+        var initial = NativePanelViews.Build(Ranking with { Evenements = [live], OngletCourant = 1 }, null, null)!;
+        var replaced = NativePanelViews.Build(Ranking with { Evenements = [live with { NativeKey = "live.s2" }], OngletCourant = 1 }, null, null);
+        Assert.False(LeaderboardInputService.GesteDuPanneauCourant(Press(initial, "accept"), replaced));
+    }
+
+    [Fact]
+    public void Room_cards_hold_threshold_and_dock_edge_match_gamepad_navigation()
+    {
+        var seats = new JoueurMultiplayer[] {
+            new("Host", "FR", "Blue", true, true, true, 4, "Ready", Place: 1),
+            new("Guest", "BE", "Red", false, false, true, 3, "Ready", Place: 2)
+        };
+        var room = Multiplayer with { Disposition = DispositionDesJoueurs.Colonnes, Lignes = seats };
+        var view = NativePanelViews.Multiplayer(room)!;
+        Assert.Equal("grid", (string?)Current(view, 0)["type"]);
+        Assert.Equal("Guest", (string?)Current(view, 0)["children"]![1]!["label"]);
+        Assert.Equal(view.FocusId, (string?)Current(view, 0)["children"]![2]!["id"]);
+        foreach (var button in new[] { "accept", "back", "y" })
+        {
+            var binding = ((JsonArray)view.Actions).Single(b => (string?)b!["button"] == button && (string?)b["gesture"] == "hold");
+            Assert.Equal(750, (int)binding!["holdMs"]!);
+            Assert.True(LeaderboardInputService.GesteDuPanneauCourant(Press(view, button, "hold"), view));
+        }
+        Assert.True(LeaderboardInputService.GesteDuPanneauCourant(Press(view, "right"), view));
+        var edge = NativePanelViews.Multiplayer(room with { OngletCourant = 1 })!;
+        Assert.False(LeaderboardInputService.GesteDuPanneauCourant(Press(edge, "right"), edge));
+        Assert.False(LeaderboardInputService.GesteDuPanneauCourant(Press(view, "accept"), NativePanelViews.Multiplayer(room with { NativeRoom = "room-2" })));
+        Assert.False(LeaderboardInputService.GesteDuPanneauCourant(Press(view, "x", "hold"), view));
+    }
+
+    [Fact]
+    public void Adventures_with_identical_names_keep_separate_targets_and_detail()
+    {
+        var a = new LigneDeDefi("Quest", "Monday", "2") { NativeKey = "save-1" };
+        var b = a with { NativeKey = "save-2" };
+        var model = Multiplayer with { NativeFamily = "adventure", ListeDAventures = [a,b], LigneCourante = 1,
+            FicheDeLAventure = [new("Chapter", "Tower")], ColonnesDeLaListe = ["Day", "Players"] };
+        var view = NativePanelViews.Multiplayer(model)!;
+        var swapped = NativePanelViews.Multiplayer(model with { ListeDAventures = [b,a], LigneCourante = 0 })!;
+        Assert.Equal("nelfe-adventure", view.Id);
+        Assert.Equal(view.FocusId, swapped.FocusId);
+        Assert.Contains("Tower", (string?)Current(view, 0)["children"]![1]!["description"]);
+        var activate = new EsPresentationEvent(22, "panel-action", [view.Id, view.FocusId, "14"]);
+        Assert.True(LeaderboardInputService.GesteDuPanneauCourant(activate, swapped));
+        Assert.False(LeaderboardInputService.GesteDuPanneauCourant(activate, NativePanelViews.Multiplayer(model with { LigneCourante = 0 })));
+    }
+
+    [Fact]
+    public void Speedruns_preserve_groups_columns_and_pinned_record()
+    {
+        var model = Defis with { Lignes = [new("Boss", Groupe:true), new("Dragon", "01:43", "2nd") { NativeKey = "dragon.2" }],
+            Colonnes = ["Time", "Place"], LigneCourante = 1, LigneEpinglee = 1, Fiche = [new("Start", "Save")] };
+        var view = NativePanelViews.Challenges(model)!;
+        var list = Current(view, 0);
+        Assert.Equal("Place", (string?)list["cells"]![1]);
+        var group = list["children"]![0]!;
+        Assert.Equal("group", (string?)group["type"]);
+        var row = group["children"]![0]!;
+        Assert.True((bool)row["pinned"]!);
+        Assert.Equal(view.FocusId, (string?)row["id"]);
+        Assert.Contains("Save", (string?)row["description"]);
+    }
+
+    [Fact]
+    public void Ghost_selector_owns_right_on_the_edge_mass_run_actions_belong_to_the_room()
+    {
+        var selector = new SelecteurAffiche("Ghosts", [new("Mode", "Off"), new("Ghost", "None", false)], 0);
+        var ghost = NativePanelViews.Challenges(Defis with { OngletCourant = 1, Selecteur = selector })!;
+        Assert.False((bool)Current(ghost, 1)["children"]![1]!["enabled"]!);
+        Assert.True(LeaderboardInputService.GesteDuPanneauCourant(Press(ghost, "right"), ghost));
+        var room = Defis with { OngletCourant = 1, NativeContext = "mass-1",
+            MassRun = new("Live", true, "Room", "Players", "12", "Time", "0:24", "Join"), Action = new("y", "Join") };
+        var first = NativePanelViews.Challenges(room)!;
+        Assert.Contains("12", (string?)Current(first, 1)["children"]![0]!["cells"]![0]);
+        Assert.True(LeaderboardInputService.GesteDuPanneauCourant(Press(first, "y"), first));
+        Assert.False(LeaderboardInputService.GesteDuPanneauCourant(Press(first, "y"), NativePanelViews.Challenges(room with { NativeContext = "mass-2" })));
+        Assert.False(LeaderboardInputService.GesteDuPanneauCourant(Press(first, "right"), first));
+    }
+
+    [Fact]
+    public void Unsupported_states_and_unrepresentable_identifiers_are_declined_before_open()
+    {
+        Assert.Null(NativePanelViews.Multiplayer(Multiplayer with { CaptureDeLAventure = [1,2,3] }));
+        Assert.Null(NativePanelViews.Multiplayer(Multiplayer with { DecompteFinUtc = DateTime.UtcNow.AddSeconds(10) }));
+        Assert.Null(NativePanelViews.Build(Ranking with { Attente = "preparing" }, null, null));
+        Assert.Null(NativePanelViews.Build(Ranking with { Titre = new string('é', 81) }, null, null));
+        Assert.Null(NativePanelViews.Challenges(Defis with { NativeRom = "" }));
+        Assert.Null(NativePanelViews.Challenges(Defis with { Lignes = [new("same"), new("same")] }));
+        Assert.Null(NativePanelViews.Challenges(Defis with { Bandeau = "before\0after" }));
+        var empty = NativePanelViews.Challenges(Defis)!;
+        Assert.StartsWith("idle.", empty.FocusId);
+        Assert.Contains("No challenge", (string?)Current(empty, 0)["children"]![0]!["label"]);
+    }
+}

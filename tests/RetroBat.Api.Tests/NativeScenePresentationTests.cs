@@ -1,0 +1,98 @@
+using System.Text.Json;
+using RetroBat.Api.Infrastructure;
+using RetroBat.Api.Leaderboard;
+using RetroBat.Api.Multiplayer;
+using Xunit;
+using static RetroBat.Api.Leaderboard.LeaderboardOverlayService;
+
+namespace RetroBat.Api.Tests;
+
+public sealed class NativeScenePresentationTests
+{
+    private const string Rom = "D:/RetroBat/roms/snes/match.zip";
+    private static EsPresentationContext Return(string epoch = "boot", string session = "17", string rom = Rom,
+        string selected = Rom, string system = "snes", string phase = "frontend-restored") =>
+        new(epoch, 27, JsonSerializer.SerializeToElement(new
+        {
+            selection = new { sequence = 24, args = new[] { "gamelist", "favorites", "favorites", system, selected } },
+            lifecycle = new { @event = phase, args = new[] { session, rom, system } }
+        }));
+
+    private static EsReturnedGame? Observation(string id, string epoch = "boot", bool reset = false)
+        => EsReturnedGame.FromLaunch(JsonSerializer.SerializeToElement(new { epoch, reset, events = new[] {
+            new { sequence = 17, @event = "game-launching", args = new[] { Rom, "snes", "Match", "launch-id" } }
+        }}), "boot", "snes", Rom, id);
+
+    [Fact]
+    public void Seule_la_session_confirmee_du_jeu_et_de_cette_selection_peut_recevoir_le_bilan()
+    {
+        var proof = Assert.IsType<EsReturnedGame>(Observation("launch-id"));
+        Assert.Null(Observation("old-id"));
+        Assert.Null(Observation("launch-id", reset: true));
+        Assert.Null(Observation("launch-id", epoch: "old"));
+        Assert.True(proof.IsRestored(Return()));
+        Assert.False(proof.IsRestored(Return(session: "16")));
+        Assert.False(proof.IsRestored(Return(epoch: "reboot")));
+        Assert.False(proof.IsRestored(Return(phase: "game-process-exited")));
+        Assert.False(proof.IsRestored(Return(selected: "D:/autre.zip")));
+        Assert.False(proof.IsRestored(Return(rom: "D:/autre.zip")));
+        Assert.False(proof.IsRestored(Return(system: "gba")));
+    }
+
+    [Fact]
+    public void Le_bilan_reutilise_les_joueurs_statistiques_et_actions_de_la_rencontre()
+    {
+        var proof = Assert.IsType<EsReturnedGame>(Observation("launch-id"));
+        var player = new JoueurDeFin(1,"Léa","Link",null,"B","1500","+6",true,1,"MVP",
+            [new("trophy","Points",1200,.4,true)]);
+        var fin = new EcranDeFin("room","combat","Victoire","Match","2:30",null,[player],
+            new("Dégâts",[new(1,.6),new(2,.4)]),"Bravo","CLASSIC",
+            new("Fin","Vainqueur","Phrase","Maintenir","Revanche","Quitter"),"A","B")
+            { EsReturn = proof, NativeAction = _ => {} };
+        var content = new ContenuMultiplayer([],0,false,"","","",null,[],-1,"","",[],PleinEcran:true,Fin:fin);
+        var view = Assert.IsType<NativeSceneView>(NativeSceneViews.Build(content, Return(), "result01"));
+        var json = JsonSerializer.SerializeToElement(view.Definition);
+        Assert.Equal("result", json.GetProperty("phase").GetString());
+        Assert.Equal(17UL, json.GetProperty("session").GetUInt64());
+        Assert.Equal(24UL, json.GetProperty("selectionSequence").GetUInt64());
+        Assert.Equal(15, json.GetProperty("leaseSeconds").GetInt32());
+        var elements = json.GetProperty("layout").GetProperty("elements").EnumerateArray().ToArray();
+        Assert.Contains(elements, e => e.TryGetProperty("text", out var t) && t.GetString()!.Contains("Léa"));
+        Assert.Contains(elements, e => e.TryGetProperty("text", out var t) && t.GetString()!.Contains("1200"));
+        var gauge = Assert.Single(elements, e => e.GetProperty("type").GetString() == "gauge");
+        Assert.True(gauge.TryGetProperty("trackColor", out _));
+        Assert.Equal("dismiss", json.GetProperty("actions")[0].GetProperty("id").GetString());
+        Assert.Equal("prepare-rematch", json.GetProperty("actions")[1].GetProperty("id").GetString());
+        var confirm = Assert.IsType<NativeSceneView>(NativeSceneViews.Build(content with { Fin = fin with { ConfirmRematch = true } }, Return(), "result01"));
+        Assert.Equal("rematch", JsonSerializer.SerializeToElement(confirm.Patch).GetProperty("actions")[1].GetProperty("id").GetString());
+        Assert.Null(NativeSceneViews.Build(content, Return(session: "11"), "result01"));
+    }
+
+    [Fact]
+    public void Le_theme_ne_publie_que_les_comptes_du_contenu_selectionne_et_connus()
+    {
+        var game = new MultiplayerInstalledGame(new() { Id = "snes/match", Name = "Match" }, Rom, null, "Europe");
+        var state = new MultiplayerEtat(
+            [new() {Game = "snes/match", Content = "Europe"}, new() {Game = "snes/match", Content = "USA"}],
+            [new() {Game = "gba/match", Content = "Europe"}], null, DateTime.UtcNow);
+        var values = NelfePlayThemePresentation.Values(game, state);
+        Assert.Equal("Match", values["nelfeplay.game.title"]);
+        Assert.Equal(1, values["nelfeplay.game.rooms"]);
+        Assert.Equal(0, values["nelfeplay.game.invitations"]);
+        Assert.Empty(NelfePlayThemePresentation.Values(null, state));
+        Assert.DoesNotContain("nelfeplay.game.rooms", NelfePlayThemePresentation.Values(game, state with { Erreur = "offline" }).Keys);
+    }
+
+    [Fact]
+    public void Une_notification_est_passive_et_un_message_se_ferme_sur_OK()
+    {
+        var toast = JsonSerializer.SerializeToElement(NativePresentationMessages.Notification("notice", "Invitation"));
+        Assert.False(toast.TryGetProperty("actions", out _));
+        Assert.Equal(8, toast.GetProperty("leaseSeconds").GetInt32());
+        Assert.Equal("Invitation", toast.GetProperty("layout").GetProperty("elements")[1].GetProperty("text").GetString());
+        var modal = JsonSerializer.SerializeToElement(NativePresentationMessages.MessageBox("ack","Saved"));
+        Assert.Equal("Saved", modal.GetProperty("components")[0].GetProperty("value").GetString());
+        Assert.Equal("ok", modal.GetProperty("components")[1].GetProperty("id").GetString());
+        Assert.False(NativePresentationMessages.FrontendReady(JsonSerializer.SerializeToElement(new { availability = new { @event = "frontend-unavailable" } })));
+    }
+}

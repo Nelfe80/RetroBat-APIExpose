@@ -45,7 +45,13 @@ public sealed partial class LeaderboardOverlayService
         string? Logo = null,
         IReadOnlyList<LigneDeDefi>? Classement = null,
         bool SansBoutons = false,
-        ProgressionDeFin? Progression = null);
+        ProgressionDeFin? Progression = null)
+    {
+        // Local UI correlation and callbacks never travel in the API or replay metadata.
+        [System.Text.Json.Serialization.JsonIgnore] internal EsReturnedGame? EsReturn { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore] internal Action<string>? NativeAction { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore] internal bool ConfirmRematch { get; init; }
+    }
 
     /// <summary>
     /// UNE COOP QUI CONCOURT (31/10/2026) : le score de ce joueur, mis en avant a la place du vainqueur. <c>Ruban</c> : le

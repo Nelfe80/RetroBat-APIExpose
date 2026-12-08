@@ -1,0 +1,101 @@
+name: NelfePlay native views on Windows
+
+on:
+  push:
+    branches: [feature/native-launch-session-v1]
+  workflow_dispatch:
+    inputs:
+      es_run:
+        description: Successful native frontend Windows build run
+        required: true
+        default: '48004599222'
+      launcher_run:
+        description: Successful paired emulatorLauncher Windows build run
+        required: true
+        default: '48005364988'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  native-views:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ES_RUN: ${{ inputs.es_run || '48004599222' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Nelfe80/emulatorlauncher
+          ref: 9921fac8fe74e87a194fb438601be7f7ccca0fa7
+          path: bench-source
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build the API presentation probe
+        run: dotnet build tests/harness/native-views/NativeViews.csproj -c Release -o "$env:RUNNER_TEMP/viewprobe"
+      - name: Install the verified RetroBat and software graphics fixtures
+        run: ./bench-source/tests/launch-bench/install.ps1
+      - name: Exercise API views and inputs in EmulationStation
+        run: python tests/harness/native-views/run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-view-evidence
+          path: ${{ runner.temp }}/launch-bench/evidence
+          if-no-files-found: warn
+
+  netplay:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [host, client]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ES_RUN: ${{ inputs.es_run || '48004599222' }}
+      LAUNCHER_RUN: ${{ inputs.launcher_run || '48005364988' }}
+      FRONTEND_ROLE: ${{ matrix.role }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Nelfe80/emulatorlauncher
+          ref: 9921fac8fe74e87a194fb438601be7f7ccca0fa7
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: api-source
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build the host and guest probe against this API revision
+        run: |
+          dotnet build tests/launch-bench/api-probe/ApiProbe.csproj -c Release -o "$env:RUNNER_TEMP/api-probe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "API_PROBE_DLL=$env:RUNNER_TEMP/api-probe/RetroBat.Api.Tests.dll" >> $env:GITHUB_ENV
+      - name: Install the verified Windows test fixtures
+        run: ./tests/launch-bench/install.ps1
+      - name: Verify the core, role, seats and classic solo launch
+        run: python tests/launch-bench/pair.py "$env:RUNNER_TEMP/launch-bench" --launcher-run $env:LAUNCHER_RUN --es-run $env:ES_RUN
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: session-${{ matrix.role }}-evidence
+          path: ${{ runner.temp }}/launch-bench/evidence
+          if-no-files-found: warn
+      - name: Package the tested Windows binaries
+        if: matrix.role == 'host'
+        run: ./api-source/tests/harness/native-views/package.ps1
+      - uses: actions/upload-artifact@v4
+        if: matrix.role == 'host'
+        with:
+          name: NelfePlay-native-views-Windows-x64
+          path: ${{ runner.temp }}/launch-bench/package
+          if-no-files-found: error
+          retention-days: 14

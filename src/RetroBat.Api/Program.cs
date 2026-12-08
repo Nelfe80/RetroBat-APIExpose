@@ -316,6 +316,9 @@ builder.Services.AddSingleton<RetroBat.Api.Speedrun.SpeedrunSessionService>();
 // MASS RUN (lot L2) : la salle d'essai et le canal avec le coeur hote.
 builder.Services.AddSingleton<RetroBat.Api.MassRun.MassRunService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RetroBat.Api.Speedrun.SpeedrunSessionService>());
+builder.Services.AddSingleton<EsNativePresentationClient>();
+builder.Services.AddSingleton<NativePresentationMessages>();
+builder.Services.AddHostedService<NelfePlayThemePresentation>();
 builder.Services.AddSingleton<RetroBat.Api.Leaderboard.LeaderboardOverlayService>();
 // LES ECRANS DU WORLD SCORING (P-D7, 10/11) : le depart et le bilan d'un defi, dans la famille des ecrans MULTIPLAYER.
 builder.Services.AddSingleton<RetroBat.Api.Leaderboard.WorldScoringEcransService>();

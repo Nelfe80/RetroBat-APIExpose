@@ -132,8 +132,8 @@ internal sealed class NativeMultiplayerLaunch
     }
 
     // Null means no POST was attempted. After submission, even a lost response cannot select the direct path.
-    internal sealed record Attempt(Process? Launcher);
-    internal async Task<Attempt?> TryStartAsync(MultiplayerManifest manifest, string room, Action prepare, Func<IntPtr, int, bool>? returnOverlayFocus = null)
+    internal sealed record Attempt(Process? Launcher, Leaderboard.EsReturnedGame? EsGame = null);
+    internal async Task<Attempt?> TryStartAsync(MultiplayerManifest manifest, string room, Action prepare, Func<IntPtr, int, bool>? returnOverlayFocus = null, bool observeGame = false)
     {
         FileStream? image = null;
         var owns = false;
@@ -199,7 +199,9 @@ internal sealed class NativeMultiplayerLaunch
 
             var process = await TrackAsync(manifest.SessionId, manifest, patience,
                 requestId is null ? null : () => RejectedAsync(epoch, after, requestId, manifest.SessionId)).ConfigureAwait(false);
-            return new Attempt(process);
+            var game = process is not null && observeGame
+                ? await ObserveGameAsync(epoch, after, manifest).ConfigureAwait(false) : null;
+            return new Attempt(process, game);
         }
         catch (Exception ex) when (!owns && ex is (IOException or UnauthorizedAccessException or JsonException or HttpRequestException or OperationCanceledException or Win32Exception or InvalidOperationException))
         {
@@ -214,6 +216,21 @@ internal sealed class NativeMultiplayerLaunch
             return new Attempt(process);
         }
         finally { image?.Dispose(); }
+    }
+
+    private async Task<Leaderboard.EsReturnedGame?> ObserveGameAsync(string epoch, ulong after, MultiplayerManifest manifest)
+    {
+        try
+        {
+            var page = await _http.GetFromJsonAsync<JsonElement>("events?epoch=" + Uri.EscapeDataString(epoch) +
+                "&after=" + after.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+            return Leaderboard.EsReturnedGame.FromLaunch(page, epoch, manifest.System, manifest.Rom, manifest.SessionId);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or JsonException or NotSupportedException)
+        {
+            // A launch already owned by the verified launcher succeeds independently of its optional results screen.
+            return null;
+        }
     }
 
     private async Task<bool> RejectedAsync(string epoch, ulong after, string requestId, string id)

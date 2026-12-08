@@ -56,9 +56,15 @@ public sealed partial class LeaderboardOverlayService : IDisposable
     /// <summary>Le voile noir de fin de partie est a l'ecran, sans rien d'autre (voir FonduAuNoir).</summary>
     private bool _noir;
 
-    public LeaderboardOverlayService(ILogger<LeaderboardOverlayService> logger)
+    public LeaderboardOverlayService(ILogger<LeaderboardOverlayService> logger,
+        EsNativePresentationClient? presentation = null,
+        Microsoft.Extensions.Options.IOptionsMonitor<ApiExposeOptions>? options = null,
+        NativePresentationMessages? messages = null)
     {
         _logger = logger;
+        _presentation = presentation;
+        _presentationOptions = options;
+        _presentationMessages = messages;
     }
 
     public bool Affiche { get; private set; }
@@ -158,7 +164,10 @@ public sealed partial class LeaderboardOverlayService : IDisposable
     /// <summary>Une ligne de l'onglet LIVE & CONTEST : quoi, qui, ou, et ce qu'on peut faire.</summary>
     /// <summary>Une ligne de LIVE & CONTEST. <c>Actions</c> : ce que les boutons font sur CETTE ligne
     /// (JOIN et WATCH sur un direct), dessine quand elle est choisie ; null = le bouton de toujours.</summary>
-    public sealed record Evenement(string Etiquette, string Qui, string Detail, bool EnDirect, IReadOnlyList<Aide>? Actions = null);
+    public sealed record Evenement(string Etiquette, string Qui, string Detail, bool EnDirect, IReadOnlyList<Aide>? Actions = null)
+    {
+        internal string NativeKey { get; init; } = "";
+    }
 
     /// <summary>Un glyphe d'ES et son mot, deja traduit : une consigne d'aide ou une action.</summary>
     public sealed record Aide(string Glyphe, string Mot);
@@ -212,7 +221,10 @@ public sealed partial class LeaderboardOverlayService : IDisposable
         /// <summary>La regle de chaque onglet, dans un petit cadre arrondi (« 1CC », « 1CC MULTI ») ; vide : aucune.</summary>
         IReadOnlyList<string>? Pastilles = null,
         /// <summary>Ni surtitre PODIUM, ni coupe, ni rang en gras : les parties du joueur (MES RECORDS).</summary>
-        bool SansPodium = false);
+        bool SansPodium = false)
+    {
+        public string NativeRom { get; init; } = "";
+    }
 
     private Contenu _contenu = new("", Array.Empty<string>(), 0, Array.Empty<LeaderboardClient.Ligne>(), 0, "", true, false,
         Array.Empty<Aide>(), Array.Empty<Aide>(), "", "", "", "", Array.Empty<string>(),
@@ -232,6 +244,20 @@ public sealed partial class LeaderboardOverlayService : IDisposable
             _defis = defis;
             _noir = false;
             _dernierGeste = DateTime.UtcNow;
+            Affiche = true;
+            if (ChoosePresentationLocked())
+                return;
+        }
+        ShowWindowsPanel();
+    }
+
+    private void ShowWindowsPanel()
+    {
+        lock (_gate)
+        {
+            if (!Affiche || _presentationOwner is not null) return;
+            var style = _style;
+            var multiplayer = _multiplayer;
             if (_glyphes is null)
             {
                 _glyphes = new EsGlyphCache(style, _logger);
@@ -239,7 +265,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
             }
             ChargerLesPolices(style);
             // Jamais rouvrir en plein ecran d'attente ; le resultat MULTIPLAYER, lui, prend tout l'ecran (23/10).
-            _forme?.SEtendre(multiplayer?.PleinEcran == true);
+            _forme?.SEtendre(multiplayer?.PleinEcran == true || _contenu.Attente.Length > 0);
 
             if (_fil is null)
             {
@@ -247,12 +273,11 @@ public sealed partial class LeaderboardOverlayService : IDisposable
                 _fil.SetApartmentState(ApartmentState.STA);
                 _fil.Start();
             }
-            Affiche = true;
         }
         // Sans cela, la fenetre n'apparaissait qu'au prochain tour du minuteur : jusqu'a une
         // demi-seconde d'attente apres que tout etait pret.
         _forme?.Paraitre();
-        if (multiplayer?.PleinEcran == true)
+        if (LireMultiplayer()?.PleinEcran == true)
         {
             // L'ecran de fin sort du noir (retour du user du 23/10), celui du fondu de fin de partie s'il est la.
             _forme?.SortirDuNoir();
@@ -307,6 +332,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
         lock (_gate)
         {
             _contenu = contenu;
+            RefreshNativePresentation();
             _dernierGeste = DateTime.UtcNow;
         }
         _forme?.Rafraichir();
@@ -317,6 +343,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
         lock (_gate)
         {
             if (!Affiche) return;
+            CancelPresentationLocked();
             Affiche = false;
         }
         if (ANousLaMain) RendreLeFocus("fermeture");
@@ -341,6 +368,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
         lock (_gate)
         {
             if (!Affiche) return;
+            CancelPresentationLocked();
             Affiche = false;
             _contenu = _contenu with { Attente = "", AttenteTitre = "", AttenteDetail = "" };
             _progressionDAttente = null;
@@ -373,6 +401,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
         {
             _contenu = _contenu with { Attente = message, AttenteTitre = titre, AttenteDetail = detail };
             _progressionDAttente = progression;
+            if (NativeOwnsInput) ChoosePresentationLocked(forceWindows: true);
             _dernierGeste = DateTime.UtcNow;
         }
         _forme?.SEtendre(true);
@@ -381,6 +410,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
     /// <summary>Prend la manette. Faux si Windows a refuse : on ne fait alors rien croire.</summary>
     public bool PrendreLeFocus()
     {
+        if (NativeOwnsInput) return ANousLaMain;
         var forme = _forme;
         if (forme is null || !Affiche) return false;
         var pris = forme.Imposer();
@@ -400,6 +430,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
     public bool RendreLeFocus(string contexte = "geste")
     {
         ANousLaMain = false;
+        if (NativeOwnsInput) return true;
         _forme?.RefuserLActivation();
         for (var essai = 0; essai < 3; essai++)
         {
@@ -473,7 +504,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
 
     public bool TropLongSilence()
     {
-        if (!ANousLaMain) return false;
+        if (NativeOwnsInput || !ANousLaMain) return false;
         if (DateTime.UtcNow - _dernierGeste < SilenceMax) return false;
         _logger.LogInformation("Classement : {Secondes} s sans geste, on rend la main a EmulationStation.", (int) SilenceMax.TotalSeconds);
         return true;
@@ -614,6 +645,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
 
     public void Dispose()
     {
+        lock (_gate) { CancelPresentationLocked(); Affiche = false; }
         try { _forme?.Fermer(); } catch { }
         _glyphes?.Dispose();
         _polices.Dispose();
@@ -718,7 +750,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
             _minuteur = new System.Windows.Forms.Timer { Interval = 500 };
             _minuteur.Tick += (_, _) =>
             {
-                if (!_service.Affiche) { Cacher(); return; }
+                if (!_service.Affiche || _service.NativeOwnsInput) { Cacher(); return; }
                 if (!Visible) Show();
                 PasserDevant();
                 var contenu = _service.Lire();
@@ -840,6 +872,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
             if (!IsHandleCreated) return;
             BeginInvoke(() =>
             {
+                if (!_service.Affiche || _service.NativeOwnsInput) return;
                 if (!Visible) Show();
                 PasserDevant();
                 Invalidate();

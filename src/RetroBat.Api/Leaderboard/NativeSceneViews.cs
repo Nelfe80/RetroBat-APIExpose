@@ -1,0 +1,136 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using RetroBat.Api.Infrastructure;
+using static RetroBat.Api.Leaderboard.LeaderboardOverlayService;
+
+namespace RetroBat.Api.Leaderboard;
+
+public sealed record EsReturnedGame(string Epoch, ulong Session, string System, string Rom)
+{
+    internal static EsReturnedGame? FromLaunch(JsonElement page, string epoch, string system, string rom, string id)
+    {
+        if (page.ValueKind != JsonValueKind.Object || !page.TryGetProperty("epoch", out var e) ||
+            e.ValueKind != JsonValueKind.String || !e.ValueEquals(epoch) || !page.TryGetProperty("reset", out var reset) || reset.ValueKind != JsonValueKind.False ||
+            !page.TryGetProperty("events", out var events) || events.ValueKind != JsonValueKind.Array) return null;
+
+        foreach (var ev in events.EnumerateArray())
+        {
+            if (ev.ValueKind == JsonValueKind.Object && ev.TryGetProperty("event", out var name) && name.ValueKind == JsonValueKind.String &&
+                name.ValueEquals("game-launching") && Args(ev, 4) is { } args && args[3] == id && args[1] == system &&
+                SamePath(rom, args[0]) && ev.TryGetProperty("sequence", out var seq) &&
+                seq.ValueKind == JsonValueKind.Number && seq.TryGetUInt64(out var n) && n > 0)
+                return new(epoch, n, system, rom);
+        }
+        return null;
+    }
+
+    internal bool IsRestored(EsPresentationContext context)
+    {
+        if (Epoch != context.Epoch || !MatchesSelection(context, System, Rom)) return false;
+        if (!context.State.TryGetProperty("lifecycle", out var life) || life.ValueKind != JsonValueKind.Object ||
+            !life.TryGetProperty("event", out var name) || name.ValueKind != JsonValueKind.String || !name.ValueEquals("frontend-restored") ||
+            Args(life, 3) is not { } args) return false;
+        return args[0] == Session.ToString(CultureInfo.InvariantCulture) && args[2] == System && SamePath(args[1], Rom);
+    }
+
+    internal static bool SamePath(string a, string b) => !string.IsNullOrEmpty(a) && !string.IsNullOrEmpty(b) &&
+        string.Equals(a.Replace('\\', '/'), b.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase);
+
+    internal static bool MatchesSelection(EsPresentationContext context, string system, string rom)
+        => context.SelectionSequence > 0 && context.State.TryGetProperty("selection", out var selection) &&
+           Args(selection, 5) is { } a && a[0] == "gamelist" && a[3] == system && SamePath(a[4], rom);
+
+    internal static string[]? Args(JsonElement ev, int count)
+        => ev.ValueKind == JsonValueKind.Object && ev.TryGetProperty("args", out var args) &&
+           args.ValueKind == JsonValueKind.Array && args.GetArrayLength() == count &&
+           args.EnumerateArray().All(a => a.ValueKind == JsonValueKind.String)
+            ? args.EnumerateArray().Select(a => a.GetString()!).ToArray() : null;
+}
+
+internal sealed record NativeSceneView(object Definition, object Patch, Action<string> OnAction);
+
+internal static class NativeSceneViews
+{
+    internal static NativeSceneView? Build(ContenuMultiplayer content, EsPresentationContext context, string id)
+    {
+        if (content.Fin is not { EsReturn: { } game, NativeAction: { } onAction, SansBoutons: false } fin ||
+            !game.IsRestored(context) || fin.Joueurs.Count is < 1 or > 4 || fin.Progression is not null) return null;
+        var elements = new List<object>();
+        bool fits = true;
+        void Text(string key, string? text, double x, double y, double w, double h, double size)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            if (Encoding.UTF8.GetByteCount(text) > 2048) { fits = false; return; }
+            elements.Add(new { id = key, type = "text", x, y, w, h, text, align = "center", fontSize = size });
+        }
+        void Image(string key, string? path, double x, double y, double w, double h)
+        {
+            if (!string.IsNullOrEmpty(path) && Path.IsPathFullyQualified(path) && File.Exists(path))
+                elements.Add(new { id = key, type = "image", x, y, w, h, path });
+        }
+        Image("backdrop", fin.Fanart, 0, 0, 1, 1);
+        elements.Add(new { id = "shade", type = "rect", x = 0, y = 0, w = 1, h = 1, color = "101928E8" });
+        Image("logo", fin.Logo, .015, .02, .14, .105);
+        Text("title", fin.Titre, .165, .02, .67, .07, .055);
+        Text("game", Join(fin.Jeu, fin.Duree, fin.Badge), .03, .095, .94, .045, .03);
+        for (var i = 0; i < fin.Joueurs.Count; i++)
+        {
+            var player = fin.Joueurs[i];
+            var width = .9 / fin.Joueurs.Count;
+            var x = .05 + i * width;
+            var key = "player" + i;
+            Image(key + "portrait", player.Portrait, x + width * .35, .16, width * .3, .13);
+            if (player.Coequipiers is { Count: > 2 }) return null;
+            if (player.Coequipiers is { } team)
+                for (var k = 0; k < team.Count; k++) Image(key + "team" + k, team[k], x + width * (.64 + .14 * k), .22, width * .13, .068);
+            Text(key + "name", Join(player.Pastille, player.Pseudo, player.Personnage), x, .30, width, .055, .036);
+            Text(key + "rank", Join(player.Gagnant ? fin.Textes.Vainqueur : "", player.Rang is { } rank ? "#" + rank : "",
+                player.Lettre, string.IsNullOrEmpty(player.Cote) ? "" : player.PrefixeCote + player.Cote,
+                player.Ecart, player.Distinction), x, .36, width, .06, .027);
+            if (player.Mesures.Count > 6) return null;
+            for (var j = 0; j < player.Mesures.Count; j++)
+            {
+                var measure = player.Mesures[j];
+                var value = measure.Texte ?? measure.Valeur?.ToString(measure.Milliers ? "N0" : "0", CultureInfo.CurrentCulture);
+                Text(key + "stat" + j, Join(measure.Libelle, value is null ? "" : value + measure.Suffixe),
+                    x, .43 + .047 * j, width, .043, .026);
+            }
+        }
+        var bottom = fin.MonScore is { } score ? Join(score.Libelle, score.Valeur, score.Ruban, score.Second, fin.Note) : fin.Note;
+        if (!fin.ConfirmRematch) Text("note", bottom, .035, .715, .93, .056, .027);
+        if (!fin.ConfirmRematch && fin.Jauge is { Parts.Count: 2 } gauge && gauge.Parts.All(p => double.IsFinite(p.Part) && p.Part is >= 0 and <= 1))
+        {
+            Text("ratioTitle", gauge.Libelle, .1, .767, .8, .031, .022);
+            elements.Add(new { id = "ratio", type = "gauge", x = .15, y = .80, w = .70, h = .014,
+                value = gauge.Parts[0].Part, color = StylesDesEcrans.CouleurDeLaPlace(gauge.Parts[0].Place) + "FF",
+                trackColor = StylesDesEcrans.CouleurDeLaPlace(gauge.Parts[1].Place) + "FF" });
+        }
+        else if (!fin.ConfirmRematch && fin.Jauge is { Parts.Count: > 2 } ratio)
+        {
+            if (ratio.Parts.Count > 4 || ratio.Parts.Any(p => !double.IsFinite(p.Part) || p.Part < 0 || p.Part > 1)) return null;
+            Text("ratioTitle", ratio.Libelle, .1, .767, .8, .031, .022);
+            var total = ratio.Parts.Sum(p => p.Part);
+            var x = .15;
+            for (var j = 0; j < ratio.Parts.Count && total > 0; j++)
+            {
+                var part = ratio.Parts[j];
+                var width = .7 * part.Part / total;
+                if (width <= 0) continue;
+                elements.Add(new { id = "ratio" + j, type = "rect", x, y = .80, w = width, h = .014,
+                    color = StylesDesEcrans.CouleurDeLaPlace(part.Place) + "FF" });
+                x += width;
+            }
+        }
+        if (fin.ConfirmRematch) Text("confirm", fin.Textes.Revanche + " ?", .10, .74, .8, .071, .045);
+        var actions = new[] { new { id = "dismiss", label = fin.Textes.Quitter }, new {
+            id = fin.ConfirmRematch ? "rematch" : "prepare-rematch", label = fin.Textes.Revanche } };
+        if (actions.Any(a => string.IsNullOrWhiteSpace(a.label) || Encoding.UTF8.GetByteCount(a.label) > 160)) return null;
+        if (!fits || elements.Count > 64 || fin.Classement is { Count: > 0 }) return null;
+        var layout = new { elements, fadeMs = 150 };
+        return new(new { id, phase = "result", selectionSequence = context.SelectionSequence,
+            session = game.Session, leaseSeconds = 15, layout, actions }, new { layout, actions }, onAction);
+    }
+
+    private static string Join(params string?[] labels) => string.Join(" · ", labels.Where(s => !string.IsNullOrWhiteSpace(s)));
+}

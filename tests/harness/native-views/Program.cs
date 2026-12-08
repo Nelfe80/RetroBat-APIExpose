@@ -1,0 +1,213 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using RetroBat.Api.Infrastructure;
+using RetroBat.Api.Leaderboard;
+using RetroBat.Api.Multiplayer;
+using static RetroBat.Api.Leaderboard.LeaderboardOverlayService;
+
+var rom = Path.GetFullPath(args[0]).Replace('\\', '/');
+var evidence = args[1];
+using var es = Process.GetProcessById(int.Parse(args[2]));
+var client = new EsNativePresentationClient();
+var options = new ApiExposeOptions();
+options.EsController.Enabled = true;
+options.EsController.Backend = "keyboard";
+options.EsController.NativePresentation.Enabled = true;
+var monitor = new Options(options);
+var messages = new NativePresentationMessages(client, monitor, new Lifetime(), NullLogger<NativePresentationMessages>.Instance);
+var overlay = new LeaderboardOverlayService(NullLogger<LeaderboardOverlayService>.Instance, client, monitor, messages);
+var input = new ConcurrentQueue<EsPresentationEvent>();
+overlay.NativeInput += input.Enqueue;
+using var http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
+    { BaseAddress = new Uri("http://127.0.0.1:1234/"), Timeout = TimeSpan.FromSeconds(4) };
+var start = await http.GetFromJsonAsync<JsonElement>("events");
+var epoch = start.GetProperty("epoch").GetString()!;
+ulong after = start.GetProperty("latest").GetUInt64();
+var style = new EsMenuStyle();
+var help = new[] { new Aide("back", "Return") };
+
+async Task<EsPresentationEvent> Event(string name, Func<string[], bool>? predicate = null, int seconds = 18)
+{
+    var timer = Stopwatch.StartNew();
+    while (timer.Elapsed.TotalSeconds < seconds)
+    {
+        var page = await http.GetFromJsonAsync<JsonElement>($"events?epoch={epoch}&after={after}");
+        if (page.GetProperty("epoch").GetString() != epoch || page.GetProperty("reset").GetBoolean())
+            throw new InvalidDataException("ES journal reset during " + name);
+        foreach (var row in page.GetProperty("events").EnumerateArray())
+        {
+            var values = row.GetProperty("args").Deserialize<string[]>()!;
+            if (row.GetProperty("event").GetString() == name && (predicate is null || predicate(values)))
+            {
+                after = row.GetProperty("sequence").GetUInt64();
+                Console.WriteLine($"{after} {name} {string.Join(" ", values)}");
+                return new(after, name, values);
+            }
+        }
+        await Task.Delay(100);
+    }
+    throw new TimeoutException($"ES did not publish {name} after {after}.");
+}
+
+async Task Input(string key)
+{
+    using var response = await http.PostAsync("input", new StringContent(key));
+    response.EnsureSuccessStatusCode();
+}
+
+async Task Wait(Func<bool> condition, string label)
+{
+    for (int i = 0; i < 140; i++)
+    {
+        if (condition()) return;
+        await Task.Delay(100);
+    }
+    throw new TimeoutException(label);
+}
+
+async Task Capture(string name)
+{
+    await Task.Delay(400);
+    es.Refresh();
+    var window = es.MainWindowHandle;
+    if (window == IntPtr.Zero || !Windows.GetClientRect(window, out var r)) throw new IOException("No live ES window");
+    var origin = new Point();
+    if (!Windows.ClientToScreen(window, ref origin)) throw new IOException("ES window position unavailable");
+    using var bitmap = new Bitmap(r.Right, r.Bottom);
+    using var g = Graphics.FromImage(bitmap);
+    g.CopyFromScreen(origin.X, origin.Y, 0, 0, bitmap.Size);
+    bitmap.Save(Path.Combine(evidence, name + ".png"), ImageFormat.Png);
+}
+
+async Task CheckPanel(string name, Action show, Action? refresh = null)
+{
+    show();
+    var opened = await Event("panel-opened");
+    var wire = opened.Args[0];
+    var instance = opened.Sequence.ToString();
+    await Wait(() => overlay.NativeCurrentPanel is not null && overlay.NativeOwnsInput, "API did not acquire " + name);
+    var viewId = overlay.NativeCurrentPanel!.Id;
+    await Capture(name);
+    await Input("down");
+    var down = await Event("panel-input", a => a.Length == 5 && a[0] == wire && a[2] == "down" && a[3] == "press" && a[4] == instance);
+    await Wait(() => input.Any(e => e.Sequence == down.Sequence && e.Args[0] == viewId), "API did not receive " + name + " navigation");
+    if (refresh is not null)
+    {
+        refresh();
+        await Event("panel-updated", a => a[0] == wire && a[^1] == instance);
+        await Capture(name + "-updated");
+    }
+    await Input("b");
+    var close = await Event("panel-closed", a => a.SequenceEqual(new[] { wire, instance, "back" }));
+    await Wait(() => input.Count(e => e.Sequence == close.Sequence) == 1 && !overlay.NativeOwnsInput,
+        "API did not release the panel after Back");
+    if (input.Count(e => e.Sequence == down.Sequence) != 1) throw new InvalidDataException("Duplicate navigation");
+    overlay.Fermer();
+}
+
+var ranking = new Contenu("Pair", ["World", "Local"], 0,
+    [new(1, "Ada", 2400, "Paris", "FR", "Room 1", true, null, "Today", true),
+     new(2, "Sam", 1800, "Bern", "CH", "Room 2", true, null, "Today", false)],
+    0, "", false, true, help, [], "World Scoring", "Replay", "Podium", "Ranking",
+    ["First", "Second"], "Challenge", "My place", "Follow", "Following", false, "a", "x") { NativeRom = rom };
+await CheckPanel("01-world-scoring", () => overlay.Ouvrir(style, ranking),
+    () => overlay.Montrer(ranking with { LigneCourante = 1 }));
+var players = new ContenuMultiplayer(["Room", "Friends"], 0, true, "Co-op", "NES", "2/2", null,
+    [new("Ada", "FR", "FF3300", true, true, true, 4, "Host", Place: 1),
+     new("Sam", "CH", "0088FF", false, false, true, 4, "Guest", Place: 2)],
+    0, "", "Ready", help, Disposition: DispositionDesJoueurs.Colonnes) { NativeRoom = "room-17", NativeRom = rom };
+await CheckPanel("02-multiplayer", () => overlay.OuvrirMultiplayer(style, players));
+var adventure = players with { NativeFamily = "adventure", Onglets = ["Adventure", "Friends"],
+    ListeDAventures = [new("First stage", "Ready", "NES"), new("Next stage", "Locked", "NES")] };
+await CheckPanel("03-adventure", () => overlay.OuvrirMultiplayer(style, adventure));
+var challenges = new ContenuDefis(["Trials", "Records"], 0, true, false, ["Rule", "Best"],
+    [new("Time attack", "One life", "01:42"), new("High score", "Two lives", "7200")], 0, [], null, help) { NativeRom = rom };
+await CheckPanel("04-challenges", () => overlay.OuvrirDefis(style, challenges));
+
+if (!await messages.TryShowAsync(false, "Session ready", default)) throw new InvalidDataException("API declined toast");
+var toast = await Event("overlay-opened");
+if (messages.OwnsInput) throw new InvalidDataException("Toast took input");
+await Capture("05-notification");
+await Event("overlay-closed", a => a[0] == toast.Args[0] && a[1] == toast.Sequence.ToString());
+if (!await messages.TryShowAsync(true, "Continue?", default)) throw new InvalidDataException("API declined message box");
+var dialog = await Event("panel-opened");
+await Capture("06-dialog");
+await Input("b");
+await Event("panel-closed", a => a[0] == dialog.Args[0] && a[2] == "back");
+await Wait(() => !messages.OwnsInput, "API retained input after dismissal");
+
+var scope = await client.ProbeAsync("theme-data") ?? throw new InvalidOperationException("Theme capability missing");
+var selectedGame = new MultiplayerInstalledGame(new MultiplayerGame { Id = "nes/pair", Name = "Pair" }, rom, null, "pair-fixture");
+var values = NelfePlayThemePresentation.Values(selectedGame, new MultiplayerEtat([], [], null, DateTime.UtcNow));
+if (!await client.ThemeDataAsync(scope, new { selectionSequence = scope.SelectionSequence, values }))
+    throw new InvalidDataException("ES rejected selection-scoped theme data");
+await Capture("07-theme");
+if (!await client.ThemeDataAsync(scope, new { selectionSequence = scope.SelectionSequence, values = new Dictionary<string, object>() }))
+    throw new InvalidDataException("ES failed to clear theme fields");
+
+using (var response = await http.PostAsync("launch", new StringContent(rom))) response.EnsureSuccessStatusCode();
+var launch = await Event("game-launching", a => a.Length >= 2 && EsReturnedGame.SamePath(a[0], rom) && a[1] == "nes", 30);
+await Wait(() => Process.GetProcessesByName("retroarch").Any(p => { p.Dispose(); return true; }), "RetroArch did not start");
+using var stop = new CancellationTokenSource();
+var quit = Task.Run(async () =>
+{
+    using var socket = new UdpClient();
+    var packet = Encoding.ASCII.GetBytes("QUIT\n");
+    while (!stop.IsCancellationRequested)
+    {
+        await socket.SendAsync(packet, packet.Length, "127.0.0.1", 55481);
+        await Task.Delay(300);
+    }
+});
+try
+{
+    await Event("frontend-restored", a => a.Length == 3 && a[0] == launch.Sequence.ToString() && EsReturnedGame.SamePath(a[1], rom), 40);
+}
+finally { stop.Cancel(); await quit; }
+
+var actions = new ConcurrentQueue<string>();
+var result = new EcranDeFin("room-17", "coop", "Results", "Pair", "00:12", null,
+    [new(1, "Ada", "", null, "", "", "", true, 1, "Victory", []),
+     new(2, "Sam", "", null, "", "", "", false, 2, "", [])], null, "Session complete", "Co-op",
+    new("Game over", "Winner", "", "Hold", "Rematch", "Exit"), "a", "b")
+    { EsReturn = new(epoch, launch.Sequence, "nes", rom), NativeAction = actions.Enqueue };
+overlay.OuvrirMultiplayer(style, players with { PleinEcran = true, Fin = result });
+var presented = await Event("scene-presented");
+await Capture("08-results");
+await Input("b");
+await Event("scene-closed", a => a[0] == presented.Args[0] && a[2] == "back");
+await Wait(() => actions.Count(x => x == "dismiss") == 1, "API did not receive results dismissal");
+overlay.Fermer();
+Console.WriteLine("PASS: four production panels, routed input and Back, snapshot, toast, dialog, theme, real game return and results.");
+
+sealed class Options(ApiExposeOptions value) : IOptionsMonitor<ApiExposeOptions>
+{
+    public ApiExposeOptions CurrentValue => value;
+    public ApiExposeOptions Get(string? name) => value;
+    public IDisposable? OnChange(Action<ApiExposeOptions, string?> listener) => null;
+}
+
+sealed class Lifetime : IHostApplicationLifetime
+{
+    public CancellationToken ApplicationStarted => default;
+    public CancellationToken ApplicationStopping => default;
+    public CancellationToken ApplicationStopped => default;
+    public void StopApplication() { }
+}
+
+static class Windows
+{
+    [StructLayout(LayoutKind.Sequential)] internal struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] internal static extern bool GetClientRect(IntPtr hWnd, out Rect rect);
+    [DllImport("user32.dll")] internal static extern bool ClientToScreen(IntPtr hWnd, ref Point point);
+}

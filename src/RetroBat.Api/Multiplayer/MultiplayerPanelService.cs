@@ -975,7 +975,17 @@ public sealed partial class MultiplayerPanelService
     }
 
     /// <summary>Fermer sans quitter : le jeu reste dans « Votre selection » (V24-09).</summary>
-    public void Fermer()
+    public void Fermer() => Fermer(true);
+
+    internal void PerdreLePanneauNatif() => Fermer(false);
+
+    internal void RendreLeFoyerNatif()
+    {
+        lock (_verrou) _modele.RendreLaMain();
+        Rafraichir();
+    }
+
+    private void Fermer(bool nettoyerSallesSeules)
     {
         FinDuResultatPourLeVocal(Interlocked.Exchange(ref _raisonDeFermeture, null) ?? "ok");
         OublierLeLancement();
@@ -1003,7 +1013,7 @@ public sealed partial class MultiplayerPanelService
         // revient donc apres ES et le panneau, 700 ms plus tard.
         _overlay.Fermer();
         RafraichirLesCartesApres(TimeSpan.FromMilliseconds(700));
-        _ = Task.Run(() => QuitterLesSallesSeulesAsync(null));
+        if (nettoyerSallesSeules) _ = Task.Run(() => QuitterLesSallesSeulesAsync(null));
     }
 
     /// <summary>Ce qui peut asseoir le joueur dans une salle d'aventure depuis l'onglet ADVENTURE : l'aventure dont la salle l'attend (un ami y est assis). Les INVITATIONS ne sont plus des offres : ce sont des lignes de MY ADVENTURES (04/12).</summary>
@@ -1186,7 +1196,7 @@ public sealed partial class MultiplayerPanelService
     /// duree. Il se ferme de lui-meme au bout de 12 s ; A maintenu relance le meme jeu.
     /// </summary>
     public void MontrerLeResultat(string room, int? dureeSecondes, IReadOnlyDictionary<int, StatsDeLaPlace>? statsVues = null,
-        MultiplayerStatsResultat? mesuresVues = null, IReadOnlyList<MultiplayerRang>? rangsVus = null, MultiplayerFinDeMission? missionVue = null)
+        MultiplayerStatsResultat? mesuresVues = null, IReadOnlyList<MultiplayerRang>? rangsVus = null, MultiplayerFinDeMission? missionVue = null, Leaderboard.EsReturnedGame? esGame = null)
     {
         lock (_verrou)
         {
@@ -1211,6 +1221,8 @@ public sealed partial class MultiplayerPanelService
                 _retour = retour;
                 _mode = Mode.Resultat;
                 _roomDuResultat = room;
+                _nativeResultGame = esGame;
+                _nativeRematchConfirmation = false;
                 _dureeDuResultat = dureeSecondes;
                 _resultatDepuis = DateTime.UtcNow;
                 _resultatALaMain = false;
@@ -1447,7 +1459,11 @@ public sealed partial class MultiplayerPanelService
             : RoomDuJeu()?.Players.FirstOrDefault(j => j.You) is { } moi ? ChoixDe(moi, jeu, premier) : premier.PicksDe(null, 2);
 
     /// <summary>Le bouton « valider » : relache, il agit sur la ligne ; au resultat, maintenu, il relance le jeu.</summary>
-    public void Valider(bool appuye)
+    public void Valider(bool appuye) => Valider(appuye, null);
+
+    internal void ValiderNatif(bool maintenu) => Valider(false, maintenu);
+
+    private void Valider(bool appuye, bool? maintienNatif)
     {
         MultiplayerPanelModel.Effet effet;
         bool rejouer;
@@ -1459,7 +1475,7 @@ public sealed partial class MultiplayerPanelService
                 return;
             }
 
-            var maintenu = Maintenu(_validerDepuis);
+            var maintenu = maintienNatif ?? Maintenu(_validerDepuis);
             _validerDepuis = null;
             if (_mode == Mode.Presentation)
             {
@@ -1516,8 +1532,7 @@ public sealed partial class MultiplayerPanelService
     /// <summary>Le bouton « annuler » : relache court, il rend la main ou ferme ; maintenu, il quitte la gameroom.</summary>
     public void Annuler(bool appuye)
     {
-        MultiplayerPanelModel.Effet effet;
-        (string Nom, MultiplayerPanelModel.Foyer Foyer, int Onglet)? geste = null;
+        bool maintenu;
         lock (_verrou)
         {
             if (appuye)
@@ -1526,8 +1541,18 @@ public sealed partial class MultiplayerPanelService
                 return;
             }
 
-            var maintenu = Maintenu(_annulerDepuis);
+            maintenu = Maintenu(_annulerDepuis);
             _annulerDepuis = null;
+        }
+        AnnulerNatif(maintenu);
+    }
+
+    internal void AnnulerNatif(bool maintenu)
+    {
+        MultiplayerPanelModel.Effet effet;
+        (string Nom, MultiplayerPanelModel.Foyer Foyer, int Onglet)? geste = null;
+        lock (_verrou)
+        {
             // 04/12 : B ne refuse PLUS jamais une invitation (un B pour ES, « B recu pendant qu'ES a la main », en refusait deux). Refuser = X sur sa ligne.
             if (_mode == Mode.Resultat)
             {
@@ -2285,8 +2310,8 @@ public sealed partial class MultiplayerPanelService
         {
             var (nom, de, places) = InvitationsCiblees.Colonnes(invitation, nomDuJeu, texte);
             lignes.Add(invitation.Jouable
-                ? new(nom, de, places)
-                : new(nom, de, RetroBat.Api.Adventure.AdventureRefus.Texte(invitation.Raison, texte), Grise: true));
+                ? new(nom, de, places) { NativeKey = "invite." + invitation.Invitation }
+                : new(nom, de, RetroBat.Api.Adventure.AdventureRefus.Texte(invitation.Raison, texte), Grise: true) { NativeKey = "invite." + invitation.Invitation });
         }
 
         foreach (var a in aventures)
@@ -2296,8 +2321,8 @@ public sealed partial class MultiplayerPanelService
             var joueurs = pseudos.Length > 0 && pseudos.Length <= PseudosAuPlus ? pseudos : nombre.Replace("{n}", a.Joueurs.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
             var nom = a.Titre.Length > 0 ? a.Titre : a.Version.Length > 0 ? nomDuJeu + " (" + a.Version + ")" : nomDuJeu;
             lignes.Add(a.Jouable
-                ? new(nom, a.EnCours ? enCours : date, joueurs)
-                : new(nom, date, RetroBat.Api.Adventure.AdventureRefus.Texte(a.Raison, texte), Grise: true));
+                ? new(nom, a.EnCours ? enCours : date, joueurs) { NativeKey = "adventure." + a.Id }
+                : new(nom, date, RetroBat.Api.Adventure.AdventureRefus.Texte(a.Raison, texte), Grise: true) { NativeKey = "adventure." + a.Id });
         }
 
         return lignes;
@@ -2555,7 +2580,11 @@ public sealed partial class MultiplayerPanelService
                 : nouvelle ? [Texte("adventure.column.date", "DATE"), Texte("adventure.column.players", "PLAYERS")] : null,
             FicheDeLAventure: laFiche.Champs,
             CleDeLaCapture: laFiche.Sha,
-            CaptureDeLAventure: laFiche.Capture);
+            CaptureDeLAventure: laFiche.Capture)
+        {
+            NativeRom = jeu?.Path ?? "", NativeFamily = estAventure ? "adventure" : "multiplayer",
+            NativeRoom = (room?.Room ?? "") + "|" + invitations.FirstOrDefault()?.Invitation, NativeHoldMs = Math.Max(200, _options.CurrentValue.Leaderboard.LongPressMs),
+        };
     }
 
     // ── LA FICHE DE L'AVENTURE CHOISIE (04/12) ─────────────────────────────────────────────────────
@@ -2967,7 +2996,8 @@ public sealed partial class MultiplayerPanelService
             PleinEcran: true,
             BoutonOk: "OK",
             GlypheOk: _glypheValider,
-            Fin: ecranDeFin,
+            Fin: ecranDeFin with { EsReturn = _nativeResultGame, ConfirmRematch = _nativeRematchConfirmation,
+                NativeAction = _nativeResultGame is { } proof ? action => OnNativeResultAction(proof, action) : null },
             Logo: LogoDeLaCollection());
     }
 
@@ -3456,7 +3486,7 @@ public sealed partial class MultiplayerPanelService
 
     private LeaderboardOverlayService.JoueurMultiplayer Ami(MultiplayerAmi ami, Func<string, string> T)
         => new(ami.Pseudo.Length > 0 ? ami.Pseudo : ami.Handle, ami.Country, CouleurDe(ami.Handle), false, false,
-            true, null, T("multiplayer.friend." + ami.State));
+            true, null, T("multiplayer.friend." + ami.State)) { NativeKey = ami.Handle };
 
     private IReadOnlyList<LeaderboardOverlayService.Aide> AidesDuPanneau(Func<string, string> T)
     {
@@ -3687,7 +3717,11 @@ public sealed partial class MultiplayerPanelService
     /// LA TOUCHE Y (vocal) : courte, rejoindre le vocal propose ou couper/rouvrir le micro ; maintenue, couper/rendre le son
     /// du vocal (casque). Sans session vocale, rien.
     /// </summary>
-    public void GesteVocal(bool appuye)
+    public void GesteVocal(bool appuye) => GesteVocal(appuye, null);
+
+    internal void VocalNatif(bool maintenu) => GesteVocal(false, maintenu);
+
+    private void GesteVocal(bool appuye, bool? maintienNatif)
     {
         if (Vocal is not { } vocal)
         {
@@ -3703,7 +3737,7 @@ public sealed partial class MultiplayerPanelService
                 return;
             }
 
-            maintenu = Maintenu(_yDepuis);
+            maintenu = maintienNatif ?? Maintenu(_yDepuis);
             _yDepuis = null;
         }
 

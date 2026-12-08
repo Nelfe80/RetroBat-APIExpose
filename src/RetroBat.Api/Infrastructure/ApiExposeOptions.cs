@@ -914,9 +914,23 @@ public class ApiExposeOptions
         public int MaxRetries { get; set; } = 30;
     }
 
+    public class NativePresentationOptions
+    {
+        public bool Enabled { get; set; }
+        public bool WorldScoring { get; set; } = true;
+        public bool Multiplayer { get; set; } = true;
+        public bool Adventure { get; set; } = true;
+        public bool Challenges { get; set; } = true;
+        public bool Scenes { get; set; } = true;
+        public bool Choices { get; set; } = true;
+        public bool Notifications { get; set; } = true;
+        public bool ThemeData { get; set; } = true;
+    }
+
     public class EsControllerOptions
     {
         public bool NativeMultiplayerLaunch { get; set; }
+        public NativePresentationOptions NativePresentation { get; set; } = new();
         public bool Enabled { get; set; } = true;
         public string Backend { get; set; } = "dry-run";
         public bool RequireEmulationStationForeground { get; set; } = true;
