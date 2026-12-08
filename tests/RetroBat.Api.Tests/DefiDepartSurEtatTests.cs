@@ -141,7 +141,7 @@ public class DefiDepartSurEtatTests
         }
     }
 
-    private sealed record Borne(SpeedrunSessionService S, Commandes RetroArch, List<string> Publies, string Dossier) : IDisposable
+    private sealed record Borne(SpeedrunSessionService S, Commandes RetroArch, List<string> Publies, Task PremierChargementPublie, string Dossier) : IDisposable
     {
         public void Dispose() => Directory.Delete(Dossier, true);
     }
@@ -150,7 +150,13 @@ public class DefiDepartSurEtatTests
     {
         var bus = new SimpleEventBus();
         var publies = new List<string>();
-        bus.Subscribe<EventEnvelope>(e => { if (e.Type.StartsWith("speedrun.etat", StringComparison.Ordinal)) lock (publies) publies.Add(e.Type); });
+        var premierChargement = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bus.Subscribe<EventEnvelope>(e =>
+        {
+            if (!e.Type.StartsWith("speedrun.etat", StringComparison.Ordinal)) return;
+            lock (publies) publies.Add(e.Type);
+            if (e.Type == "speedrun.etat.charge") premierChargement.TrySetResult();
+        });
         var contexte = new ApiContext();
         var rom = Path.Combine(Path.GetTempPath(), "mslug3.zip");
         contexte.Ui.Running = new GameReference { SystemId = "arcade", GamePath = rom };
@@ -161,7 +167,7 @@ public class DefiDepartSurEtatTests
         await service.StartAsync(default);
         service.AttendreLeLancement(reglement, rom);
         await bus.PublishAsync(new EventEnvelope { Type = "ui.game.started", Payload = new { GamePath = rom } });
-        return new Borne(service, retroArch, publies, dossier);
+        return new Borne(service, retroArch, publies, premierChargement.Task, dossier);
     }
 
     private static async Task Attendre(Func<bool> condition)
@@ -185,8 +191,9 @@ public class DefiDepartSurEtatTests
         Assert.Null(borne.S.EtatChargeUtc);
 
         borne.S.ChargerLEtatDeDepart();
-        await Attendre(() => borne.S.EtatChargeUtc is not null);
+        await borne.PremierChargementPublie.WaitAsync(TimeSpan.FromSeconds(3));
 
+        Assert.NotNull(borne.S.EtatChargeUtc);
         Assert.Equal(["LOAD_STATE_SLOT 96"], borne.RetroArch.Lues());
         lock (borne.Publies) Assert.Equal(["speedrun.etat.attendu", "speedrun.etat.charge"], borne.Publies);
     }
@@ -252,7 +259,8 @@ public class DefiDepartSurEtatTests
         borne.S.PartirSurLEtat(reglement, Octets, "mslug3");
         await Attendre(() => borne.S.EtatPoseUtc is not null);
         borne.S.ChargerLEtatDeDepart();
-        await Attendre(() => borne.S.EtatChargeUtc is not null);
+        await borne.PremierChargementPublie.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.NotNull(borne.S.EtatChargeUtc);
         var avant = borne.S.Instantane()!;
 
         var reponse = await borne.S.CommanderAsync(new CommandeSpeedrun("x1", avant.SessionId, SessionSpeedrun.ActionRelancer));

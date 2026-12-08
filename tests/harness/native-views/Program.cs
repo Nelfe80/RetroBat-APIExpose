@@ -282,6 +282,74 @@ else
     finally { File.WriteAllText(file, original); }
 }
 
+if (carbon)
+{
+    var caps = await http.GetFromJsonAsync<JsonElement>("caps");
+    if (caps.TryGetProperty("PresentationMenuFonts", out var fonts) && fonts.ValueKind == JsonValueKind.True)
+        await CheckMenuFonts();
+}
+
+async Task CheckMenuFonts()
+{
+    // Every pixel outside the glyphs is opaque black. No game media, transition or selection
+    // animation can make two identical fonts pass the comparison.
+    object Layout(string role) => new { fadeMs = 0, elements = new object[]
+    {
+        new { id = "background", type = "rect", x = 0, y = 0, w = 1, h = 1, color = "000000FF" },
+        new { id = "sample", type = "text", x = .05, y = .35, w = .90, h = .30,
+            text = "Cabin AgMW 8130", align = "center", fontSize = .095, color = "FFFFFFFF", fontRole = role }
+    } };
+    bool[] GlyphMask(string capture)
+    {
+        using var frame = new Bitmap(Path.Combine(evidence, capture + ".png"));
+        int left = frame.Width / 20, right = frame.Width - left, top = frame.Height * 35 / 100, bottom = frame.Height * 65 / 100;
+        var mask = new bool[(right - left) * (bottom - top)];
+        int index = 0;
+        for (int y = top; y < bottom; y++)
+            for (int x = left; x < right; x++)
+            {
+                var pixel = frame.GetPixel(x, y);
+                mask[index++] = pixel.R > 128 && pixel.G > 128 && pixel.B > 128;
+            }
+        return mask;
+    }
+
+    var context = await client.ProbeAsync("overlay") ?? throw new InvalidOperationException("Carbon menu font overlay unavailable.");
+    var id = "fontproof." + Guid.NewGuid().ToString("N");
+    var opened = await client.OpenAsync(context, "overlay", id, new { id, leaseSeconds = 15, layout = Layout("title") });
+    var session = opened.Session ?? throw new InvalidOperationException("ES did not open the Carbon font proof overlay.");
+    try
+    {
+        await Capture("07-carbon-font-title");
+        if (!await session.PatchAsync(new { layout = Layout("body") }))
+            throw new InvalidDataException("ES rejected the body font patch.");
+        await Capture("07-carbon-font-body");
+        if (!await session.PatchAsync(new { layout = Layout("title") }))
+            throw new InvalidDataException("ES rejected the restored title font patch.");
+        await Capture("07-carbon-font-restored");
+
+        var title = GlyphMask("07-carbon-font-title");
+        var body = GlyphMask("07-carbon-font-body");
+        var restored = GlyphMask("07-carbon-font-restored");
+        if (title.Length != body.Length || title.Length != restored.Length)
+            throw new InvalidDataException("The ES screen dimensions changed during the Carbon font comparison.");
+        int titlePixels = title.Count(p => p), bodyPixels = body.Count(p => p);
+        int different = 0, drift = 0;
+        for (int i = 0; i < title.Length; i++)
+        {
+            if (title[i] != body[i]) different++;
+            if (title[i] != restored[i]) drift++;
+        }
+        if (Math.Min(titlePixels, bodyPixels) < 150 || different < Math.Max(80, titlePixels / 20) || drift > different / 8)
+            throw new InvalidDataException($"Carbon menu font comparison failed: title={titlePixels}, body={bodyPixels}, changed={different}, restored drift={drift}.");
+        Console.WriteLine($"PASS PresentationMenuFonts: Carbon title/body glyphs changed at {different} pixels, restored title drift={drift}.");
+    }
+    finally
+    {
+        if (!await session.CloseAsync()) throw new InvalidOperationException("ES did not close the Carbon font proof overlay.");
+    }
+}
+
 using (var response = await http.PostAsync("launch", new StringContent(rom))) response.EnsureSuccessStatusCode();
 var launch = await Event("game-launching", a => a.Length >= 2 && EsReturnedGame.SamePath(a[0], rom) && a[1] == "nes", 30);
 await Wait(() => Process.GetProcessesByName("retroarch").Any(p => { p.Dispose(); return true; }), "RetroArch did not start");

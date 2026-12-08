@@ -1,4 +1,5 @@
 """Run the Windows API probe inside one disposable RetroBat installation."""
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -21,10 +22,60 @@ THEME = """<theme><formatVersion>7</formatVersion><view name="basic,system">
 <text>{external:nelfeplay.game.title}</text><color>11FFF1</color><zIndex>81</zIndex></text></view></theme>"""
 
 
-def prepare_bezel_run(root, bench):
+def launcher_config(path):
+    return {k.strip(): v.strip().strip('"') for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+            if "=" in line and not line.lstrip().startswith("#") for k, v in [line.split("=", 1)]}
+
+
+def prepare_bezel_display(result):
+    # The launcher rejects a display narrower than 1.4:1, irrespective of the PNG aspect.
+    # A 16:9 desktop also leaves the required side rails for the fixture's actual 4:3 game.
+    desktop = ctypes.windll.user32
+    desktop.SetProcessDPIAware()
+
+    def size():
+        return desktop.GetSystemMetrics(0), desktop.GetSystemMetrics(1)
+
+    def suitable(mode):
+        return mode[1] >= 720 and mode[0] / mode[1] >= 1.67
+
+    before = size()
+    attempts = []
+    try:
+        if not suitable(before):
+            for width, height in [(1920, 1080), (1280, 720), (1600, 900), (1366, 768)]:
+                cmd = f"$ErrorActionPreference='Stop'; Set-DisplayResolution -Width {width} -Height {height} -Force"
+                process = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd],
+                                         capture_output=True, text=True, errors="replace", timeout=30)
+                attempts.append({"requested": [width, height], "status": process.returncode,
+                                 "output": (process.stdout + process.stderr).strip()[-3000:]})
+                if process.returncode == 0:
+                    # Windows can deliver the mode-change notification asynchronously.
+                    for _ in range(12):
+                        if suitable(size()):
+                            break
+                        time.sleep(.25)
+                if suitable(size()):
+                    break
+        if not suitable(size()):
+            raise RuntimeError(f"Windows has no eligible active widescreen mode: {size()}, attempts: {attempts}")
+        print(f"Physical bezel test display {size()} (initially {before})", flush=True)
+    finally:
+        (result / "bezel-display.json").write_text(json.dumps({
+            "initial": before, "active": size(), "attempts": attempts}, indent=2), encoding="utf-8")
+
+
+def prepare_bezel_run(root, bench, result):
     # The netplay fixture runs in a small GDI window. Exercise the cabinet display at native
     # size with the same verified software OpenGL used by the frontend on this runner.
     station = root / "emulationstation"
+    # Use and archive the config from the real RetroBat installation, distinct from the
+    # launcher repository's development config. Keep the API and launcher on the same user root.
+    installed_config = station / "emulatorLauncher.cfg"
+    shutil.copy2(installed_config, result / "bezel-emulatorLauncher.cfg")
+    decorations = (station / launcher_config(installed_config)["decorations"]).resolve()
+    assert decorations == (root / "decorations").resolve(), f"Installed launcher selects {decorations}"
+    prepare_bezel_display(result)
     retroarch = root / "emulators/retroarch"
     driver = next(path for path in (bench / "mesa").rglob("opengl32.dll") if path.parent.name == "x64")
     for dll in driver.parent.glob("*.dll"):
@@ -91,16 +142,13 @@ def verify_game_bezel(root, rom, result, dll, cwd, kind):
                 return "PLAYING" in sock.recv(4096).decode(errors="replace")
         except OSError:
             return False
-    def config(path):
-        return {k.strip(): v.strip().strip('"') for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
-                if "=" in line and not line.lstrip().startswith("#") for k,v in [line.split("=", 1)]}
     try:
         wait_for(playing, "RetroArch is running the cartridge with the " + kind + " bezel", [("launcher", emulator)])
         retroarch = root / "emulators/retroarch"
-        settings = config(retroarch / "retroarch.cfg")
-        assert settings.get("input_overlay_enable") == "true", settings.get("input_overlay")
+        settings = launcher_config(retroarch / "retroarch.cfg")
+        assert settings.get("input_overlay_enable") == "true", (settings.get("input_overlay_enable"), settings.get("input_overlay"), info)
         overlay_cfg = retroarch / settings["input_overlay"]
-        overlay = config(overlay_cfg)
+        overlay = launcher_config(overlay_cfg)
         assert overlay.get("overlay0_full_screen") == "true", overlay
         assert settings["aspect_ratio_index"] == "23", settings["aspect_ratio_index"]  # RetroArch custom viewport
         viewport = {k: int(settings["custom_viewport_" + k]) for k in ("x", "y", "width", "height")}
@@ -118,6 +166,17 @@ def verify_game_bezel(root, rom, result, dll, cwd, kind):
         }, indent=2), encoding="utf-8")
         shutil.copyfile(png, result / ("bezel-" + kind + ".png"))
         print(f"PASS {kind}: running RetroArch selects the Carbon PNG generated by APIExpose", flush=True)
+    except Exception:
+        # Preserve the files as seen while RetroArch is still running. Process exit may restore them.
+        diagnostic = result / ("bezel-" + kind + "-diagnostics")
+        diagnostic.mkdir(exist_ok=True)
+        retroarch = root / "emulators/retroarch"
+        for item in [png, png.with_suffix(".info"), retroarch / "retroarch.cfg", retroarch / "custom-overlay.cfg",
+                     es / ".emulationstation/es_settings.cfg"]:
+            if item.is_file():
+                shutil.copy2(item, diagnostic / item.name)
+        evidence(root, diagnostic, "launcher")
+        raise
     finally:
         for _ in range(20):
             if emulator.poll() is not None:
@@ -188,6 +247,9 @@ def main():
         (result / "probe.log").write_text(output, encoding="utf-8")
         print(output, flush=True)
         handle.check_returncode()
+        if carbon and os.environ.get("EXPECT_MENU_FONTS") == "true":
+            if "PASS PresentationMenuFonts:" not in output:
+                raise AssertionError("The paired ES did not exercise Carbon's title and body fonts")
     finally:
         try:
             if origin:
@@ -199,7 +261,7 @@ def main():
             frontend.proc.wait(timeout=10)
             evidence(root, result, "frontend")
     if carbon:
-        prepare_bezel_run(root, bench)
+        prepare_bezel_run(root, bench, result)
         verify_artwork_setting(root, rom, result, dll, plugin)
         for kind, palette in [("combat", "blue"), ("coop", "gray")]:
             set_colorset(root, palette)

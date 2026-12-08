@@ -2,6 +2,8 @@
 
 APIExpose peut envoyer ses vues NelfePlay au moteur de présentation du fork ES. Les classements, invitations, états des salles, réglages de fantômes et décisions de revanche proviennent des services habituels d’APIExpose. ES dessine la vue et renvoie le geste de la manette avec l’identifiant de la ligne et de l’instance qui l’a reçu.
 
+Les vues Carbon suivent la palette et les polices du menu actif. Sur un ES annonçant `PresentationMenuFonts: true`, APIExpose peut attribuer le rôle `title` ou `body` aux textes des scènes et notifications. La sélection du fichier de police appartient à ES. APIExpose omet le rôle à l’ouverture et à chaque mise à jour lorsqu’un ancien frontend accepte ces vues avec son jeu de champs d’origine. Les panneaux de liste utilisent déjà les polices du menu. [Personnaliser Carbon et choisir l’habillage](carbon-nelfeplay.md)
+
 ## Activer sur une borne de test
 
 1. Utiliser une installation RetroBat existante avec le DataPack habituel. Pour le kit Windows de validation, arrêter ES et APIExpose, sauvegarder les binaires remplacés et copier les dossiers `emulationstation` et `plugins` du kit à la racine de cette installation. Le fichier `BUILD-INFO.json` identifie les trois composants et leurs empreintes.
