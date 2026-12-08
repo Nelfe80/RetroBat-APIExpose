@@ -1,15 +1,44 @@
 {
   "version": 1,
   "regions": {
-    "legend":   { "x": 0.04, "y": 0.025, "w": 0.92, "h": 0.10 },
-    "charge":   { "x": 0.35, "y": 0.66,  "w": 0.30, "h": 0.32 },
-    "reaction": { "x": 0.16, "y": 0.38,  "w": 0.68, "h": 0.20 }
+    "legend": {
+      "x": 0.04,
+      "y": 0.025,
+      "w": 0.92,
+      "h": 0.1
+    },
+    "charge": {
+      "x": 0.35,
+      "y": 0.66,
+      "w": 0.3,
+      "h": 0.32
+    },
+    "reaction": {
+      "x": 0.16,
+      "y": 0.38,
+      "w": 0.68,
+      "h": 0.2
+    }
   },
   "colors": {
-    "legendBackground": "242424E8",
-    "legendText": "FAFAFAFF",
-    "glyphTint": "FAFAFAFF",
-    "track": "979797BF",
-    "chargeBackground": "242424D9"
+    "legendBackground": "242424F2",
+    "legendText": "FAFAFA",
+    "glyphTint": "FAFAFA",
+    "track": "969696",
+    "chargeBackground": "242424EF",
+    "selection": "${baseColor}",
+    "selectionEnd": "${gradientEndColor}",
+    "accent": "${groupColor}",
+    "idle": "969696",
+    "text": "FAFAFA",
+    "secondary": "969696",
+    "plate": "242424"
+  },
+  "flags": {
+    "flat": true
+  },
+  "fonts": {
+    "title": "art/fonts/Cabin-Bold.ttf",
+    "body": "art/fonts/Cabin-Regular.ttf"
   }
 }

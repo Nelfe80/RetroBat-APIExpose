@@ -7,6 +7,7 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -17,7 +18,22 @@ using static RetroBat.Api.Leaderboard.LeaderboardOverlayService;
 
 if (args is ["--carbon-bezel", var gamePath, var gameStyle])
 {
+    var config = new ConfigurationBuilder().AddJsonFile(Path.Combine(Directory.GetCurrentDirectory(), "appsettings.json"), optional: true).Build();
+    var configured = config.GetSection("ApiExpose").Get<ApiExposeOptions>() ?? new ApiExposeOptions();
+    NelfePlayThemeViews.Configure(new Options(configured));
     CarbonBezelProof.Write(gamePath, gameStyle);
+    return;
+}
+
+if (args is ["--capture-bezel", var expectedPng, var screenshot])
+{
+    CarbonBezelProof.Capture(expectedPng, screenshot);
+    return;
+}
+
+if (args is ["--game-windows", var gameEvidence])
+{
+    CarbonGameOverlaysProof.Capture(Path.Combine(RetroBat.Domain.Paths.RetroBatPaths.EmulationStationThemesRoot, "es-theme-carbon"), gameEvidence);
     return;
 }
 
@@ -41,8 +57,17 @@ var epoch = start.GetProperty("epoch").GetString()!;
 ulong after = start.GetProperty("latest").GetUInt64();
 var carbon = Environment.GetEnvironmentVariable("VIEW_THEME") == "carbon";
 var style = carbon ? EsMenuStyle.Lire() : new EsMenuStyle();
-if (carbon && (style.ThemeSet != "es-theme-carbon" || NelfePlayThemeViews.Get("reacts").Region("legend") is null))
-    throw new InvalidDataException("The production API did not resolve the installed Carbon templates.");
+if (carbon)
+{
+    var legend = NelfePlayThemeViews.Get("reacts").Region("legend");
+    if (style.ThemeSet != "es-theme-carbon" || legend is null)
+    {
+        var settings = RetroBat.Domain.Paths.RetroBatPaths.EmulationStationSettingsPath;
+        var view = Path.Combine(RetroBat.Domain.Paths.RetroBatPaths.EmulationStationThemesRoot, "es-theme-carbon", "nelfeplay", "reacts.json");
+        throw new InvalidDataException($"Carbon theme resolution failed. Menu theme '{style.ThemeSet}', " +
+            $"settings '{settings}' (exists={File.Exists(settings)}), Reacts '{view}' (exists={File.Exists(view)}), legend={legend}.");
+    }
+}
 var help = new[] { new Aide("back", "Return") };
 
 async Task<EsPresentationEvent> Event(string name, Func<string[], bool>? predicate = null, int seconds = 18)
@@ -290,8 +315,6 @@ await Input("b");
 await Event("scene-closed", a => a[0] == presented.Args[0] && a[2] == "back");
 await Wait(() => actions.Count(x => x == "dismiss") == 1, "API did not receive results dismissal");
 overlay.Fermer();
-if (carbon)
-    CarbonGameOverlaysProof.Capture(Path.Combine(RetroBat.Domain.Paths.RetroBatPaths.EmulationStationThemesRoot, "es-theme-carbon"), evidence);
 Console.WriteLine("PASS: four production panels, routed input and Back, snapshot, toast, dialog, theme, real game return and results.");
 
 sealed class Options(ApiExposeOptions value) : IOptionsMonitor<ApiExposeOptions>

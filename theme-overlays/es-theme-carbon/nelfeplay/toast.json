@@ -3,11 +3,12 @@
   "colors": {
     "background": "242424",
     "titleBackground": "${baseColor}",
-    "text": "FAFAFA",
-    "border": "44484D"
+    "titleEnd": "${gradientEndColor}",
+    "title": "FFFFFF",
+    "text": "969696",
+    "border": "FFFFFF08"
   },
-  "numbers": {
-    "titleSize": 19,
-    "bodySize": 14
-  }
+  "numbers": {"titleSize": 19, "bodySize": 14},
+  "fonts": {"title": "art/fonts/Cabin-Bold.ttf", "body": "art/fonts/Cabin-Regular.ttf"},
+  "images": {"frame": "art/frame.png"}
 }

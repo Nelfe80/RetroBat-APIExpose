@@ -274,17 +274,13 @@ public sealed class LiveContestOverlayService : IDisposable
         private readonly Label _brand;
         private readonly Label _text;
         private readonly Label _sub;
-        private readonly PictureBox? _bigIcon;
+        private readonly PictureBox _bigIcon;
         private readonly System.Windows.Forms.Timer _hideTimer;
         private readonly System.Windows.Forms.Timer _fadeTimer;
-        private readonly Font _cornerFont = new("Segoe UI", 15f, FontStyle.Bold);
-        private readonly Font _centerPhraseFont = new("Segoe UI", 30f, FontStyle.Bold);
-        private readonly Font _cornerSubFont = new("Segoe UI", 9f);
-        private readonly Font _centerSubFont = new("Segoe UI", 11.5f);
-        // decompte « jeu moderne » : le chiffre grossit en apparaissant
-        private readonly Font[] _digitFonts = Enumerable.Range(0, 13)
-            .Select(i => new Font("Segoe UI", 72f + i * 10f, FontStyle.Bold))
-            .ToArray();
+        private readonly OverlayThemeArt _art = new();
+        private readonly PictureBox _smallIcon;
+        private readonly Image? _builtinSmall, _builtinBig;
+        private Font DigitFont(int step) => _art.LabelFont("title", 72f + Math.Clamp(step, 0, 12) * 10f, FontStyle.Bold);
         private int _animStep;
         private bool _animGrow;
         private double _targetOpacity = 1;
@@ -301,33 +297,29 @@ public sealed class LiveContestOverlayService : IDisposable
 
 
 
-            PictureBox? icon = null;
-            if (IconeEmbarquee("livecontest-icon.png") is { } petite)
+            _builtinSmall = IconeEmbarquee("livecontest-icon.png");
+            _builtinBig = IconeEmbarquee("livecontest-icon-big.png");
+            _smallIcon = new PictureBox
             {
-                icon = new PictureBox
-                {
-                    Image = petite,
-                    SizeMode = PictureBoxSizeMode.Zoom,
-                    Size = new Size(20, 20),
-                    Location = new Point(14, 10),
-                    BackColor = Color.Transparent
-                };
-            }
+                Image = _builtinSmall, SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(20, 20),
+                Location = new Point(14, 10), BackColor = Color.Transparent
+            };
+            Controls.Add(_smallIcon);
 
             _brand = new Label
             {
                 Text = "LIVE CONTEST",
                 ForeColor = Color.FromArgb(139, 92, 246),  // violet RetroCreator
-                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                Font = _art.LabelFont("title", 8.5f, FontStyle.Bold),
                 AutoSize = true,
-                Location = new Point(icon is null ? 14 : 40, 12),
+                Location = new Point(_builtinSmall is null ? 14 : 40, 12),
                 BackColor = Color.Transparent
             };
 
             _text = new Label
             {
                 ForeColor = Color.White,
-                Font = new Font("Segoe UI", 15f, FontStyle.Bold),
+                Font = _art.LabelFont("title", 15f, FontStyle.Bold),
                 AutoSize = false,
                 Size = new Size(352, 34),
                 Location = new Point(14, 34),
@@ -337,30 +329,19 @@ public sealed class LiveContestOverlayService : IDisposable
             _sub = new Label
             {
                 ForeColor = Color.FromArgb(138, 138, 165),
-                Font = new Font("Segoe UI", 9f),
+                Font = _art.LabelFont("body", 9f),
                 AutoSize = false,
                 Size = new Size(352, 20),
                 Location = new Point(14, 70),
                 BackColor = Color.Transparent
             };
 
-            if (IconeEmbarquee("livecontest-icon-big.png") is { } grande)
+            _bigIcon = new PictureBox
             {
-                _bigIcon = new PictureBox
-                {
-                    Image = grande,
-                    SizeMode = PictureBoxSizeMode.Zoom,
-                    Size = new Size(96, 96),
-                    Visible = false,
-                    BackColor = Color.Transparent
-                };
-                Controls.Add(_bigIcon);
-            }
-
-            if (icon is not null)
-            {
-                Controls.Add(icon);
-            }
+                Image = _builtinBig, SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(96, 96),
+                Visible = false, BackColor = Color.Transparent
+            };
+            Controls.Add(_bigIcon);
 
             Controls.Add(_brand);
             Controls.Add(_text);
@@ -381,7 +362,7 @@ public sealed class LiveContestOverlayService : IDisposable
                     Opacity = Math.Min(_targetOpacity, 0.15 + _animStep * _targetOpacity * 0.08);
                     if (_animGrow)
                     {
-                        _text.Font = _digitFonts[Math.Min(_digitFonts.Length - 1, _animStep)];
+                        _text.Font = DigitFont(_animStep);
                     }
 
                     if (_animStep == 12 && !_animGrow)
@@ -429,6 +410,13 @@ public sealed class LiveContestOverlayService : IDisposable
         private NelfePlayViewStyle ApplyTheme(bool warning = false)
         {
             var style = NelfePlayThemeViews.Get(warning ? "ingame-warning" : "live-contest");
+            _art.Select(style);
+            var image = _art.ImageFor("brand");
+            _smallIcon.Image = image ?? _builtinSmall;
+            _bigIcon.Image = image ?? _builtinBig;
+            _smallIcon.Visible = _smallIcon.Image is not null;
+            _brand.UseCompatibleTextRendering = _sub.UseCompatibleTextRendering = _text.UseCompatibleTextRendering = true;
+            _brand.Font = _art.LabelFont("title", 8.5f, FontStyle.Bold);
             BackColor = Color.FromArgb(255, style.DrawingColor("background", Color.Black));
             _brand.ForeColor = style.DrawingColor("brand", Color.FromArgb(139, 92, 246));
             _text.ForeColor = style.DrawingColor("text", Color.White);
@@ -449,17 +437,13 @@ public sealed class LiveContestOverlayService : IDisposable
                 var digit = text.Trim().Length <= 4;
                 Size = digit ? new Size(780, 600) : new Size(700, 280);
                 _brand.Location = new Point((Width - _brand.PreferredWidth) / 2, 16);
-                _text.Font = digit ? _digitFonts[0] : _centerPhraseFont;
+                _text.Font = digit ? DigitFont(0) : _art.LabelFont("title", 30f, FontStyle.Bold);
                 _text.TextAlign = ContentAlignment.MiddleCenter;
-                if (_bigIcon is not null)
-                {
-                    _bigIcon.Visible = !digit;
-                    _bigIcon.Location = new Point(34, (Height - 96) / 2 - 10);
-                }
-
-                var textLeft = digit || _bigIcon is null ? 10 : 146;
+                _bigIcon.Visible = !digit && _bigIcon.Image is not null;
+                _bigIcon.Location = new Point(34, (Height - 96) / 2 - 10);
+                var textLeft = digit || _bigIcon.Image is null ? 10 : 146;
                 _text.SetBounds(textLeft, 40, Width - textLeft - 10, digit ? 490 : 150);
-                _sub.Font = _centerSubFont;
+                _sub.Font = _art.LabelFont("body", 11.5f);
                 _sub.TextAlign = ContentAlignment.MiddleCenter;
                 _sub.SetBounds(10, digit ? 538 : 200, Width - 20, 54);
                 Location = new Point(
@@ -471,17 +455,14 @@ public sealed class LiveContestOverlayService : IDisposable
             {
                 Size = new Size(380, 112);
                 _brand.Location = new Point(_brand.Left <= 14 ? 14 : 40, 12);
-                _text.Font = _cornerFont;
+                _text.Font = _art.LabelFont("title", 15f, FontStyle.Bold);
                 _text.TextAlign = ContentAlignment.TopLeft;
                 _text.SetBounds(14, 34, 352, 34);
-                _sub.Font = _cornerSubFont;
+                _sub.Font = _art.LabelFont("body", 9f);
                 _sub.TextAlign = ContentAlignment.TopLeft;
                 _sub.SetBounds(14, 68, 352, 38); // deux lignes : plus de texte coupe
                 Location = new Point(area.Right - Width - 24, area.Bottom - Height - 24);
-                if (_bigIcon is not null)
-                {
-                    _bigIcon.Visible = false;
-                }
+                _bigIcon.Visible = false;
 
                 _animGrow = false;
             }
@@ -510,22 +491,19 @@ public sealed class LiveContestOverlayService : IDisposable
         public void PresentTop(string brand, string text, string sub, int? durationMs, bool warning)
         {
             var style = ApplyTheme(warning);
-            _brand.Text = brand.ToUpperInvariant();
+            _brand.Text = (warning && style.Flag("warningMark", false) ? "!  " : "") + brand.ToUpperInvariant();
             _text.Text = text;
             _sub.Text = sub;
             var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
             Size = new Size(680, 116);
             _brand.Location = new Point((Width - _brand.PreferredWidth) / 2, 10);
-            _text.Font = _cornerFont;
+            _text.Font = _art.LabelFont("title", 15f, FontStyle.Bold);
             _text.TextAlign = ContentAlignment.MiddleCenter;
             _text.SetBounds(14, 30, Width - 28, 40);
-            _sub.Font = _cornerSubFont;
+            _sub.Font = _art.LabelFont("body", 9f);
             _sub.TextAlign = ContentAlignment.MiddleCenter;
             _sub.SetBounds(14, 72, Width - 28, 34);
-            if (_bigIcon is not null)
-            {
-                _bigIcon.Visible = false;
-            }
+            _bigIcon.Visible = false;
 
             Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + 18);
             _animGrow = false;
@@ -546,6 +524,25 @@ public sealed class LiveContestOverlayService : IDisposable
                 _hideTimer.Interval = durationMs.Value;
                 _hideTimer.Start();
             }
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            base.OnPaintBackground(e);
+            _art.DrawFrame(e.Graphics, ClientRectangle, BackColor);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _hideTimer.Dispose();
+                _fadeTimer.Dispose();
+                _builtinSmall?.Dispose();
+                _builtinBig?.Dispose();
+                _art.Dispose();
+            }
+            base.Dispose(disposing);
         }
 
         public void Conceal()

@@ -1,4 +1,8 @@
+using System.Collections.Concurrent;
 using System.Drawing;
+using System.Drawing.Text;
+using System.Runtime.InteropServices;
+using Microsoft.Extensions.Options;
 using System.Globalization;
 using System.Text.Json;
 using System.Xml;
@@ -20,7 +24,69 @@ internal sealed class NelfePlayViewStyle
     public static NelfePlayViewStyle Empty { get; } = new(default);
     private readonly JsonElement _data;
     private readonly IReadOnlyDictionary<string, string>? _palette;
-    internal NelfePlayViewStyle(JsonElement data, IReadOnlyDictionary<string, string>? palette = null) => (_data, _palette) = (data, palette);
+    private readonly Dictionary<(string Group, string Role), string> _assets = new();
+    private static readonly ConcurrentDictionary<string, Lazy<PrivateFontCollection?>> FontFiles = new(StringComparer.OrdinalIgnoreCase);
+
+    internal NelfePlayViewStyle(JsonElement data, IReadOnlyDictionary<string, string>? palette = null, string? directory = null)
+    {
+        (_data, _palette) = (data, palette);
+        if (directory is null || data.ValueKind != JsonValueKind.Object) return;
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory)) + Path.DirectorySeparatorChar;
+        foreach (string group in new[] { "fonts", "images" })
+        {
+            if (!data.TryGetProperty(group, out var entries) || entries.ValueKind != JsonValueKind.Object) continue;
+            foreach (var entry in entries.EnumerateObject())
+            {
+                if (entry.Value.ValueKind != JsonValueKind.String || entry.Value.GetString() is not { Length: > 0 } relative ||
+                    Path.IsPathRooted(relative) || relative.Contains(':') || relative.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+                    continue;
+                var extension = Path.GetExtension(relative).ToLowerInvariant();
+                if (group == "fonts" ? extension is not (".ttf" or ".otf") : extension is not (".png" or ".jpg" or ".jpeg"))
+                    continue;
+                var path = Path.GetFullPath(Path.Combine(root, relative));
+                if (path.StartsWith(root, StringComparison.OrdinalIgnoreCase) && File.Exists(path))
+                    _assets[(group, entry.Name)] = path;
+            }
+        }
+    }
+
+    public string? AssetPath(string group, string role) => _assets.GetValueOrDefault((group, role));
+
+    /// <summary>A font in the selected theme. The caller owns the returned Font.</summary>
+    public Font? Font(string role, float size, FontStyle style = FontStyle.Regular, GraphicsUnit unit = GraphicsUnit.Pixel)
+    {
+        if (AssetPath("fonts", role) is not { } file) return null;
+        var fonts = FontFiles.GetOrAdd(file, path => new Lazy<PrivateFontCollection?>(() =>
+        {
+            var collection = new PrivateFontCollection();
+            try
+            {
+                collection.AddFontFile(path);
+                return collection;
+            }
+            catch (Exception e) when (e is ArgumentException or ExternalException or IOException or UnauthorizedAccessException)
+            {
+                collection.Dispose();
+                return null;
+            }
+        })).Value;
+        if (fonts is null) return null;
+        try
+        {
+            // Families returns fresh managed GDI+ handles. Dispose them after the font has retained its face.
+            foreach (var family in fonts.Families)
+            {
+                using (family)
+                {
+                    if (family.IsStyleAvailable(style)) return new Font(family, size, style, unit);
+                    foreach (FontStyle weight in new[] { FontStyle.Regular, FontStyle.Bold })
+                        if (family.IsStyleAvailable(weight)) return new Font(family, size, weight, unit);
+                }
+            }
+        }
+        catch (Exception e) when (e is ArgumentException or ExternalException) { }
+        return null;
+    }
 
     private JsonElement Member(string group, string key)
     {
@@ -83,7 +149,10 @@ internal static class NelfePlayThemeViews
     private static readonly NelfePlayThemeCatalog Active = new(RetroBatPaths.EmulationStationThemesRoot,
         RetroBatPaths.EmulationStationSettingsPath, TimeProvider.System);
 
-    public static NelfePlayViewStyle Get(string viewId) => Active.Get(viewId);
+    private static IOptionsMonitor<ApiExposeOptions>? _options;
+    internal static void Configure(IOptionsMonitor<ApiExposeOptions> options) => _options = options;
+    public static NelfePlayViewStyle Get(string viewId) =>
+        Active.Get(viewId, _options?.CurrentValue.NelfePlay.UseNelfePlayArtwork == true);
 
     internal static bool ValidView(string id) => id is { Length: > 0 and <= 64 } &&
         id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
@@ -137,7 +206,7 @@ internal static class NelfePlayThemeViews
             var root = doc.RootElement;
             return root.ValueKind == JsonValueKind.Object && root.TryGetProperty("version", out var version) &&
                 version.ValueKind == JsonValueKind.Number && version.TryGetInt32(out var n) && n == 1
-                ? new(root.Clone(), palette) : NelfePlayViewStyle.Empty;
+                ? new(root.Clone(), palette, themeDirectory) : NelfePlayViewStyle.Empty;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -159,9 +228,9 @@ internal sealed class NelfePlayThemeCatalog(string themesRoot, string settingsFi
     private sealed record Cached(long Checked, (long, long) Stamp, NelfePlayViewStyle Style);
     private readonly Dictionary<string, Cached> _views = new(StringComparer.Ordinal);
 
-    internal NelfePlayViewStyle Get(string id)
+    internal NelfePlayViewStyle Get(string id, bool useNelfePlayArtwork = false)
     {
-        if (!NelfePlayThemeViews.ValidView(id)) return NelfePlayViewStyle.Empty;
+        if (useNelfePlayArtwork || !NelfePlayThemeViews.ValidView(id)) return NelfePlayViewStyle.Empty;
         lock (_sync)
         {
             var now = clock.GetTimestamp();
@@ -171,7 +240,8 @@ internal sealed class NelfePlayThemeCatalog(string themesRoot, string settingsFi
                 var stamp = Stamp(settingsFile);
                 if (stamp != _settingsStamp)
                 {
-                    var (set, colors) = ReadSelection();
+                    var selection = EsThemeSettings.Read(settingsFile);
+                    var (set, colors) = (selection.Theme, selection.Palette);
                     if (set != _set || colors != _colorSet)
                     {
                         (_set, _colorSet) = (set, colors);
@@ -204,31 +274,4 @@ internal sealed class NelfePlayThemeCatalog(string themesRoot, string settingsFi
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return default; }
     }
 
-    private (string Set, string Palette) ReadSelection()
-    {
-        string set = "es-theme-carbon", colors = "";
-        try
-        {
-            using var stream = File.Open(settingsFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var xml = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null,
-                ConformanceLevel = ConformanceLevel.Fragment });
-            while (xml.Read())
-            {
-                if (xml.NodeType != XmlNodeType.Element) continue;
-                var key = xml.GetAttribute("name");
-                if (key == "ThemeColorSet") colors = xml.GetAttribute("value")?.Trim() ?? "";
-                else if (key == "ThemeSet")
-                {
-                    var name = xml.GetAttribute("value")?.Trim();
-                    if (!string.IsNullOrEmpty(name))
-                        set = name is not ("." or "..") && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 &&
-                            !name.Contains('/') && !name.Contains('\\') ? name : "";
-                }
-            }
-        }
-        catch (FileNotFoundException) { }
-        catch (DirectoryNotFoundException) { }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or XmlException) { return ("", ""); }
-        return (set, colors);
-    }
 }

@@ -1,7 +1,10 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using RetroBat.Api.Deck;
 using RetroBat.Api.Infrastructure;
 using RetroBat.Api.Leaderboard;
 using RetroBat.Api.Multiplayer;
+using RetroBat.Api.Speedrun;
+using RetroBat.Domain.Models;
 using Xunit;
 
 namespace RetroBat.Api.Tests;
@@ -174,6 +177,28 @@ public sealed class NotificationsRetroArchTests : IDisposable
         Assert.Equal([("MULTIPLAYER", "No controller found", 10000, true)], vus);
         // un message vide ne s'affiche pas
         Assert.False(NotificationsRetroArch.AuBandeau("SPEEDRUN", "  "));
+    }
+
+    [Theory]
+    [InlineData("speedrun.msg.no_pause", true)]
+    [InlineData("speedrun.msg.voided_again_pause", true)]
+    [InlineData("speedrun.msg.failed_time_limit", true)]
+    [InlineData("speedrun.msg.locks_missing", true)]
+    [InlineData("speedrun.msg.finish_unranked", true)]
+    [InlineData("speedrun.msg.challenge_ready", false)]
+    [InlineData("speedrun.msg.challenge_complete", false)]
+    [InlineData("speedrun.msg.hit", false)]
+    public async Task Le_bandeau_du_speedrun_depend_de_la_cle_et_du_seul_type_de_message(string cle, bool avertissement)
+    {
+        NotificationsRetroArch.PoserPourEssai(true);
+        var vus = new List<(string Texte, bool Alerte)>();
+        NotificationsRetroArch.BandeauDEssai = (_, texte, _, alerte) => vus.Add((texte, alerte));
+        using var service = new SpeedrunSessionService(new SimpleEventBus(), new ApiContext(),
+            NullLogger<SpeedrunSessionService>.Instance, fichierDesTentatives: Path.Combine(_dossier, "tentatives.jsonl"));
+
+        await service.AfficherAsync(new MessageJoueur(cle, "Message {n}", ("n", "2")));
+
+        Assert.Equal(("Message 2", avertissement), Assert.Single(vus));
     }
 
     [Fact]

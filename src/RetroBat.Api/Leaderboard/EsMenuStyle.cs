@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Xml.Linq;
 using RetroBat.Domain.Paths;
+using RetroBat.Api.Infrastructure;
 
 namespace RetroBat.Api.Leaderboard;
 
@@ -24,6 +25,7 @@ namespace RetroBat.Api.Leaderboard;
 public sealed record EsMenuStyle
 {
     public string ThemeSet { get; init; } = "";
+    internal bool UseMenuPresentation { get; init; }
 
     /// <summary>Le fond du menu (carbon : 242424). Les couleurs sont « RRGGBB » ou « RRGGBBAA ».</summary>
     public string BackgroundColor { get; init; } = "242424";
@@ -141,23 +143,27 @@ public sealed record EsMenuStyle
     /// </summary>
     public static EsMenuStyle Lire(ILogger? logger = null)
     {
-        var themeSet = LireThemeSet();
+        var settings = EsThemeSettings.Read(RetroBatPaths.EmulationStationSettingsPath);
+        var themeSet = settings.MenuTheme;
         // La signature ne retient que ce qui change l'APPARENCE. Elle contenait la date de
         // es_settings.cfg, qu'EmulationStation reecrit en naviguant : le cache tombait presque
         // a chaque ouverture et la charte etait relue (1,5 s de fichiers XML).
-        var signature = themeSet + "|" + LireReglage("subset.helpsystem") + "|" + LireReglage("subset.blurfx");
+        var signature = themeSet + "|" + settings.HelpSystem + "|" + settings.Blur + "|" + settings.Palette;
 
         if (_enMemoire is { } deja && string.Equals(signature, _signatureEnMemoire, StringComparison.Ordinal))
         {
             return deja;
         }
-        var style = Lire(Path.Combine(RetroBatPaths.RetroBatRoot, "emulationstation"), themeSet, logger);
+        var style = Lire(Path.Combine(RetroBatPaths.RetroBatRoot, "emulationstation"), themeSet, settings, logger);
         _enMemoire = style;
         _signatureEnMemoire = signature;
         return style;
     }
 
     public static EsMenuStyle Lire(string racineEs, string themeSet, ILogger? logger = null)
+        => Lire(racineEs, themeSet, EsThemeSettings.Read(RetroBatPaths.EmulationStationSettingsPath), logger);
+
+    internal static EsMenuStyle Lire(string racineEs, string themeSet, EsThemeSettings settings, ILogger? logger)
     {
         var ressources = Path.Combine(racineEs, "resources");
         var aides = Path.Combine(ressources, "help");
@@ -176,7 +182,9 @@ public sealed record EsMenuStyle
         }
 
         var variables = LireVariables(theme);
-        style = style with { HelpIcons = LireIconesDAide(theme, ressources, variables, out var couleurIcones, out var policeAide),
+        if (NelfePlayThemeViews.ReadPalette(theme, settings.Palette) is { } palette)
+            foreach (var pair in palette) variables[pair.Key] = pair.Value;
+        style = style with { HelpIcons = LireIconesDAide(theme, ressources, variables, settings.HelpSystem, out var couleurIcones, out var policeAide),
             HelpIconColor = couleurIcones ?? style.HelpIconColor, HelpFontPath = policeAide ?? style.HelpFontPath };
         // ES applique la vue de menu, puis les sous-ensembles inclus par-dessus (carbon :
         // blurfx rend le fond translucide). On lit dans le meme ordre, et chaque fichier
@@ -188,6 +196,8 @@ public sealed record EsMenuStyle
             try { doc = XDocument.Load(fichier); }
             catch (Exception ex) when (ex is System.Xml.XmlException or IOException) { continue; }
 
+            // Carbon's disabled blur selection leaves the menu background fully opaque.
+            if (settings.Blur == "no" && Path.GetFileName(fichier).Equals("blurfx.xml", StringComparison.OrdinalIgnoreCase)) continue;
             var dossier = Path.GetDirectoryName(fichier)!;
             var fond = Element(doc, "menuBackground", "menubg");
             var titre = Element(doc, "menuText", "menutitle");
@@ -244,7 +254,7 @@ public sealed record EsMenuStyle
     /// d'abord, puis le fichier, qui surcharge.
     /// </summary>
     private static Dictionary<string, string> LireIconesDAide(string theme, string ressources,
-        IReadOnlyDictionary<string, string> variables, out string? couleur, out string? police)
+        IReadOnlyDictionary<string, string> variables, string helpSystem, out string? couleur, out string? police)
     {
         var icones = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         couleur = null;
@@ -260,8 +270,7 @@ public sealed record EsMenuStyle
             var includes = subset?.Elements("include").ToList() ?? new List<XElement>();
             if (includes.Count > 0)
             {
-                var voulu = LireReglage("subset.helpsystem");
-                var choisi = includes.FirstOrDefault(i => voulu.Length > 0 && string.Equals((string?) i.Attribute("name"), voulu, StringComparison.OrdinalIgnoreCase))
+                var choisi = includes.FirstOrDefault(i => helpSystem.Length > 0 && string.Equals((string?) i.Attribute("name"), helpSystem, StringComparison.OrdinalIgnoreCase))
                              ?? includes[0];
                 fichierActif = Path.GetFullPath(Path.Combine(theme, choisi.Value.Trim().Replace('/', Path.DirectorySeparatorChar)));
             }
@@ -310,27 +319,6 @@ public sealed record EsMenuStyle
         return icones;
     }
 
-    /// <summary>Une valeur de es_settings.cfg, ou vide.</summary>
-    private static string LireReglage(string nom)
-    {
-        try
-        {
-            var fichier = RetroBatPaths.EmulationStationSettingsPath;
-            if (!File.Exists(fichier)) return "";
-            var cle = "\"" + nom + "\"";
-            foreach (var ligne in File.ReadLines(fichier))
-            {
-                if (!ligne.Contains(cle, StringComparison.Ordinal)) continue;
-                var i = ligne.IndexOf("value=\"", StringComparison.Ordinal);
-                if (i < 0) continue;
-                var j = ligne.IndexOf('"', i + 7);
-                if (j > i) return ligne[(i + 7)..j];
-            }
-        }
-        catch (IOException) { }
-        return "";
-    }
-
     /// <summary>La vue de menu d'abord, puis les sous-ensembles, comme ES les applique.</summary>
     private static IEnumerable<string> FichiersDeMenu(string theme)
     {
@@ -356,24 +344,10 @@ public sealed record EsMenuStyle
         return double.TryParse(premier, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : null;
     }
 
-    public static string LireThemeSet()
-    {
-        try
-        {
-            var fichier = RetroBatPaths.EmulationStationSettingsPath;
-            if (!File.Exists(fichier)) return "es-theme-carbon";
-            foreach (var ligne in File.ReadLines(fichier))
-            {
-                if (!ligne.Contains("\"ThemeSet\"", StringComparison.Ordinal)) continue;
-                var i = ligne.IndexOf("value=\"", StringComparison.Ordinal);
-                if (i < 0) continue;
-                var j = ligne.IndexOf('"', i + 7);
-                if (j > i) return ligne[(i + 7)..j];
-            }
-        }
-        catch (IOException) { }
-        return "es-theme-carbon";
-    }
+    public static string LireThemeSet() => LireThemeSet(RetroBatPaths.EmulationStationSettingsPath);
+
+    internal static string LireThemeSet(string settingsFile)
+        => EsThemeSettings.Read(settingsFile).MenuTheme;
 
     // ── Details de lecture ───────────────────────────────────────────────────
 

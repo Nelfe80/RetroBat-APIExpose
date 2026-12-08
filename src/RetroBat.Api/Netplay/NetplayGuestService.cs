@@ -354,7 +354,7 @@ public sealed class NetplayGuestService
                 "NETPLAY",
                 string.Format(System.Globalization.CultureInfo.InvariantCulture, CabinetAnnounceText.Get("netplay_host_left_title", code), qui),
                 CabinetAnnounceText.Get("netplay_host_left_sub", code),
-                9000);
+                9000, alerte: true);
         }
         // RetroArch met une dizaine de secondes a sortir d'une partie dont l'hote est parti
         // (mesure du 2026-10-02) : la fermeture part tout de suite, le bandeau la couvre.

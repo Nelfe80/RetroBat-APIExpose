@@ -40,6 +40,7 @@ internal sealed class EsBanniereForm : Form
     private string _titre = "";
     private string _detail = "";
     private bool _alerte;
+    private readonly OverlayThemeArt _art = new();
     private float _hauteurEcran = 1080f;
     private int _pas;
     private double _opacity = 0.96;
@@ -94,12 +95,17 @@ internal sealed class EsBanniereForm : Form
     {
         _alerte = alerte;
         var view = appearance ?? NelfePlayThemeViews.Get(alerte ? "ingame-warning" : "live-contest");
+        _art.Select(view);
         _alertStart = view.DrawingColor("warningStart", OrangeDebut);
         _alertEnd = view.DrawingColor("warningEnd", OrangeFin);
         _alertTitle = view.DrawingColor("warningTitle", Color.White);
         var menu = EsMenuStyle.Lire();
         _style = menu with
         {
+            TitleFontPath = view.AssetPath("fonts", "title") ?? menu.TitleFontPath,
+            GroupFontPath = view.AssetPath("fonts", "title") ?? menu.GroupFontPath,
+            TextFontPath = view.AssetPath("fonts", "body") ?? menu.TextFontPath,
+            SmallFontPath = view.AssetPath("fonts", "body") ?? menu.SmallFontPath,
             BackgroundColor = view.Color("bannerBackground", menu.BackgroundColor),
             GroupColor = view.Color("bannerBrand", menu.GroupColor),
             SelectedTextColor = view.Color("bannerTitle", menu.SelectedTextColor),
@@ -109,12 +115,12 @@ internal sealed class EsBanniereForm : Form
         };
         _opacity = view.Number("bannerOpacity", 0.96, 0.35, 1);
         ChargerLesPolices(_style);
-        if (_glyphes is null)
+        if (_glyphes is null && _art.ImageFor("brand") is null)
         {
             _glyphes = new EsGlyphCache(_style);
             _glyphes.Pret += () => { if (IsHandleCreated) BeginInvoke(Invalidate); };
         }
-        _marque = marque.ToUpperInvariant();
+        _marque = (alerte && view.Flag("warningMark", false) ? "!  " : "") + marque.ToUpperInvariant();
         _titre = titre.ToUpperInvariant();   // ES met ses entrees de menu en majuscules
         _detail = detail;
 
@@ -205,6 +211,7 @@ internal sealed class EsBanniereForm : Form
         var (r, v, b, _) = EsMenuStyle.Couleur(s.BackgroundColor);
         Color Teintee(double f) => Color.FromArgb(255, Math.Clamp((int) (r * f), 0, 255), Math.Clamp((int) (v * f), 0, 255), Math.Clamp((int) (b * f), 0, 255));
         var zone = new Rectangle(0, 0, Math.Max(1, Width), Math.Max(1, Height));
+        if (!_art.DrawFrame(g, zone, Teintee(1.0)))
         using (var fond = new LinearGradientBrush(zone, Teintee(0.35), Teintee(0.35), LinearGradientMode.Vertical))
         {
             fond.InterpolationColors = new ColorBlend { Colors = new[] { Teintee(0.35), Teintee(1.0), Teintee(0.35) }, Positions = new[] { 0f, 0.5f, 1f } };
@@ -217,11 +224,13 @@ internal sealed class EsBanniereForm : Form
 
         // L'en-tete : le logo, puis la marque en police et couleur des en-tetes de section.
         var x = marge;
-        var logo = _glyphes?.Glyphe("nelfeplay", (int) (tGroupe * 1.35f));
+        var tailleLogo = (int)(tGroupe * 1.35f);
+        var logo = _art.ImageFor("brand") ?? _glyphes?.Glyphe("nelfeplay", tailleLogo);
         if (logo is not null)
         {
-            g.DrawImage(logo, x, (hGroupe - logo.Height) / 2f, logo.Width, logo.Height);
-            x += logo.Width + tGroupe * 0.5f;
+            var largeur = tailleLogo * logo.Width / (float)logo.Height;
+            g.DrawImage(logo, x, (hGroupe - tailleLogo) / 2f, largeur, tailleLogo);
+            x += largeur + tGroupe * 0.5f;
         }
         using (var policeGroupe = Police(s.GroupFontPath, tGroupe, FontStyle.Bold))
         using (var encre = new SolidBrush(Teinte(s.GroupColor)))
@@ -306,6 +315,7 @@ internal sealed class EsBanniereForm : Form
     {
         if (disposing)
         {
+            _art.Dispose();
             _masquer.Dispose();
             _fondu.Dispose();
             _glyphes?.Dispose();

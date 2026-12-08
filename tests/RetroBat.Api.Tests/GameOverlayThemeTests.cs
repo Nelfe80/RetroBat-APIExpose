@@ -19,6 +19,32 @@ public sealed class GameOverlayThemeTests : IDisposable
     }
 
     [Fact]
+    public void Theme_frame_uses_the_asset_edges_and_tints_only_its_original_pixels()
+    {
+        using (var source = new Bitmap(12, 12))
+        {
+            using var g = Graphics.FromImage(source);
+            g.Clear(Color.White);
+            g.FillRectangle(Brushes.Black, 0, 0, 3, 3);
+            source.Save(Path.Combine(_theme, "frame.png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
+        var view = View("ingame-warning", """{"version":1,"images":{"frame":"frame.png"},"numbers":{"frameCorner":3}}""");
+        using var skin = new OverlayThemeArt();
+        skin.Select(view);
+        using var target = new Bitmap(60, 30);
+        using var canvas = Graphics.FromImage(target);
+        canvas.Clear(Color.Fuchsia);
+        var blue = Color.FromArgb(54, 117, 202);
+        Assert.True(skin.DrawFrame(canvas, new Rectangle(5, 5, 50, 20), blue));
+        Assert.Equal(Color.Fuchsia.ToArgb(), target.GetPixel(0, 0).ToArgb());
+        Assert.Equal(Color.Black.ToArgb(), target.GetPixel(6, 6).ToArgb());
+        Assert.Equal(blue.ToArgb(), target.GetPixel(30, 15).ToArgb());
+
+        skin.Select(NelfePlayViewStyle.Empty);
+        Assert.False(skin.DrawFrame(canvas, new Rectangle(0, 0, 60, 30), Color.Red));
+    }
+
+    [Fact]
     public void Replay_track_and_highlight_colors_can_change_without_relocating_the_reaction_HUD()
     {
         var custom = new ReplayOverlayService.ReplayBarAppearance(View("replay-playback", """

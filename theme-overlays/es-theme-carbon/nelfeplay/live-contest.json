@@ -1,15 +1,23 @@
 {
   "version": 1,
   "regions": {
-    "corner": { "x": 0.02, "y": 0.02, "w": 0.96, "h": 0.96 },
-    "center": { "x": 0.05, "y": 0.05, "w": 0.90, "h": 0.90 },
-    "banner": { "x": 0.02, "y": 0.02, "w": 0.96, "h": 0.96 }
+    "corner": {"x": 0.02, "y": 0.02, "w": 0.96, "h": 0.96},
+    "center": {"x": 0.05, "y": 0.05, "w": 0.9, "h": 0.9},
+    "banner": {"x": 0.02, "y": 0.02, "w": 0.96, "h": 0.96}
   },
   "colors": {
-    "background": "242424FF",
+    "background": "242424",
     "brand": "${groupColor}",
-    "text": "FAFAFAFF",
-    "secondary": "B8B8B8FF"
+    "text": "FAFAFA",
+    "secondary": "969696",
+    "bannerBackground": "242424",
+    "bannerBrand": "${groupColor}",
+    "bannerTitle": "FFFFFF",
+    "bannerSecondary": "969696",
+    "bannerHighlight": "${baseColor}",
+    "bannerHighlightEnd": "${gradientEndColor}"
   },
-  "numbers": { "opacity": 0.94, "bannerOpacity": 0.96 }
+  "numbers": {"opacity": 0.94, "bannerOpacity": 0.96},
+  "fonts": {"title": "art/fonts/Cabin-Bold.ttf", "body": "art/fonts/Cabin-Regular.ttf"},
+  "images": {"frame": "art/frame.png", "brand": "art/icons/Contest.png"}
 }

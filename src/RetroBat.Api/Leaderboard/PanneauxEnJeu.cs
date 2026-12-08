@@ -76,7 +76,8 @@ public static class PanneauxEnJeu
         {
             style = style with { Police = police };
         }
-        var famille = Famille(style.Police, secours);
+        using var titre = vue.Font("title", 32, FontStyle.Bold);
+        var famille = titre?.FontFamily ?? (vue.Flag("flat", false) ? secours.FontFamily : Famille(style.Police, secours));
         using var fond = Charger(fanart);
         // Le logo de la collection ADVENTURE pour une aventure, celui de MULTIPLAYER s'il manque ou sans collection.
         var cheminDuLogo = Path.Combine(RetroBatPaths.ThemeResourcesRoot, "images", fichierDuLogo ?? "nelfeplay-multiplayer.png");
@@ -85,15 +86,17 @@ public static class PanneauxEnJeu
             cheminDuLogo = Path.Combine(RetroBatPaths.ThemeResourcesRoot, "images", "nelfeplay-multiplayer.png");
         }
 
-        using var logo = Charger(cheminDuLogo);
+        using var logo = vue.Flag("flat", false) ? null : Charger(cheminDuLogo);
         foreach (var (gaucheDeLaBande, largeurDeLaBande, cote) in new[] { (0, bandes.Gauche, 1), (largeur - bandes.Droite, bandes.Droite, 0) })
         {
             var ici = joueurs.Where(j => j.Place % 2 == cote).OrderBy(j => j.Place).ToList();
             var bande = new Rectangle(gaucheDeLaBande, 0, largeurDeLaBande, hauteur);
-            DessinerLaBande(g, bande, fond, largeur, hauteur, ici, cote == 1, vue);
-            var k = hauteur / 1080f;
+            // Clip the background and its antialiased inner edge as well as the player:
+            // even one translucent pixel outside this rail covers the emulator's game.
             var etat = g.Save();
             g.SetClip(bande);
+            DessinerLaBande(g, bande, fond, largeur, hauteur, ici, cote == 1, vue);
+            var k = hauteur / 1080f;
             g.TranslateTransform(bande.X, 0);
             g.ScaleTransform(k, k);
             var largeurUtile = bande.Width / k;
@@ -123,6 +126,9 @@ public static class PanneauxEnJeu
         return image;
     }
 
+    private static Color LisibleSur(Color fond)
+        => fond.R * .299 + fond.G * .587 + fond.B * .114 > 145 ? Color.FromArgb(36, 36, 36) : Color.White;
+
     private static Bitmap? Charger(string? chemin)
     {
         try
@@ -148,7 +154,7 @@ public static class PanneauxEnJeu
     /// </summary>
     private static void DessinerLaBande(Graphics g, Rectangle bande, Bitmap? fanart, int largeur, int hauteur, IReadOnlyList<Joueur> ici, bool aGauche, NelfePlayViewStyle vue)
     {
-        var couleur = Hex(StylesDesEcrans.CouleurDeLaPlace(ici.FirstOrDefault()?.Place));
+        var couleur = vue.DrawingColor("edge", Hex(StylesDesEcrans.CouleurDeLaPlace(ici.FirstOrDefault()?.Place)));
         var fond = vue.DrawingColor("background", Nuit);
         using (var nuit = new SolidBrush(fond))
         {
@@ -180,7 +186,7 @@ public static class PanneauxEnJeu
         using (var teinte = new SolidBrush(Color.FromArgb(118, couleur.R / 3, couleur.G / 3, couleur.B / 3)))
         using (var voile = new SolidBrush(vue.DrawingColor("veil", Color.FromArgb(82, 10, 6, 24))))
         {
-            g.FillRectangle(teinte, bande);
+            if (!vue.Flag("flat", false)) g.FillRectangle(teinte, bande);
             g.FillRectangle(voile, bande);
         }
 
@@ -193,7 +199,7 @@ public static class PanneauxEnJeu
             },
         })
         {
-            g.FillRectangle(lueur, bande);
+            if (!vue.Flag("flat", false)) g.FillRectangle(lueur, bande);
         }
 
         var k = hauteur / 1080f;
@@ -210,7 +216,16 @@ public static class PanneauxEnJeu
     private static void DessinerUnPanneau(Graphics g, Joueur j, StyleDEcran style, FontFamily famille, Font secours, Bitmap? logo,
         MotsDesPanneaux mots, float largeur, float haut, float hauteur, bool aGauche, bool compact, bool regardeAGauche, NelfePlayViewStyle vue)
     {
-        var couleur = Hex(StylesDesEcrans.CouleurDeLaPlace(j.Place));
+        var plat = vue.Flag("flat", false);
+        var poids = plat && famille.IsStyleAvailable(FontStyle.Bold) ? FontStyle.Bold : FontStyle.Regular;
+        RectangleF MesurerTitre(string valeur, float taille)
+        {
+            if (!plat) return BoiteDuTexte(valeur, famille, taille);
+            using var chemin = new GraphicsPath();
+            chemin.AddString(valeur, famille, (int)poids, taille, PointF.Empty, Typo);
+            return chemin.GetBounds();
+        }
+        var couleur = vue.DrawingColor("player", Hex(StylesDesEcrans.CouleurDeLaPlace(j.Place)));
         var texte = vue.DrawingColor("text", Color.White);
         var secondaire = vue.DrawingColor("secondary", Color.FromArgb(216, 212, 240));
         var trophee = vue.DrawingColor("wins", Trophee);
@@ -228,10 +243,17 @@ public static class PanneauxEnJeu
         }
 
         var place = "P" + j.Place.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var taillePlace = compact ? 64f : 92f;
-        var boitePlace = BoiteDuTexte(place, famille, taillePlace);
-        TexteEnRelief(g, place, famille, taillePlace, new PointF(milieu - boitePlace.Width / 2f - boitePlace.X, y - boitePlace.Y), couleur, Nuit, 6,
-            [(5, 5, Nuit)]);
+        var taillePlace = plat ? (compact ? 40f : 54f) : compact ? 64f : 92f;
+        var boitePlace = MesurerTitre(place, taillePlace);
+        if (plat)
+        {
+            var titre = new RectangleF(0, y - 8, largeur, boitePlace.Height + 16);
+            using var selecteur = new LinearGradientBrush(titre, vue.DrawingColor("selection", Color.DimGray),
+                vue.DrawingColor("selectionEnd", Color.DimGray), LinearGradientMode.Horizontal);
+            g.FillRectangle(selecteur, titre);
+        }
+        TexteEnRelief(g, place, famille, taillePlace, new PointF(milieu - boitePlace.Width / 2f - boitePlace.X, y - boitePlace.Y), couleur, Nuit, plat ? 0 : 6,
+            plat ? [] : [(5, 5, Nuit)], style: poids);
         y += boitePlace.Height + (compact ? 12 : 20);
 
         if (Charger(j.Portrait) is { } portrait)
@@ -243,13 +265,13 @@ public static class PanneauxEnJeu
                 var h = (compact ? 114 : 178) * echellePortrait;
                 var forme = new RectangleF(milieu - w / 2, y, w, h);
                 // Le portrait regarde le jeu : retourne du cote ou il tournerait le dos.
-                DessinerLePortrait(g, portrait, style.Forme, forme, couleur, miroir: regardeAGauche ? aGauche : !aGauche);
+                DessinerLePortrait(g, portrait, style.Forme, forme, vue.DrawingColor("edge", couleur), plat, miroir: regardeAGauche ? aGauche : !aGauche);
                 y = forme.Bottom + 8;
             }
 
             if (j.Personnage.Length > 0)
             {
-                using var police = Libelles(compact ? 15 : 19, secours);
+                using var police = vue.Font("body", compact ? 15 : 19) ?? Libelles(compact ? 15 : 19, secours);
                 var mot = j.Personnage.ToUpperInvariant();
                 var largeurMot = LargeurEspacee(g, mot, police, 3);
                 TexteEspace(g, mot, police, vue.DrawingColor("secondary", Color.FromArgb(232, 228, 255)), milieu - largeurMot / 2f, y, 3);
@@ -258,10 +280,15 @@ public static class PanneauxEnJeu
         }
 
         var pseudo = j.Pseudo.ToUpperInvariant();
-        var taillePseudo = TailleQuiTient(pseudo, famille, compact ? 40 : (j.Portrait is null ? 70 : 60), utile);
-        var boitePseudo = BoiteDuTexte(pseudo, famille, taillePseudo);
-        TexteEnRelief(g, pseudo, famille, taillePseudo, new PointF(milieu - boitePseudo.Width / 2f - boitePseudo.X, y - boitePseudo.Y), texte, Nuit, 5,
-            [(4, 4, couleur)]);
+        var taillePseudo = plat ? (compact ? 32f : 46f) : compact ? 40f : (j.Portrait is null ? 70f : 60f);
+        var boitePseudo = MesurerTitre(pseudo, taillePseudo);
+        if (boitePseudo.Width > utile && boitePseudo.Width > 0)
+        {
+            taillePseudo *= utile / boitePseudo.Width;
+            boitePseudo = MesurerTitre(pseudo, taillePseudo);
+        }
+        TexteEnRelief(g, pseudo, famille, taillePseudo, new PointF(milieu - boitePseudo.Width / 2f - boitePseudo.X, y - boitePseudo.Y), texte, Nuit, plat ? 0 : 5,
+            plat ? [] : [(4, 4, couleur)], style: poids);
         y += boitePseudo.Height + (compact ? 14 : 26);
 
         if (j.Cote.Length > 0)
@@ -273,14 +300,14 @@ public static class PanneauxEnJeu
                 using var formeHexa = FormesDesEcrans.Hexagone(hexagone);
                 using var or = new SolidBrush(vue.DrawingColor("rank", Color.FromArgb(255, 210, 60)));
                 g.FillPath(or, formeHexa);
-                using var policeLettre = Chiffres(hauteurLigne * 0.72f, secours);
-                using var nuit = new SolidBrush(Nuit);
+                using var policeLettre = vue.Font("title", hauteurLigne * 0.72f, FontStyle.Bold) ?? Chiffres(hauteurLigne * 0.72f, secours);
+                using var nuit = new SolidBrush(vue.DrawingColor("rankText", plat ? LisibleSur(or.Color) : Nuit));
                 var taille = Mesure(g, j.Lettre, policeLettre);
                 g.DrawString(j.Lettre, policeLettre, nuit, hexagone.X + (hexagone.Width - taille.Width) / 2f, hexagone.Y + (hexagone.Height - taille.Height) / 2f, Typo);
             }
 
-            using (var petite = Libelles(compact ? 13 : 17, secours))
-            using (var grande = Chiffres(compact ? 30 : 44, secours))
+            using (var petite = vue.Font("body", compact ? 13 : 17) ?? Libelles(compact ? 13 : 17, secours))
+            using (var grande = vue.Font("title", compact ? 30 : 44, FontStyle.Bold) ?? Chiffres(compact ? 30 : 44, secours))
             using (var blanc = new SolidBrush(texte))
             {
                 var x = hexagone.Right + 12;
@@ -297,7 +324,7 @@ public static class PanneauxEnJeu
             {
                 var piste = new RectangleF(marge, y, utile, 8);
                 using var gris = new SolidBrush(Color.FromArgb(31, 255, 255, 255));
-                using var plein = new SolidBrush(couleur);
+                using var plein = new SolidBrush(vue.DrawingColor("selection", couleur));
                 using var formePiste = FormesDesEcrans.Arrondi(piste, 4);
                 g.FillPath(gris, formePiste);
                 if (palier > 0.02)
@@ -319,8 +346,8 @@ public static class PanneauxEnJeu
                 var ligne = new RectangleF(marge, y + 4, utile, 30);
                 if (ligne.Bottom <= basUtile)
                 {
-                    DessinerUnBilan(g, "trophee", trophee, null, j.Victoires, new RectangleF(ligne.X, ligne.Y, ligne.Width / 2 - 6, ligne.Height), secours, false, texte, secondaire, flamme);
-                    DessinerUnBilan(g, "flamme", flamme, null, j.Serie, new RectangleF(ligne.X + ligne.Width / 2 + 6, ligne.Y, ligne.Width / 2 - 6, ligne.Height), secours, j.Serie >= 2, texte, secondaire, flamme);
+                    DessinerUnBilan(g, "trophee", trophee, null, j.Victoires, new RectangleF(ligne.X, ligne.Y, ligne.Width / 2 - 6, ligne.Height), secours, false, texte, secondaire, flamme, vue);
+                    DessinerUnBilan(g, "flamme", flamme, null, j.Serie, new RectangleF(ligne.X + ligne.Width / 2 + 6, ligne.Y, ligne.Width / 2 - 6, ligne.Height), secours, j.Serie >= 2, texte, secondaire, flamme, vue);
                 }
             }
             else
@@ -342,7 +369,7 @@ public static class PanneauxEnJeu
                         g.FillRectangle(filet, ligne.X, ligne.Y, ligne.Width, 1.5f);
                     }
 
-                    DessinerUnBilan(g, icone, couleurIcone, mot, valeur, new RectangleF(ligne.X, ligne.Y + 4, ligne.Width, ligne.Height - 4), secours, vive, texte, secondaire, flamme);
+                    DessinerUnBilan(g, icone, couleurIcone, mot, valeur, new RectangleF(ligne.X, ligne.Y + 4, ligne.Width, ligne.Height - 4), secours, vive, texte, secondaire, flamme, vue);
                     ligne.Y += ligne.Height + 4;
                 }
             }
@@ -350,7 +377,7 @@ public static class PanneauxEnJeu
 
         if (j.PingMs is { } ping && ping > 0)
         {
-            DessinerLePing(g, ping, secours, milieu, haut + hauteur - (compact ? 22 : 30), compact);
+            DessinerLePing(g, ping, secours, milieu, haut + hauteur - (compact ? 22 : 30), compact, vue);
         }
     }
 
@@ -360,13 +387,13 @@ public static class PanneauxEnJeu
     /// Une ligne de bilan : l'icone en pixels, le libelle (absent en compact) et la valeur. <paramref name="vive"/> : une
     /// serie qui compte, en couleur de flamme.
     /// </summary>
-    private static void DessinerUnBilan(Graphics g, string icone, Color couleurIcone, string? mot, int? valeur, RectangleF zone, Font secours, bool vive, Color texteNormal, Color secondaire, Color flamme)
+    private static void DessinerUnBilan(Graphics g, string icone, Color couleurIcone, string? mot, int? valeur, RectangleF zone, Font secours, bool vive, Color texteNormal, Color secondaire, Color flamme, NelfePlayViewStyle vue)
     {
         var cote = Math.Min(zone.Height, mot is null ? 24f : 30f);
         var boite = new RectangleF(zone.X, zone.Y + (zone.Height - cote) / 2f, cote * IconesPixel.Rapport(icone), cote);
         IconesPixel.Dessiner(g, icone, boite, icone == "flamme" && !vive ? Alpha(couleurIcone, 0.55) : couleurIcone);
         var texte = valeur is { } v ? v.ToString("#,0", Groupes) : "-";
-        using var police = Chiffres(mot is null ? 26 : 38, secours);
+        using var police = vue.Font("title", mot is null ? 26 : 38, FontStyle.Bold) ?? Chiffres(mot is null ? 26 : 38, secours);
         using var encre = new SolidBrush(vive ? flamme : texteNormal);
         var taille = Mesure(g, texte, police);
         if (mot is null)
@@ -377,7 +404,7 @@ public static class PanneauxEnJeu
 
         var droite = zone.Right - taille.Width;
         g.DrawString(texte, police, encre, droite, zone.Y + (zone.Height - taille.Height) / 2f, Typo);
-        using var petite = Libelles(16, secours);
+        using var petite = vue.Font("body", 16) ?? Libelles(16, secours);
         var libelle = mot.ToUpperInvariant();
         var place = droite - 10 - (boite.Right + 10);
         var espacement = LargeurEspacee(g, libelle, petite, 2.5f) <= place ? 2.5f : 0f;
@@ -385,22 +412,29 @@ public static class PanneauxEnJeu
     }
 
     /// <summary>Le portrait du personnage choisi dans la forme du type, agrandi sans lissage, avec son ombre.</summary>
-    private static void DessinerLePortrait(Graphics g, Bitmap portrait, FormeDuPortrait forme, RectangleF zone, Color couleur, bool miroir)
+    private static void DessinerLePortrait(Graphics g, Bitmap portrait, FormeDuPortrait forme, RectangleF zone, Color couleur, bool plat, bool miroir)
     {
-        using (var ombre = FormesDesEcrans.Portrait(forme, new RectangleF(zone.X + 5, zone.Y + 7, zone.Width, zone.Height), miroir))
+        GraphicsPath Cadre(RectangleF rect)
+        {
+            if (!plat) return FormesDesEcrans.Portrait(forme, rect, miroir);
+            var cadrePlat = new GraphicsPath();
+            cadrePlat.AddRectangle(rect);
+            return cadrePlat;
+        }
+        using (var ombre = Cadre(new RectangleF(zone.X + 5, zone.Y + 7, zone.Width, zone.Height)))
         using (var noir = new SolidBrush(Color.FromArgb(140, 0, 0, 0)))
         {
-            g.FillPath(noir, ombre);
+            if (!plat) g.FillPath(noir, ombre);
         }
 
-        using (var cadre = FormesDesEcrans.Portrait(forme, zone, miroir))
+        using (var cadre = Cadre(zone))
         using (var pinceau = new SolidBrush(couleur))
         {
             g.FillPath(pinceau, cadre);
         }
 
         var dedans = RectangleF.Inflate(zone, -5, -5);
-        using var chemin = FormesDesEcrans.Portrait(forme, dedans, miroir);
+        using var chemin = Cadre(dedans);
         using var clip = g.Clip;
         var interpolation = g.InterpolationMode;
         var decalage = g.PixelOffsetMode;
@@ -422,11 +456,11 @@ public static class PanneauxEnJeu
     /// <summary>Le nombre de barres pleines (sur quatre) d'une latence.</summary>
     public static int BarresDuPing(int ms) => ms < 40 ? 4 : ms < 80 ? 3 : ms < 150 ? 2 : 1;
 
-    private static void DessinerLePing(Graphics g, int ms, Font secours, float milieu, float bas, bool compact)
+    private static void DessinerLePing(Graphics g, int ms, Font secours, float milieu, float bas, bool compact, NelfePlayViewStyle vue)
     {
-        var couleur = CouleurDuPing(ms);
+        var couleur = vue.DrawingColor("ping", CouleurDuPing(ms));
         var barres = BarresDuPing(ms);
-        using var police = Libelles(compact ? 17 : 22, secours);
+        using var police = vue.Font("body", compact ? 17 : 22) ?? Libelles(compact ? 17 : 22, secours);
         var texte = ms.ToString(System.Globalization.CultureInfo.InvariantCulture) + " ms";
         var taille = Mesure(g, texte, police);
         var largeurBarres = 4 * 5 + 3 * 3;

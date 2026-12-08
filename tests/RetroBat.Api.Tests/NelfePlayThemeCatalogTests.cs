@@ -1,5 +1,6 @@
 using System.Drawing;
 using RetroBat.Api.Infrastructure;
+using RetroBat.Api.Leaderboard;
 using Xunit;
 
 namespace RetroBat.Api.Tests;
@@ -19,6 +20,36 @@ public sealed class NelfePlayThemeCatalogTests : IDisposable
         var path = Path.Combine(dir, "reacts.json");
         File.WriteAllText(path, json);
         return path;
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void Classic_and_native_read_each_setting_from_its_own_element(bool rooted, bool declaration)
+    {
+        const string elements = """
+            <bool name="Music" value="false"/><string value="Arcade" name="ThemeSet"/><string name="subset.helpsystem" value="cabinet"/><string name="ThemeColorSet" value="red"/><string name="subset.blurfx" value="on"/>
+            """;
+        var file = Path.Combine(_root, "es_settings.cfg");
+        File.WriteAllText(file, (declaration ? "<?xml version='1.0' encoding='utf-8'?>" : "") +
+            (rooted ? "<config>" + elements + "</config>" : elements));
+        WriteView("Arcade", """{"version":1,"colors":{"accent":"FF4400"}}""");
+
+        Assert.Equal(new EsThemeSettings("Arcade", "red", "cabinet", "on"), EsThemeSettings.Read(file));
+        Assert.Equal("Arcade", EsMenuStyle.LireThemeSet(file));
+        Assert.Equal("FF4400FF", new NelfePlayThemeCatalog(_root, file, new ManualClock()).Get("reacts").Color("accent", ""));
+    }
+
+    [Fact]
+    public void An_incomplete_settings_write_cannot_activate_a_partial_selection()
+    {
+        var file = Path.Combine(_root, "es_settings.cfg");
+        File.WriteAllText(file, "<config><string name='ThemeSet' value='Arcade'/><string");
+        WriteView("Arcade", """{"version":1,"colors":{"accent":"FF4400"}}""");
+        Assert.Equal("es-theme-carbon", EsMenuStyle.LireThemeSet(file));
+        Assert.Same(NelfePlayViewStyle.Empty, new NelfePlayThemeCatalog(_root, file, new ManualClock()).Get("reacts"));
     }
 
     [Fact]
@@ -41,6 +72,42 @@ public sealed class NelfePlayThemeCatalogTests : IDisposable
         File.Delete(customView);
         clock.Seconds++;
         Assert.Same(NelfePlayViewStyle.Empty, catalog.Get("reacts"));
+    }
+
+    [Fact]
+    public void NelfePlay_artwork_is_opt_in_and_the_theme_can_be_restored()
+    {
+        var file = WriteView("es-theme-carbon", """{"version":1,"colors":{"text":"FAFAFA"}}""");
+        var catalog = new NelfePlayThemeCatalog(_root, Path.Combine(_root, "settings"), new ManualClock());
+        var options = new NelfePlayOptions();
+        var theme = catalog.Get("reacts", options.UseNelfePlayArtwork);
+        Assert.Equal("FAFAFAFF", theme.Color("text", ""));
+        options.UseNelfePlayArtwork = true;
+        Assert.Same(NelfePlayViewStyle.Empty, catalog.Get("reacts", options.UseNelfePlayArtwork));
+        options.UseNelfePlayArtwork = false;
+        Assert.Same(theme, catalog.Get("reacts", options.UseNelfePlayArtwork));
+        Assert.True(File.Exists(file));
+    }
+
+    [Fact]
+    public void Asset_roles_resolve_existing_theme_files_and_ignore_unsupported_references()
+    {
+        var file = WriteView("Carbon", """
+            {"version":1, "fonts":{"title":"art/title.ttf","missing":"absent.otf","outside":"../outside.ttf"},
+             "images":{"frame":"art/frame.png","invalid":"art/title.ttf","external":"https://example.org/tool.png"}}
+            """);
+        var directory = Directory.GetParent(Path.GetDirectoryName(file)!)!.FullName;
+        var art = Directory.CreateDirectory(Path.Combine(directory, "art")).FullName;
+        File.WriteAllText(Path.Combine(art, "title.ttf"), "");
+        File.WriteAllText(Path.Combine(art, "frame.png"), "");
+        File.WriteAllText(Path.Combine(_root, "outside.ttf"), "");
+        var view = NelfePlayThemeViews.Load(directory, "reacts");
+        Assert.Equal(Path.Combine(art, "title.ttf"), view.AssetPath("fonts", "title"));
+        Assert.Equal(Path.Combine(art, "frame.png"), view.AssetPath("images", "frame"));
+        Assert.Null(view.AssetPath("fonts", "outside"));
+        Assert.Null(view.AssetPath("fonts", "missing"));
+        Assert.Null(view.AssetPath("images", "invalid"));
+        Assert.Null(view.AssetPath("images", "external"));
     }
 
     [Fact]

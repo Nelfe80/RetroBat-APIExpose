@@ -16,6 +16,7 @@ public sealed class EsPresentationSession
     private readonly string? _menuText;
     private readonly TimeSpan _lease;
     private readonly string _route;
+    private readonly bool _menuFonts;
     private long _lastRenewal = Stopwatch.GetTimestamp();
     private volatile bool _ended;
     private volatile bool _closing;
@@ -28,12 +29,13 @@ public sealed class EsPresentationSession
     public bool ConfirmedClosed => _confirmedClosed;
 
     internal EsPresentationSession(EsNativePresentationClient client, string surface, string id, ulong instance,
-        ulong gameMenu, EsNativePresentationClient.Cursor cursor, int lease)
+        ulong gameMenu, EsNativePresentationClient.Cursor cursor, int lease, bool menuFonts)
     {
         (_client, _surface, Id, Instance, _cursor) = (client, surface, id, instance, cursor);
         _instanceText = instance.ToString(CultureInfo.InvariantCulture);
         _menuText = gameMenu > 0 ? gameMenu.ToString(CultureInfo.InvariantCulture) : null;
         _lease = TimeSpan.FromSeconds(lease);
+        _menuFonts = menuFonts;
         _route = surface + "/" + id + "?instance=" + _instanceText;
     }
 
@@ -112,7 +114,8 @@ public sealed class EsPresentationSession
     }
 
     public Task<bool> PatchAsync(object patch, CancellationToken ct = default) =>
-        MutateAsync(HttpMethod.Patch, JsonSerializer.SerializeToElement(patch, EsNativePresentationClient.Json), false, ct);
+        MutateAsync(HttpMethod.Patch, EsNativePresentationClient.NegotiatedLayout(
+            JsonSerializer.SerializeToElement(patch, EsNativePresentationClient.Json), _menuFonts), false, ct);
 
     public Task<bool> CloseAsync(CancellationToken ct = default) => MutateAsync(HttpMethod.Delete, null, true, ct);
 

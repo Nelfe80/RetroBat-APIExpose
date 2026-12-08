@@ -9,6 +9,9 @@ namespace RetroBat.Api.Replay.Overlay;
 /// <summary>Applies the active ES theme to the layered reactions HUD above RetroArch.</summary>
 internal sealed class ReplayReactionView
 {
+    private readonly NelfePlayViewStyle _style;
+    private readonly bool _flat;
+    private readonly Color _accent, _selection, _selectionEnd, _idle, _plate, _text, _secondary;
     private readonly ThemeRegion? _legend;
     private readonly ThemeRegion? _charge;
     private readonly ThemeRegion? _reaction;
@@ -21,6 +24,15 @@ internal sealed class ReplayReactionView
 
     internal ReplayReactionView(NelfePlayViewStyle style)
     {
+        _style = style;
+        _flat = style.Flag("flat", false);
+        _accent = style.DrawingColor("accent", Color.Empty);
+        _selection = style.DrawingColor("selection", Color.DimGray);
+        _selectionEnd = style.DrawingColor("selectionEnd", Color.DimGray);
+        _idle = style.DrawingColor("idle", Color.Empty);
+        _plate = style.DrawingColor("plate", Color.Empty);
+        _text = style.DrawingColor("text", Color.Empty);
+        _secondary = style.DrawingColor("secondary", Color.Empty);
         _legend = style.Region("legend");
         _charge = style.Region("charge");
         _reaction = style.Region("reaction");
@@ -30,6 +42,13 @@ internal sealed class ReplayReactionView
         Track = style.DrawingColor("track", Color.FromArgb(90, 200, 214, 235));
         ChargeBackground = style.DrawingColor("chargeBackground", Color.FromArgb(150, 8, 16, 28));
     }
+
+    internal Font Typeface(string role, string fallback, float size, FontStyle weight) =>
+        _style.Font(role, size, weight) ?? new Font(fallback, size, weight, GraphicsUnit.Pixel);
+    internal Color Accent(Color fallback) => _accent.IsEmpty ? fallback : _accent;
+    internal Color Plate(Color fallback) => _plate.IsEmpty ? fallback : _plate;
+    internal Color Text(Color fallback) => _text.IsEmpty ? fallback : _text;
+    internal Color Secondary(Color fallback) => _secondary.IsEmpty ? fallback : _secondary;
 
     internal RectangleF ReactionBounds(RectangleF playArea, Size screen) => _reaction?.Map(playArea) ??
         new RectangleF(screen.Width * .15f, 0, screen.Width * .70f, screen.Height);
@@ -75,7 +94,7 @@ internal sealed class ReplayReactionView
         var rowAlpha = can ? 1f : 0.4f; // légende ESTOMPÉE quand on ne peut pas réagir
 
         const int icon = 44, gap = 20, padX = 20, padY = 8, statusW = 96;
-        using var btnF = new Font("Segoe UI", 15f, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var btnF = Typeface("title", "Segoe UI", 15f, FontStyle.Bold);
         using var gold = new SolidBrush(Color.FromArgb((int)(_legendText.A * rowAlpha), _legendText));
 
         float total = statusW; // pastille de statut à gauche
@@ -100,7 +119,15 @@ internal sealed class ReplayReactionView
         var natural = new RectangleF(x - padX, y - padY, total + padX * 2, rowH);
         using var placement = Place(g, _legend?.Map(playArea), natural);
         using (var bg = new SolidBrush(_legendBackground))
-            FillRounded(g, bg, natural.X, natural.Y, natural.Width, natural.Height, 16);
+        {
+            if (_flat)
+            {
+                g.FillRectangle(bg, natural);
+                using var accent = new LinearGradientBrush(natural, _selection, _selectionEnd, LinearGradientMode.Horizontal);
+                g.FillRectangle(accent, natural.X, natural.Y, natural.Width, 4);
+            }
+            else FillRounded(g, bg, natural.X, natural.Y, natural.Width, natural.Height, 16);
+        }
         var mid = y + rowH / 2f - padY;
 
         // pastille de statut : anneau de cooldown + compteur de budget restant.
@@ -130,7 +157,7 @@ internal sealed class ReplayReactionView
             {
                 var emoji = ReplayReactionText.Resolve(fam, 1, locale).Emoji;
                 var size = g.MeasureString(emoji, fallbackFont!);
-                using var ink = new SolidBrush(Color.FromArgb((int)(255 * rowAlpha), ReplayReactionText.ColorOf(fam)));
+                using var ink = new SolidBrush(Color.FromArgb((int)(255 * rowAlpha), Accent(ReplayReactionText.ColorOf(fam))));
                 g.DrawString(emoji, fallbackFont!, ink, x + (icon - size.Width) / 2f, mid - size.Height / 2f);
             }
             x += icon + gap;
@@ -142,7 +169,7 @@ internal sealed class ReplayReactionView
         ReplayReactionSprites? sprites, string locale, Font wordFont, Font? emojiFont)
     {
         var (emoji, word) = ReplayReactionText.Resolve(c.Family, c.Level, locale);
-        var color = ReplayReactionText.ColorOf(c.Family);
+        var color = Accent(ReplayReactionText.ColorOf(c.Family));
         float cx = playArea.Width / 2f;
         float cy = playArea.Bottom - 150f; // au-dessus de la barre d'info (sinon le texte
                                                       // clignote : 2 fenêtres topmost se disputent la zone)
@@ -151,7 +178,11 @@ internal sealed class ReplayReactionView
         using var placement = _charge is null ? default : PlaceCharge(g, playArea, cx, cy,
             g.MeasureString(word, wordFont).Width);
         using (var back = new SolidBrush(ChargeBackground))
-            g.FillEllipse(back, cx - R - 14, cy - R - 14, (R + 14) * 2, (R + 14) * 2);
+        {
+            var panel = new RectangleF(cx - R - 14, cy - R - 14, (R + 14) * 2, (R + 14) * 2);
+            if (_flat) g.FillRectangle(back, panel);
+            else g.FillEllipse(back, panel);
+        }
         using (var bp = new Pen(Track, 8f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             g.DrawArc(bp, cx - R, cy - R, R * 2, R * 2, 135, 270);
         using (var pp = new Pen(Color.FromArgb(235, color), 8f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
@@ -170,22 +201,25 @@ internal sealed class ReplayReactionView
             var measured = g.MeasureString(emoji, emojiFont);
             g.DrawString(emoji, emojiFont, brush, cx - measured.Width / 2, cy - 4 - measured.Height / 2);
         }
-        DrawWord(g, word, cx, cy + R + 22, wordFont, color, 1f);
+        DrawWord(g, word, cx, cy + R + 22, wordFont, Text(color), 1f);
         for (var i = 0; i < 3; i++)
         {
-            using var b = new SolidBrush(i < c.Level ? color : Color.FromArgb(120, 150, 165, 190));
+            using var b = new SolidBrush(i < c.Level ? color : Secondary(Color.FromArgb(120, 150, 165, 190)));
             g.FillEllipse(b, cx - 16 + i * 14, cy + R + 46, 8, 8);
         }
     }
 
-    internal static void DrawWord(Graphics g, string word, float cx, float cy, Font f, Color color, float alpha)
+    internal void DrawWord(Graphics g, string word, float cx, float cy, Font f, Color color, float alpha)
     {
         if (alpha <= 0.02f) return;
         var sz = g.MeasureString(word, f);
         var a = (int)(255 * Math.Clamp(alpha, 0f, 1f));
         var off = Math.Max(2f, f.Size * 0.03f); // ombre proportionnelle à la taille
-        using (var sh = new SolidBrush(Color.FromArgb((int)(a * 0.55f), 0, 0, 0)))
-            g.DrawString(word, f, sh, cx - sz.Width / 2f + off, cy - sz.Height / 2f + off);
+        if (!_flat)
+        {
+            using var shadow = new SolidBrush(Color.FromArgb((int)(a * 0.55f), 0, 0, 0));
+            g.DrawString(word, f, shadow, cx - sz.Width / 2f + off, cy - sz.Height / 2f + off);
+        }
         using var br = new SolidBrush(Color.FromArgb(a, color));
         g.DrawString(word, f, br, cx - sz.Width / 2f, cy - sz.Height / 2f);
     }
@@ -196,19 +230,25 @@ internal sealed class ReplayReactionView
         var empty = av.Budget <= 0;
         var color = empty ? Color.FromArgb(235, 90, 90) : av.CanReact ? Color.FromArgb(90, 220, 120) : Color.FromArgb(240, 190, 70);
 
+        color = av.CanReact ? Accent(color) : _idle.IsEmpty ? color : _idle;
         using (var ring = new Pen(Track, 4f)) g.DrawEllipse(ring, cx - r, cy - r, r * 2, r * 2);
         // remplissage cooldown (ou plein si prêt)
         using (var arc = new Pen(color, 4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             g.DrawArc(arc, cx - r, cy - r, r * 2, r * 2, -90, (float)(360 * (empty ? 1 : av.CooldownProgress)));
 
         // compteur de budget — chiffre GROS avec CONTOUR (effet typo), centré, déborde l'anneau.
-        using var fam = new FontFamily("Segoe UI");
+        using var numeral = Typeface("title", "Segoe UI", 38f, FontStyle.Bold);
+        var fam = numeral.FontFamily;
         using var path = new GraphicsPath();
         path.AddString(av.Budget.ToString(), fam, (int)FontStyle.Bold, 38f, PointF.Empty, StringFormat.GenericTypographic);
         var bnd = path.GetBounds();
         using (var mat = new Matrix()) { mat.Translate(cx - bnd.X - bnd.Width / 2f, cy - bnd.Y - bnd.Height / 2f); path.Transform(mat); }
-        using (var outline = new Pen(Color.FromArgb(235, 6, 12, 22), 5f) { LineJoin = LineJoin.Round }) g.DrawPath(outline, path);
-        using (var fill = new SolidBrush(color)) g.FillPath(fill, path);
+        if (!_flat)
+        {
+            using var outline = new Pen(Color.FromArgb(235, 6, 12, 22), 5f) { LineJoin = LineJoin.Round };
+            g.DrawPath(outline, path);
+        }
+        using (var fill = new SolidBrush(Text(color))) g.FillPath(fill, path);
     }
 
     internal static void FillRounded(Graphics g, Brush b, float x, float y, float w, float h, float r)

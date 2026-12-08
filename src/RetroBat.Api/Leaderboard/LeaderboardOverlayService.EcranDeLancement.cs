@@ -236,6 +236,12 @@ public sealed partial class LeaderboardOverlayService
 
         private void DessinerLEcranDeLancement(Graphics g, EcranDeLancement l, Font secours)
         {
+            var appearance = _service._apercuSceneStyle ?? NelfePlayThemeViews.Get("launch");
+            if (appearance.Flag("menu", false))
+            {
+                DessinerLaSceneDeMenu(g, appearance, l, secours);
+                return;
+            }
             var t = TempsDuLancement(l);
             var style = StylesDesEcrans.Pour(l.Type);
             PreparerLeFondDuLancement(l, style);
@@ -248,7 +254,6 @@ public sealed partial class LeaderboardOverlayService
                 g.Clear(Nuit);
             }
 
-            var appearance = _service._apercuSceneStyle ?? NelfePlayThemeViews.Get("launch");
             _accent = appearance.DrawingColor("accent", _accentDuLancement);
             var etat = g.Save();
             var k = AppliquerLaVueDeScene(g, appearance);

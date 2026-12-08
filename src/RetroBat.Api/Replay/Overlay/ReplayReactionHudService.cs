@@ -205,6 +205,7 @@ public sealed class ReplayReactionHudService : BackgroundService
         private Bitmap? _buffer;          // GDI+ dessine dedans (mémoire partagée avec le DIB)
         private IntPtr _memDc, _dib, _oldSel;
         private Rectangle _region;
+        private NelfePlayViewStyle _skin = NelfePlayViewStyle.Empty;
         private ReplayReactionView _view = new(NelfePlayViewStyle.Empty);
         private RectangleF PlayArea => new(0, 0, _region.Width, Math.Max(1, _region.Height - BarHeight));
         private readonly Func<bool> _enDirect;
@@ -347,7 +348,14 @@ public sealed class ReplayReactionHudService : BackgroundService
                 if (!EnsureRegion()) return;
                 if (!Visible)
                 {
-                    _view = new ReplayReactionView(NelfePlayThemeViews.Get("reacts"));
+                    var skin = NelfePlayThemeViews.Get("reacts");
+                    if (!ReferenceEquals(_skin, skin))
+                    {
+                        _skin = skin;
+                        _view = new ReplayReactionView(skin);
+                        foreach (var f in _wordFonts.Values) f.Dispose();
+                        _wordFonts.Clear();
+                    }
                     Show();
                 }
 
@@ -460,9 +468,9 @@ public sealed class ReplayReactionHudService : BackgroundService
             var a = (int)(255 * Math.Clamp(alpha, 0f, 1f));
 
             var (_, word) = ReplayReactionText.Resolve(m.Family, m.Level, _locale());
-            var color = ReplayReactionText.ColorOf(m.Family);
-            using var nameF = new Font("Segoe UI", 15f, FontStyle.Bold, GraphicsUnit.Pixel);
-            using var wordF = new Font("Segoe UI Semibold", 14f, FontStyle.Regular, GraphicsUnit.Pixel);
+            var color = _view.Accent(ReplayReactionText.ColorOf(m.Family));
+            using var nameF = _view.Typeface("title", "Segoe UI", 15f, FontStyle.Bold);
+            using var wordF = _view.Typeface("body", "Segoe UI Semibold", 14f, FontStyle.Regular);
 
             const int icon = 34, padX = 14, padY = 9, gap = 12;
             var nameW = g.MeasureString(m.Name, nameF).Width;
@@ -476,20 +484,20 @@ public sealed class ReplayReactionHudService : BackgroundService
             var bx = Math.Clamp(cx - bw / 2f, 8f, _region.Width - bw - 8f);
             var by = _region.Height - BarHeight - bh - 12f;
 
-            using (var bg = new SolidBrush(Color.FromArgb((int)(a * 0.92f), 12, 20, 34)))
+            using (var bg = new SolidBrush(Color.FromArgb((int)(a * 0.92f), _view.Plate(Color.FromArgb(12, 20, 34)))))
                 FillRounded(g, bg, bx, by, bw, bh, 12);
             using (var accent = new SolidBrush(Color.FromArgb(a, color)))
                 FillRounded(g, accent, bx, by, 5, bh, 2); // liseré couleur de famille
             // petite pointe vers le curseur
             var tipX = Math.Clamp(cx, bx + 16, bx + bw - 16);
-            using (var tail = new SolidBrush(Color.FromArgb((int)(a * 0.92f), 12, 20, 34)))
+            using (var tail = new SolidBrush(Color.FromArgb((int)(a * 0.92f), _view.Plate(Color.FromArgb(12, 20, 34)))))
                 g.FillPolygon(tail, new[] { new PointF(tipX - 9, by + bh - 1), new PointF(tipX + 9, by + bh - 1), new PointF(tipX, by + bh + 10) });
 
             _sprites.Draw(g, m.Family, DesignBase + Math.Clamp(m.Level - 1, 0, 2), bx + padX + icon / 2f, by + bh / 2f, icon, alpha);
             var tx = bx + padX + icon + gap;
             using (var nb = new SolidBrush(Color.FromArgb(a, color)))
                 g.DrawString(m.Name, nameF, nb, tx, by + padY);
-            using (var wb = new SolidBrush(Color.FromArgb(a, 220, 230, 245)))
+            using (var wb = new SolidBrush(Color.FromArgb(a, _view.Text(Color.FromArgb(220, 230, 245)))))
                 g.DrawString(word, wordF, wb, tx, by + padY + 22);
         }
 
@@ -661,8 +669,8 @@ public sealed class ReplayReactionHudService : BackgroundService
             // L'etiquette : les couronnes (une par premiere place, trois au plus), le nom, le rang.
             var alpha = Math.Clamp((e.Montee - 0.35f) / 0.65f, 0f, 1f);
             var a = (int) (255 * alpha);
-            using var nomF = new Font("Segoe UI", 16f, FontStyle.Bold, GraphicsUnit.Pixel);
-            using var rangF = new Font("Segoe UI Semibold", 13f, FontStyle.Regular, GraphicsUnit.Pixel);
+            using var nomF = _view.Typeface("title", "Segoe UI", 16f, FontStyle.Bold);
+            using var rangF = _view.Typeface("body", "Segoe UI Semibold", 13f, FontStyle.Regular);
             using var couronneF = new Font("Segoe UI Symbol", 15f, FontStyle.Regular, GraphicsUnit.Pixel);
             var couronnes = e.Cameo.Premieres <= 0 ? "" : string.Concat(Enumerable.Repeat("\u265B", Math.Min(3, e.Cameo.Premieres)))
                 + (e.Cameo.Premieres > 3 ? "+" + (e.Cameo.Premieres - 3) : "");
@@ -676,23 +684,23 @@ public sealed class ReplayReactionHudService : BackgroundService
             var ex = x + taille + 8f;
             if (ex + largeur > _region.Width - 6f) ex = x - 8f - largeur;
             var ey = sol - taille * e.Montee - 2f;
-            using (var plaque = new SolidBrush(Color.FromArgb((int) (a * 0.88f), 11, 16, 32)))
+            using (var plaque = new SolidBrush(Color.FromArgb((int) (a * 0.88f), _view.Plate(Color.FromArgb(11, 16, 32)))))
                 FillRounded(g, plaque, ex, ey, largeur, hauteur, 8f);
-            using (var liseret = new SolidBrush(Color.FromArgb(a, 255, 200, 60)))
+            using (var liseret = new SolidBrush(Color.FromArgb(a, _view.Accent(Color.FromArgb(255, 200, 60)))))
                 FillRounded(g, liseret, ex, ey, 4f, hauteur, 2f);
             var tx = ex + 12f;
             if (couronnes.Length > 0)
             {
-                using var or = new SolidBrush(Color.FromArgb(a, 255, 200, 60));
+                using var or = new SolidBrush(Color.FromArgb(a, _view.Accent(Color.FromArgb(255, 200, 60))));
                 g.DrawString(couronnes, couronneF, or, tx, ey + 6f);
                 tx += wCouronnes;
             }
-            using (var encre = new SolidBrush(Color.FromArgb(a, 245, 247, 251)))
+            using (var encre = new SolidBrush(Color.FromArgb(a, _view.Text(Color.FromArgb(245, 247, 251)))))
                 g.DrawString(e.Cameo.Nom, nomF, encre, tx, ey + 5f);
             tx += wNom + 8f;
             if (rang.Length > 0)
             {
-                using var gris = new SolidBrush(Color.FromArgb(a, 170, 180, 200));
+                using var gris = new SolidBrush(Color.FromArgb(a, _view.Secondary(Color.FromArgb(170, 180, 200))));
                 g.DrawString(rang, rangF, gris, tx, ey + 8f);
             }
 
@@ -706,7 +714,7 @@ public sealed class ReplayReactionHudService : BackgroundService
                     var pop = e.Vol < 0f ? 1f : Math.Clamp(e.Vol * ReplayCameoModel.VolMs / 150f, 0f, 1f);
                     var echelle = 0.6f + 0.4f * pop;
                     var ab = (int) (255 * alpha * pop);
-                    using var motF = new Font("Segoe UI", 17f * echelle, FontStyle.Bold, GraphicsUnit.Pixel);
+                    using var motF = _view.Typeface("title", "Segoe UI", 17f * echelle, FontStyle.Bold);
                     var mesure = g.MeasureString(mot, motF);
                     var bw = mesure.Width + 22f * echelle;
                     var bh = mesure.Height + 12f * echelle;
@@ -714,16 +722,16 @@ public sealed class ReplayReactionHudService : BackgroundService
                     var bx = aDroite ? x - bw - 6f : x + taille + 6f;
                     bx = Math.Clamp(bx, 6f, _region.Width - bw - 6f);
                     var by = haut - bh - 4f;
-                    using (var fond = new SolidBrush(Color.FromArgb(ab, 250, 250, 255)))
+                    using (var fond = new SolidBrush(Color.FromArgb(ab, _view.Plate(Color.FromArgb(250, 250, 255)))))
                         FillRounded(g, fond, bx, by, bw, bh, 10f);
-                    var couleur = ReplayReactionText.ColorOf(e.Cameo.Reaction);
+                    var couleur = _view.Accent(ReplayReactionText.ColorOf(e.Cameo.Reaction));
                     using (var bord = new Pen(Color.FromArgb(ab, couleur), 2f))
                         g.DrawPath(bord, CheminArrondi(bx, by, bw, bh, 10f));
                     // La queue, vers la tete.
                     var qx = aDroite ? bx + bw - 10f : bx + 10f;
-                    using (var queue = new SolidBrush(Color.FromArgb(ab, 250, 250, 255)))
+                    using (var queue = new SolidBrush(Color.FromArgb(ab, _view.Plate(Color.FromArgb(250, 250, 255)))))
                         g.FillPolygon(queue, new[] { new PointF(qx - 7f, by + bh - 1f), new PointF(qx + 7f, by + bh - 1f), new PointF(aDroite ? qx + 10f : qx - 10f, by + bh + 9f) });
-                    using (var encre = new SolidBrush(Color.FromArgb(ab, 18, 22, 40)))
+                    using (var encre = new SolidBrush(Color.FromArgb(ab, _view.Text(Color.FromArgb(18, 22, 40)))))
                         g.DrawString(mot, motF, encre, bx + 11f * echelle, by + 6f * echelle);
                 }
             }
@@ -828,9 +836,9 @@ public sealed class ReplayReactionHudService : BackgroundService
             // claire ne se lit pas.
             if (f.Etiquettes.Count > 0)
             {
-                using var police = new Font("Segoe UI", 12f * k, FontStyle.Bold, GraphicsUnit.Pixel);
-                using var encre = new SolidBrush(Color.FromArgb(235, 232, 236, 246));
-                using var plaque = new SolidBrush(Color.FromArgb(200, 11, 16, 32));
+                using var police = _view.Typeface("title", "Segoe UI", 12f * k, FontStyle.Bold);
+                using var encre = new SolidBrush(Color.FromArgb(235, _view.Text(Color.FromArgb(232, 236, 246))));
+                using var plaque = new SolidBrush(Color.FromArgb(200, _view.Plate(Color.FromArgb(11, 16, 32))));
                 foreach (var e in f.Etiquettes)
                 {
                     var s = f.Scene.FirstOrDefault(x => x.Acteur == e.Acteur);
@@ -1098,7 +1106,7 @@ public sealed class ReplayReactionHudService : BackgroundService
             var alpha = Math.Clamp(1.12f - e * 1.12f, 0f, 1f);
 
             if (_sprites is { Ok: true }) _sprites.Draw(g, p.Family, p.Col, x, y, size, alpha);
-            else DrawEmoji(g, p.Emoji, x, y, size * 0.7f, p.Color, alpha); // fallback glyphe
+            else DrawEmoji(g, p.Emoji, x, y, size * 0.7f, _view.Accent(p.Color), alpha); // fallback glyphe
         }
 
         // ── mot central qui pulse ──
@@ -1118,7 +1126,7 @@ public sealed class ReplayReactionHudService : BackgroundService
             var size = measured.Width > 1f ? 48f * target.Width / measured.Width : 48f;
             if (_view.HasReactionRegion && measured.Height > 1)
                 size = Math.Min(size, 48f * target.Height / measured.Height);
-            DrawWord(g, word, cx, cy, WordFont(size * scale), l.Color, Math.Clamp(alpha, 0f, 1f));
+            _view.DrawWord(g, word, cx, cy, WordFont(size * scale), _view.Text(l.Color), Math.Clamp(alpha, 0f, 1f));
         }
 
         // ── primitives (polices en cache pour la perf) ──
@@ -1132,7 +1140,7 @@ public sealed class ReplayReactionHudService : BackgroundService
         private Font WordFont(float size)
         {
             var key = Math.Clamp((int)Math.Round(size / 4f) * 4, 10, 760);
-            if (!_wordFonts.TryGetValue(key, out var f)) { f = new Font("Segoe UI Semibold", key, FontStyle.Bold, GraphicsUnit.Pixel); _wordFonts[key] = f; }
+            if (!_wordFonts.TryGetValue(key, out var f)) { f = _view.Typeface("title", "Segoe UI Semibold", key, FontStyle.Bold); _wordFonts[key] = f; }
             return f;
         }
 

@@ -15,11 +15,14 @@
     }
   },
   "colors": {
-    "background": "222426F2",
-    "text": "F1F1F1"
+    "background": "242424",
+    "text": "969696"
   },
   "numbers": {
-    "fontSize": 0.029,
+    "fontSize": 0.026,
     "fadeMs": 180
+  },
+  "fonts": {
+    "body": "art/fonts/Cabin-Regular.ttf"
   }
 }

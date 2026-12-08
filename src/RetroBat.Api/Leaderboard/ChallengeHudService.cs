@@ -351,6 +351,7 @@ public sealed class ChallengeHudService : IHostedService, IDisposable
     private sealed class Cartouche : Form
     {
         private readonly ChallengeHudService _service;
+        private readonly OverlayThemeArt _art = new();
         private readonly PrivateFontCollection _polices = new();
         private readonly Dictionary<string, FontFamily> _familles = new(StringComparer.OrdinalIgnoreCase);
         private readonly System.Windows.Forms.Timer _gardien;
@@ -406,6 +407,7 @@ public sealed class ChallengeHudService : IHostedService, IDisposable
             _hauteurEcran = ecran.Height;
             // Discret : il accompagne la partie, il ne la couvre pas.
             _view = NelfePlayThemeViews.Get("challenge-hud");
+            _art.Select(_view);
             Bounds = HudBounds(ecran, _view);
             // Coins arrondis par une REGION : decoupe statique, aucune transparence a composer.
             using var chemin = Arrondi(new RectangleF(0, 0, Width, Height), Height * 0.14f);
@@ -440,6 +442,7 @@ public sealed class ChallengeHudService : IHostedService, IDisposable
             {
                 g.FillRectangle(fond, 0, 0, Width, Height);
             }
+            _art.DrawFrame(g, ClientRectangle, _view.DrawingColor("background", Couleur(s.BackgroundColor)));
             using (var lisere = new Pen(_view.DrawingColor("border", Color.FromArgb(255, 60, 60, 60)), 1f))
             using (var chemin = Arrondi(new RectangleF(1, 1, Width - 3, Height - 3), Height * 0.14f))
             {
@@ -449,9 +452,9 @@ public sealed class ChallengeHudService : IHostedService, IDisposable
             var marge = Height * 0.12f;
             var petite = Math.Max(9f, _hauteurEcran * 0.012f);
             var grande = Math.Max(12f, _hauteurEcran * 0.022f);
-            using var policePetite = Police(s.TextFontPath, petite, FontStyle.Regular);
-            using var policeNom = Police(s.TitleFontPath, grande * 0.72f, FontStyle.Bold);
-            using var policeScore = Police(s.GroupFontPath.Length > 0 ? s.GroupFontPath : s.TitleFontPath, grande, FontStyle.Bold);
+            using var policePetite = _view.Font("body", petite) ?? Police(s.TextFontPath, petite, FontStyle.Regular);
+            using var policeNom = _view.Font("title", grande * 0.72f, FontStyle.Bold) ?? Police(s.TitleFontPath, grande * 0.72f, FontStyle.Bold);
+            using var policeScore = _view.Font("title", grande, FontStyle.Bold) ?? Police(s.GroupFontPath.Length > 0 ? s.GroupFontPath : s.TitleFontPath, grande, FontStyle.Bold);
             using var gauche = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
             using var droite = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
@@ -555,6 +558,7 @@ public sealed class ChallengeHudService : IHostedService, IDisposable
         {
             if (disposing)
             {
+                _art.Dispose();
                 _gardien.Dispose();
                 _polices.Dispose();
             }

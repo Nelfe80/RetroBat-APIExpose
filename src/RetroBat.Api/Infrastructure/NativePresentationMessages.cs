@@ -60,13 +60,15 @@ public sealed class NativePresentationMessages(
         style ??= NelfePlayThemeViews.Get("notification");
         var box = style.Region("background") ?? new ThemeRegion(.53, .045, .44, .17);
         var label = style.Region("message") ?? new ThemeRegion(.548, .053, .406, .153);
+        var message = JsonSerializer.SerializeToNode(new { id = "message", type = "text", x = label.X, y = label.Y, w = label.W, h = label.H, text,
+            fontSize = style.Number("fontSize", .028, .01, .25), color = style.Color("text", "FFFFFFFF") })!.AsObject();
+        if (style.AssetPath("fonts", "body") is not null) message["fontRole"] = "body";
         return new
         {
             id, leaseSeconds = 8, layout = new { fadeMs = (int)style.Number("fadeMs", 150, 0, 1000), elements = new object[]
             {
                 new { id = "background", type = "rect", x = box.X, y = box.Y, w = box.W, h = box.H, color = style.Color("background", "142333F2") },
-                new { id = "message", type = "text", x = label.X, y = label.Y, w = label.W, h = label.H, text,
-                    fontSize = style.Number("fontSize", .028, .01, .25), color = style.Color("text", "FFFFFFFF") }
+                message
             } }
         };
     }

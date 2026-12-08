@@ -669,6 +669,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
                 ReferenceEquals(cached.Appearance, appearance)) return cached.Result;
             var result = _style with
             {
+                UseMenuPresentation = appearance.Flag("menu", false),
                 TitleColor = appearance.Color("title", _style.TitleColor),
                 GroupColor = appearance.Color("accent", _style.GroupColor),
                 TextColor = appearance.Color("text", _style.TextColor)
@@ -1259,7 +1260,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
                 // La marque World Scoring tient le titre a elle seule : c'est la plateforme qui
                 // parle ici, a cote du jeu qu'ES presente. Le mot « Classement » ne revient
                 // qu'en repli, si le logo n'est pas installe sur cette borne.
-                var marque = LogoDeLaMarque(hauteurTitre);
+                var marque = s.UseMenuPresentation ? null : LogoDeLaMarque(hauteurTitre);
                 if (marque is not null)
                 {
                     // Un peu plus haut que le centre de la bande : agrandi, le logo descendait
@@ -1272,7 +1273,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
                 {
                     var titre = c.Titre.ToUpperInvariant();
                     var largeurTitre = g.MeasureString(titre, policeTitre, PointF.Empty, StringFormat.GenericTypographic).Width;
-                    var logo = _service._glyphes?.Glyphe("nelfeplay", (int) (tailleTitre * 1.15f));
+                    var logo = s.UseMenuPresentation ? null : _service._glyphes?.Glyphe("nelfeplay", (int) (tailleTitre * 1.15f));
                     var largeurLogo = logo is null ? 0 : logo.Width + tailleTitre * 0.45f;
                     var x = (Width - largeurTitre - largeurLogo) / 2f;
                     if (logo is not null)
@@ -1323,7 +1324,13 @@ public sealed partial class LeaderboardOverlayService : IDisposable
         /// </summary>
         private void DessinerLeCadre(Graphics g)
         {
-            var (r, v, b, _) = EsMenuStyle.Couleur(_service.Style().BackgroundColor);
+            var style = _service.Style();
+            if (style.UseMenuPresentation)
+            {
+                g.Clear(Color.FromArgb(255, Teinte(style.BackgroundColor)));
+                return;
+            }
+            var (r, v, b, _) = EsMenuStyle.Couleur(style.BackgroundColor);
             Color Teintee(double facteur) => Color.FromArgb(255,
                 Math.Clamp((int) (r * facteur), 0, 255), Math.Clamp((int) (v * facteur), 0, 255), Math.Clamp((int) (b * facteur), 0, 255));
 

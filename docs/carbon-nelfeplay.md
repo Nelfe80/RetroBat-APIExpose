@@ -2,6 +2,14 @@
 
 Sur RetroBat 8.4.1, les fichiers de cette extension se trouvent dans `emulationstation/.emulationstation/themes/es-theme-carbon/nelfeplay/`. Les mettre dans le dossier du **thème actif** avec le binaire APIExpose correspondant. Le kit Windows suit cette arborescence. Il ajoute les compositions à l’installation Carbon existante. Garder le `theme.xml` de Carbon et ses ressources. Un autre thème peut reprendre seulement les fichiers dont il veut personnaliser le rendu.
 
+## Choisir l’habillage
+
+Par défaut, APIExpose lit les vues du thème actif. Avec Carbon, les titres et les noms de joueurs utilisent Cabin Bold, les légendes utilisent Cabin Regular. Le menu de Carbon fournit le fond gris charbon, les tons de texte et le dégradé de sélection. Le réglage de palette dans ES fournit les accents : changer de palette dans Carbon change aussi les vues NelfePlay. Le cadre, les icônes et les polices référencés par les vues se trouvent déjà dans Carbon.
+
+Pour activer la présentation d’origine des modules, régler `ApiExpose.NelfePlay.UseNelfePlayArtwork` à `true` dans `plugins/APIExpose/appsettings.json`. Modifier la valeur dans le bloc existant en conservant les autres réglages. À `false`, les vues suivent à nouveau le thème sélectionné dans ES. Rouvrir le panneau ; pour un décor de jeu, lancer une nouvelle partie. Ce réglage porte sur la présentation. Les actions, les invitations, le classement et la négociation des capacités ES restent gérés par leurs services.
+
+Les ressources de référence sont celles d’[es-theme-carbon pour RetroBat](https://github.com/RetroBat-Official/es-theme-carbon/blob/d9629d1a2aa9970c1c9b6089f10724d756b25ca9/views/menu.xml). Le kit installe les vues complémentaires. Les ressources artistiques de Carbon sont fournies par l’installation du thème.
+
 ## Pendant une partie
 
 | Fichier JSON | Éléments personnalisables |
@@ -17,6 +25,8 @@ Sur RetroBat 8.4.1, les fichiers de cette extension se trouvent dans `emulations
 
 Les deux vues latérales sont dessinées par APIExpose dans le PNG du décor RetroBat au départ de la partie. RetroArch affiche ce décor. Les régions `leftPlayer` et `rightPlayer` décrivent la zone de la fiche **dans sa propre place**. Les places 1 et 3 occupent la bande gauche, 2 et 4 la droite, selon les places occupées. Le centre vidéo garde sa transparence. Le fichier `.info` continue à décrire les marges calculées pour le jeu et l’écran réels. Une ROM sans place pour ces bandes, un profil multi-écran ou un recadrage spécifique garde son parcours habituel. Le fichier de thème ne change ni le format du jeu ni les ports de manette.
 
+Une pause interdite, une tentative de speedrun annulée ou un temps hors classement utilisent `ingame-warning` lorsque l’API dessine le bandeau. Le départ et la réussite du défi utilisent le bandeau ordinaire de `live-contest`. Le départ de l’hôte qui ferme la partie en ligne, un replay dont la fidélité est incertaine et un message de plateforme de niveau `critical` admis pendant un temps mort utilisent également `ingame-warning`.
+
 Les avertissements et les annonces conservent les règles du module qui les affiche, y compris leur durée, les conditions d’apparition et la gestion du focus. Le PlayerDeck conserve ses propres vues. Les fichiers de décor de partie concernent l’image jouée sur la borne ; le film exporté et ses incrustations ont leur propre composition.
 
 ## Dans le frontend et au changement de partie
@@ -27,7 +37,7 @@ Les fichiers `launch` et `results` définissent les régions du cadre, de l’en
 
 ## Modifier une vue
 
-Chaque fichier déclare `"version": 1`. Les rôles acceptés pour un écran figurent dans son fichier Carbon livré. Une valeur omise utilise le réglage du composant. Les couleurs acceptent `RRGGBB` et `RRGGBBAA`, avec l’alpha en dernier. Les couleurs déclarées dans les variables de Carbon, par exemple `${baseColor}`, suivent le choix global `ThemeColorSet` ou sa première palette par défaut. Les repères de place et les états de jeu gardent leur signification.
+Chaque fichier déclare `"version": 1`. Les rôles acceptés pour un écran figurent dans son fichier Carbon livré. Une valeur omise utilise le réglage du composant. Les couleurs acceptent `RRGGBB` et `RRGGBBAA`, avec l’alpha en dernier. Les couleurs déclarées dans les variables de Carbon, par exemple `${baseColor}`, suivent le choix global `ThemeColorSet` ou sa première palette par défaut. Les clés `fonts` et `images` contiennent des chemins relatifs au dossier du thème, par exemple `art/fonts/Cabin-Bold.ttf` ou `art/frame.png`. Les repères P1 à P4 et les libellés d’état restent visibles quand la palette change.
 
 Exemple de `versus-ingame.json` pour élargir les marges internes de chaque carte et éclaircir son texte secondaire :
 

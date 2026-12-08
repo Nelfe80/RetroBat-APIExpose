@@ -28,6 +28,7 @@ jobs:
         theme: [bindings, carbon]
     env:
       VIEW_THEME: ${{ matrix.theme }}
+      LAUNCHER_RUN: ${{ inputs.launcher_run || '48005364988' }}
       GH_TOKEN: ${{ github.token }}
       ES_RUN: ${{ inputs.es_run || '48004599222' }}
     steps:

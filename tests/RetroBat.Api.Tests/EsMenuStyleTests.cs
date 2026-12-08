@@ -1,4 +1,5 @@
 using RetroBat.Api.Leaderboard;
+using RetroBat.Api.Infrastructure;
 using Xunit;
 
 namespace RetroBat.Api.Tests;
@@ -43,6 +44,35 @@ public class EsMenuStyleTests : IDisposable
         Assert.Equal("", style.Icon("dpad_left"));      // pas de glyphe : il s'en passera
         Assert.Equal(0.026, style.TextFontSize);        // les fractions d'ecran de ThemeData::ThemeMenu
         Assert.Equal("242424", style.BackgroundColor);
+    }
+
+    [Fact]
+    public void Le_selecteur_et_les_groupes_suivent_la_palette_active_du_menu()
+    {
+        var theme = Path.Combine(_racine, ".emulationstation", "themes", "Carbon");
+        Directory.CreateDirectory(Path.Combine(theme, "views"));
+        Directory.CreateDirectory(Path.Combine(theme, "subsets"));
+        File.WriteAllText(Path.Combine(theme, "theme.xml"), """
+            <theme><subset name="colorset"><include name="blue">blue.xml</include><include name="red">red.xml</include></subset></theme>
+            """);
+        File.WriteAllText(Path.Combine(theme, "blue.xml"), "<theme><variables><baseColor>3675CA</baseColor><groupColor>5178C3</groupColor></variables></theme>");
+        File.WriteAllText(Path.Combine(theme, "red.xml"), "<theme><variables><baseColor>8B0000</baseColor><groupColor>BD4747</groupColor></variables></theme>");
+        File.WriteAllText(Path.Combine(theme, "views", "menu.xml"), """
+            <theme><view name="menu"><menuBackground name="menubg"><color>242424</color></menuBackground>
+            <menuText name="menutext"><selectorColor>${baseColor}</selectorColor></menuText>
+            <menuGroup name="menugroup"><color>${groupColor}</color></menuGroup></view></theme>
+            """);
+        File.WriteAllText(Path.Combine(theme, "subsets", "blurfx.xml"), """
+            <theme><view name="menu"><menuBackground name="menubg"><color>242424D0</color></menuBackground></view></theme>
+            """);
+
+        var blue = EsMenuStyle.Lire(_racine, "Carbon", new EsThemeSettings(Blur: "no"), null);
+        Assert.Equal("3675CA", blue.SelectorColor);
+        Assert.Equal("242424", blue.BackgroundColor);
+        var red = EsMenuStyle.Lire(_racine, "Carbon", new EsThemeSettings(Palette: "red", Blur: "yes"), null);
+        Assert.Equal("8B0000", red.SelectorColor);
+        Assert.Equal("BD4747", red.GroupColor);
+        Assert.Equal("242424D0", red.BackgroundColor);
     }
 
     [Fact]

@@ -11,6 +11,9 @@ namespace RetroBat.Api.Infrastructure;
 /// </summary>
 public sealed class NelfePlayOptions
 {
+    /// <summary>Use the module's own artwork instead of the optional views in the current ES theme.</summary>
+    public bool UseNelfePlayArtwork { get; set; }
+
     /// <summary>
     /// Les surfaces NelfePlay de cette borne. A false, la collection « World Scoring » n'est
     /// plus synchronisee ni affichee. Les consentements de releve ci-dessous restent

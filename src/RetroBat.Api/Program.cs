@@ -870,6 +870,7 @@ if (selfTestRequested)
 builder.Services.ProtegerLesServicesHeberges();
 
 var app = builder.Build();
+NelfePlayThemeViews.Configure(app.Services.GetRequiredService<IOptionsMonitor<ApiExposeOptions>>());
 // Lot 2b : les lancements directs (defi avec Deck, speedrun, commands/launch) passent par le meme hebergement automatique.
 RetroBat.Api.Infrastructure.LancementDirect.Hebergement = app.Services.GetRequiredService<RetroBat.Api.Netplay.HebergementAutomatiqueService>();
 RetroBat.Api.Infrastructure.OverlayUiGuard.Journal(

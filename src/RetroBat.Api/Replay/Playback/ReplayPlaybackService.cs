@@ -478,7 +478,7 @@ public sealed class ReplayPlaybackService
         // regarde un ecran gris en se demandant ce qui se passe.
         if (resolution.Runtime.Avertissement is { Length: > 0 } avertissement)
         {
-            _bandeau?.ShowTop("REPLAY", Texte("replay_uncertain"), avertissement, 8000);
+            _bandeau?.ShowTop("REPLAY", Texte("replay_uncertain"), avertissement, 8000, alerte: true);
         }
         var resolved = resolution.Runtime;
         var coreDll = resolved.CoreDll;

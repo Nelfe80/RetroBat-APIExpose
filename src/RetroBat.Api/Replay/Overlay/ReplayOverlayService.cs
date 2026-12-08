@@ -187,6 +187,7 @@ public sealed class ReplayOverlayService : BackgroundService
 
     internal sealed class ReplayBarAppearance(NelfePlayViewStyle view)
     {
+        public NelfePlayViewStyle View { get; } = view;
         public Color Background { get; } = view.DrawingColor("background", ColorTranslator.FromHtml("#0B1524"));
         public Color Track { get; } = view.DrawingColor("track", ColorTranslator.FromHtml("#1B2B45"));
         public Color Run { get; } = view.DrawingColor("run", ColorTranslator.FromHtml("#2E63B2"));
@@ -511,7 +512,19 @@ public sealed class ReplayOverlayService : BackgroundService
         // ─────────────────────────────────────────────────────────────────────────────────────
         private sealed class OverlaySurface : Panel
         {
-            internal ReplayBarAppearance Appearance { get; set; } = new(NelfePlayThemeViews.Get("replay-playback"));
+            private readonly OverlayThemeArt _art = new();
+            private ReplayBarAppearance _appearance = new(NelfePlayViewStyle.Empty);
+            internal ReplayBarAppearance Appearance
+            {
+                get => _appearance;
+                set { _art.Select(value.View); _appearance = value; }
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) _art.Dispose();
+                base.Dispose(disposing);
+            }
 
             private readonly Func<ReplayPlaybackService.StateSnapshot> _get;
             private readonly Func<float[]?> _curve;
@@ -672,7 +685,7 @@ public sealed class ReplayOverlayService : BackgroundService
                 var mid = Appearance.RowTop + GlyphSize / 2; // centre vertical de la rangée
                 var x = Appearance.SidePadding;
 
-                using var timeFont = new Font("Segoe UI", 22f, FontStyle.Bold, GraphicsUnit.Pixel);
+                using var timeFont = Appearance.View.Font("title", 22f, FontStyle.Bold) ?? new Font("Segoe UI", 22f, FontStyle.Bold, GraphicsUnit.Pixel);
                 using var textBrush = new SolidBrush(Appearance.Text);
 
                 // état ▶/⏸ + temps mm:ss / mm:ss
@@ -704,7 +717,7 @@ public sealed class ReplayOverlayService : BackgroundService
                 // La rangee se resserre avant que les rappels cedent leur place.
                 foreach (var tenue in new[] { Aisee, Serree })
                 {
-                    using var label = new Font("Segoe UI Semibold", tenue.Police, FontStyle.Regular, GraphicsUnit.Pixel);
+                    using var label = Appearance.View.Font("body", tenue.Police, FontStyle.Regular) ?? new Font("Segoe UI Semibold", tenue.Police, FontStyle.Regular, GraphicsUnit.Pixel);
                     var largeurs = rappels.Select(r => r.Glyphe.Largeur + tenue.EcartGlyphe + (float)Math.Ceiling(g.MeasureString(r.Texte, label).Width)).ToArray();
                     var gardes = RappelsQuiTiennent(largeurs, OrdreDeRetrait, tenue.Ecart, limite - x, masques);
                     if (gardes.Count < attendus && tenue != Serree) continue;
@@ -770,13 +783,14 @@ public sealed class ReplayOverlayService : BackgroundService
                 // logo NelfePlay (branding, extrême droite)
                 const int logoSize = 60;
                 var logoBox = new Rectangle(Width - Appearance.SidePadding - logoSize, midY - logoSize / 2, logoSize, logoSize);
-                DrawNelfePlayLogo(g, logoBox);
+                if (_art.ImageFor("brand") is { } brand) g.DrawImage(brand, logoBox);
+                else DrawNelfePlayLogo(g, logoBox);
 
-                using var labelFont = new Font("Segoe UI Semibold", 13f, FontStyle.Regular, GraphicsUnit.Pixel);
-                using var scoreFont = new Font("Segoe UI", 25f, FontStyle.Bold, GraphicsUnit.Pixel);
-                using var rankFont = new Font("Segoe UI", 17f, FontStyle.Bold, GraphicsUnit.Pixel);
-                using var playerFont = new Font("Segoe UI Semibold", 15f, FontStyle.Regular, GraphicsUnit.Pixel);
-                using var infoFont = new Font("Segoe UI Semibold", 14f, FontStyle.Regular, GraphicsUnit.Pixel);
+                using var labelFont = Appearance.View.Font("body", 13f, FontStyle.Regular) ?? new Font("Segoe UI Semibold", 13f, FontStyle.Regular, GraphicsUnit.Pixel);
+                using var scoreFont = Appearance.View.Font("title", 25f, FontStyle.Bold) ?? new Font("Segoe UI", 25f, FontStyle.Bold, GraphicsUnit.Pixel);
+                using var rankFont = Appearance.View.Font("title", 17f, FontStyle.Bold) ?? new Font("Segoe UI", 17f, FontStyle.Bold, GraphicsUnit.Pixel);
+                using var playerFont = Appearance.View.Font("body", 15f, FontStyle.Regular) ?? new Font("Segoe UI Semibold", 15f, FontStyle.Regular, GraphicsUnit.Pixel);
+                using var infoFont = Appearance.View.Font("body", 14f, FontStyle.Regular) ?? new Font("Segoe UI Semibold", 14f, FontStyle.Regular, GraphicsUnit.Pixel);
                 using var white = new SolidBrush(Appearance.Text);
                 using var dim = new SolidBrush(Appearance.Secondary);
                 using var gold = new SolidBrush(Appearance.Record);
@@ -792,7 +806,8 @@ public sealed class ReplayOverlayService : BackgroundService
 
                 // Le sceau « certifié » : PETIT et ORANGE, juste devant le score qu'il certifie. Le grand
                 // hexagone a gauche du bloc lisait comme un logo de plus, pas comme une preuve.
-                var sceau = card.Certified ? RetroBat.Api.Leaderboard.EsButtonGlyphs.TelQuel("nelfe-verified", TailleDuSceau) : null;
+                var menuCheck = Appearance.View.Flag("menuCheck", false);
+                var sceau = card.Certified && !menuCheck ? RetroBat.Api.Leaderboard.EsButtonGlyphs.TelQuel("nelfe-verified", TailleDuSceau) : null;
 
                 // Ligne 1 (EN HAUT) = le SCORE, titre du record, en or + rang. Le sceau a sa place
                 // entre « SCORE » et le nombre qu'il certifie, meme avant que son image soit prete.
@@ -822,7 +837,14 @@ public sealed class ReplayOverlayService : BackgroundService
                         x += m.Avant;
                         if (m.Texte is null)
                         {
-                            if (sceau is not null)
+                            if (menuCheck)
+                            {
+                                var y = centerY - TailleDuSceau / 2f;
+                                using var pen = new Pen(Appearance.Accent, 2);
+                                g.DrawEllipse(pen, x + 1, y + 1, TailleDuSceau - 2, TailleDuSceau - 2);
+                                g.DrawLines(pen, new PointF[] { new(x + 5, y + 11), new(x + 9, y + 15), new(x + 17, y + 7) });
+                            }
+                            else if (sceau is not null)
                                 g.DrawImage(sceau, x + (m.Place - sceau.Width) / 2f, centerY - sceau.Height / 2f, sceau.Width, sceau.Height);
                             x += m.Place;
                             continue;

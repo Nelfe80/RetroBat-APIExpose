@@ -1,19 +1,22 @@
 {
   "version": 1,
   "regions": {
-    "banner": { "x": 0.02, "y": 0.03, "w": 0.96, "h": 0.94 }
+    "banner": {"x": 0.02, "y": 0.03, "w": 0.96, "h": 0.94}
   },
   "colors": {
-    "bannerBackground": "242424FF",
-    "bannerBrand": "FFD190FF",
-    "bannerSecondary": "EBEBEBFF",
-    "warningStart": "B3520BFF",
-    "warningEnd": "793300FF",
-    "warningTitle": "FFFFFFFF",
-    "background": "242424FF",
-    "brand": "FFD190FF",
-    "text": "FFFFFFFF",
-    "secondary": "EBEBEBFF"
+    "bannerBackground": "242424",
+    "bannerBrand": "${groupColor}",
+    "bannerSecondary": "969696",
+    "warningStart": "${baseColor}",
+    "warningEnd": "${gradientEndColor}",
+    "warningTitle": "FFFFFF",
+    "background": "242424",
+    "brand": "${groupColor}",
+    "text": "FAFAFA",
+    "secondary": "969696"
   },
-  "numbers": { "bannerOpacity": 0.97 }
+  "numbers": {"bannerOpacity": 0.97},
+  "fonts": {"title": "art/fonts/Cabin-Bold.ttf", "body": "art/fonts/Cabin-Regular.ttf"},
+  "images": {"frame": "art/frame.png", "brand": "art/icons/Advanced.png"},
+  "flags": {"warningMark": true}
 }

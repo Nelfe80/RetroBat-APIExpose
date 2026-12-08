@@ -342,6 +342,8 @@ public sealed class ToastOverlayService : BackgroundService, IToastNotificationS
         private readonly System.Windows.Forms.Timer _closeTimer;
         private readonly System.Windows.Forms.Timer _animationTimer;
         private readonly double _targetOpacity;
+        private readonly OverlayThemeArt _art = new();
+        private readonly Font _titleFont, _bodyFont;
         private Image? _loadedImage;
         private Image? _typeIcon;
         private Point _targetLocation;
@@ -355,11 +357,16 @@ public sealed class ToastOverlayService : BackgroundService, IToastNotificationS
             CreatedAtUtc = DateTime.UtcNow;
             PositionKind = notification.Position;
             var view = NelfePlayThemeViews.Get("toast");
+            _art.Select(view);
+            var titleSize = (float)view.Number("titleSize", 20, 12, 28);
+            var bodySize = (float)view.Number("bodySize", 14, 10, 20);
+            _titleFont = view.Font("title", titleSize, FontStyle.Bold) ?? CreateToastFont(titleSize, FontStyle.Bold);
+            _bodyFont = view.Font("body", bodySize) ?? CreateToastFont(bodySize, FontStyle.Regular);
             Color Opaque(string role, Color fallback) => Color.FromArgb(255, view.DrawingColor(role, fallback));
             var textColor = Opaque("text", Color.White);
             var titleColor = Opaque("titleBackground", Color.FromArgb(41, 97, 176));
             var backgroundColor = Opaque("background", Color.FromArgb(8, 19, 35));
-            var borderColor = Opaque("border", Color.Black);
+            var borderColor = view.DrawingColor("border", Color.Black);
 
 
             FormBorderStyle = FormBorderStyle.None;
@@ -372,7 +379,7 @@ public sealed class ToastOverlayService : BackgroundService, IToastNotificationS
             Opacity = 0d;
             Size = string.IsNullOrWhiteSpace(notification.ImagePath) ? ToastSize : ToastWithImageSize;
 
-            var surface = new ToastSurface(borderColor)
+            var surface = new ToastSurface(borderColor, _art)
             {
                 Dock = DockStyle.Fill,
                 BackColor = backgroundColor
@@ -389,7 +396,7 @@ public sealed class ToastOverlayService : BackgroundService, IToastNotificationS
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-            var titlePanel = new TableLayoutPanel
+            var titlePanel = new ToastTitlePanel(Opaque("titleEnd", titleColor))
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 2,
@@ -418,8 +425,8 @@ public sealed class ToastOverlayService : BackgroundService, IToastNotificationS
             {
                 Dock = DockStyle.Fill,
                 Text = (notification.Title ?? string.Empty).ToUpperInvariant(),
-                Font = CreateToastFont((float)view.Number("titleSize", 20, 12, 28), FontStyle.Bold),
-                ForeColor = textColor,
+                Font = _titleFont,
+                ForeColor = Opaque("title", textColor),
                 BackColor = Color.Transparent,
                 TextAlign = ContentAlignment.MiddleLeft,
                 AutoEllipsis = true,
@@ -460,7 +467,8 @@ public sealed class ToastOverlayService : BackgroundService, IToastNotificationS
             {
                 Dock = DockStyle.Fill,
                 Text = notification.Message,
-                Font = CreateToastFont((float)view.Number("bodySize", 14, 10, 20), FontStyle.Regular),
+                Font = _bodyFont,
+                UseCompatibleTextRendering = true,
                 ForeColor = textColor,
                 BackColor = Color.Transparent,
                 TextAlign = ContentAlignment.MiddleLeft,
@@ -699,30 +707,45 @@ public sealed class ToastOverlayService : BackgroundService, IToastNotificationS
                 _animationTimer.Dispose();
                 _loadedImage?.Dispose();
                 _typeIcon?.Dispose();
+                _titleFont.Dispose();
+                _bodyFont.Dispose();
+                _art.Dispose();
             }
 
             base.Dispose(disposing);
+        }
+
+        private sealed class ToastTitlePanel(Color end) : TableLayoutPanel
+        {
+            protected override void OnPaintBackground(PaintEventArgs e)
+            {
+                if (end == BackColor || Width < 1 || Height < 1) { base.OnPaintBackground(e); return; }
+                using var gradient = new LinearGradientBrush(ClientRectangle, BackColor, end, LinearGradientMode.Horizontal);
+                e.Graphics.FillRectangle(gradient, ClientRectangle);
+            }
         }
 
         private sealed class ToastSurface : Panel
         {
             private readonly Color _border;
 
-            public ToastSurface(Color border)
+            private readonly OverlayThemeArt _art;
+            public ToastSurface(Color border, OverlayThemeArt art)
             {
+                _art = art;
                 _border = border;
                 DoubleBuffered = true;
                 SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
             }
 
-            protected override void OnPaint(PaintEventArgs e)
+            protected override void OnPaintBackground(PaintEventArgs e)
             {
                 e.Graphics.SmoothingMode = SmoothingMode.None;
                 var bounds = ClientRectangle;
                 using var background = new SolidBrush(BackColor);
                 e.Graphics.FillRectangle(background, bounds);
 
-                base.OnPaint(e);
+                _art.DrawFrame(e.Graphics, bounds, BackColor);
 
                 using var borderPen = new Pen(_border, 2f);
                 e.Graphics.DrawRectangle(borderPen, 1, 1, Width - 3, Height - 3);

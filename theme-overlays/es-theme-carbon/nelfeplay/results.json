@@ -1,25 +1,52 @@
 {
   "version": 1,
+  "flags": {
+    "menu": true
+  },
+  "fonts": {
+    "title": "art/fonts/Cabin-Bold.ttf",
+    "body": "art/fonts/Cabin-Regular.ttf"
+  },
+  "images": {
+    "background": "art/bg.png"
+  },
   "regions": {
     "content": {
-      "x": 0.02,
-      "y": 0.015,
-      "w": 0.96,
-      "h": 0.97
+      "x": 0.055,
+      "y": 0.045,
+      "w": 0.89,
+      "h": 0.91
     },
     "header": {
-      "x": 0.015,
-      "y": 0.008,
-      "w": 0.97,
-      "h": 0.137
+      "x": 0.025,
+      "y": 0.018,
+      "w": 0.95,
+      "h": 0.135
+    },
+    "players": {
+      "x": 0.035,
+      "y": 0.19,
+      "w": 0.93,
+      "h": 0.51
     }
   },
   "colors": {
-    "shade": "191D2099",
+    "backdrop": "${backgroundColor}",
+    "shade": "242424",
+    "title": "FAFAFA",
+    "text": "969696",
+    "group": "${groupColor}",
     "accent": "${baseColor}",
-    "text": "E9EEF2"
+    "accentEnd": "${gradientEndColor}",
+    "selected": "FFFFFF",
+    "grid": "FFFFFF08",
+    "footer": "777777"
   },
   "numbers": {
-    "fadeMs": 180
+    "titleSize": 0.034,
+    "bodySize": 0.026,
+    "groupSize": 0.018,
+    "footerSize": 0.02,
+    "fadeMs": 150
   }
 }

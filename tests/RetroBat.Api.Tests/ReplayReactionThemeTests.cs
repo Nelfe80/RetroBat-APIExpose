@@ -46,6 +46,38 @@ public sealed class ReplayReactionThemeTests
     }
 
     [Fact]
+    public void The_help_bar_paints_the_selected_Carbon_gradient_including_gray()
+    {
+        var area = new RectangleF(0, 0, 1280, 640);
+        Bitmap Paint(string color, string end)
+        {
+            var palette = new Dictionary<string, string> { ["baseColor"] = color, ["gradientEndColor"] = end };
+            var skin = NelfePlayThemeViews.Load(CarbonFolder(), "reacts", palette);
+            var output = new Bitmap(1280, 640);
+            using var graphics = Graphics.FromImage(output);
+            new ReplayReactionView(skin).DrawLegend(graphics, area,
+                new ReplayReactionService.Availability(3, 5, true, 1), null, "fr");
+            return output;
+        }
+        using var gray = Paint("A4A4A4", "505050");
+        using var blue = Paint("3675CA", "00205B");
+        // Only the strip changes. A colored reaction sprite or a dark menu background cannot pass this check.
+        var largest = 0;
+        for (int y = 8; y < 90; y++)
+        {
+            var hits = 0;
+            for (int x = 40; x < 1240; x += 4)
+            {
+                var neutral = gray.GetPixel(x, y);
+                var colored = blue.GetPixel(x, y);
+                if (neutral.A == 255 && neutral.R == neutral.B && neutral.R >= 70 && colored.B - colored.R >= 50) hits++;
+            }
+            largest = Math.Max(largest, hits);
+        }
+        Assert.True(largest >= 180, "The active color set must visibly change the horizontal help selector.");
+    }
+
+    [Fact]
     public void Unskinned_HUD_keeps_the_original_reaction_and_charge()
     {
         var view = new ReplayReactionView(NelfePlayViewStyle.Empty);

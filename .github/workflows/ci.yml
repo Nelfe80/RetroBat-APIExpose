@@ -40,6 +40,25 @@ jobs:
           New-Item -ItemType Directory -Force -Path resources/theme/fonts | Out-Null
           Copy-Item -Path "$env:NELFEPLAY_DATAPACK/theme/fonts/*" -Destination resources/theme/fonts -Recurse -Force
 
+      - name: Checkout the Carbon menu and artwork used by the rendering tests
+        uses: actions/checkout@v4
+        with:
+          repository: RetroBat-Official/es-theme-carbon
+          ref: d9629d1a2aa9970c1c9b6089f10724d756b25ca9
+          path: carbon-reference
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /theme.xml
+            /views/menu.xml
+            /subsets/colorsets/
+            /art/fonts/
+            /art/*.png
+            /art/icons/
+      - name: Install the views alongside Carbon
+        shell: pwsh
+        run: Copy-Item -Path carbon-reference/theme.xml, carbon-reference/art, carbon-reference/views, carbon-reference/subsets -Destination theme-overlays/es-theme-carbon -Recurse
+
       - name: Setup .NET 8
         uses: actions/setup-dotnet@v4
         with:

@@ -1,23 +1,20 @@
 {
   "version": 1,
   "colors": {
-    "background": "242424FF",
-    "track": "505050FF",
+    "background": "242424",
+    "track": "777777",
     "run": "${baseColor}",
-    "checkpoint": "8592A5FF",
-    "cursor": "FFFFFFFF",
-    "text": "FAFAFAFF",
-    "secondary": "B8B8B8FF",
+    "checkpoint": "969696",
+    "cursor": "FFFFFF",
+    "text": "FAFAFA",
+    "secondary": "969696",
     "accent": "${groupColor}",
-    "record": "F5B940FF",
-    "heat": "FF96468C",
-    "heatLine": "FFB05ADC"
+    "record": "${groupColor}",
+    "heat": "${centerFadeColor}",
+    "heatLine": "${groupColor}"
   },
-  "numbers": {
-    "opacity": 0.94,
-    "sidePadding": 30,
-    "trackTop": 16,
-    "trackHeight": 8,
-    "rowTop": 42
-  }
+  "numbers": {"opacity": 0.94, "sidePadding": 30, "trackTop": 16, "trackHeight": 8, "rowTop": 42},
+  "fonts": {"title": "art/fonts/Cabin-Bold.ttf", "body": "art/fonts/Cabin-Regular.ttf"},
+  "flags": {"menuCheck": true},
+  "images": {"brand": "art/icons/Contest.png"}
 }

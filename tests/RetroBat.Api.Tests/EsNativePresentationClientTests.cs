@@ -19,6 +19,8 @@ public sealed class EsNativePresentationClientTests
         public string? RacingMenuSelection;
         public int Mutations;
         public ulong Instance;
+        public bool HasMenuFonts;
+        public List<JsonElement> Layouts = new();
         public string ThemeSubject = "global";
         private readonly List<EsPresentationEvent> _events = [];
         public List<string> Requests { get; } = [];
@@ -35,7 +37,7 @@ public sealed class EsNativePresentationClientTests
             {
                 object version = MalformedCaps ? "3" : 3;
                 return Reply(new { NativePanels = version, Events = 2, DockedPanel = HasDock, InputActionMap = true,
-                    DynamicComponentTree = true, PresentationScene = 1, PresentationOverlay = 1, ThemeDataBindings = 1 });
+                    DynamicComponentTree = true, PresentationScene = 1, PresentationOverlay = 1, ThemeDataBindings = 1, PresentationMenuFonts = HasMenuFonts });
             }
             if (path == "events")
             {
@@ -62,6 +64,7 @@ public sealed class EsNativePresentationClientTests
                 {
                     var body = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
                     Assert.Equal(Id, body.GetProperty("id").GetString());
+                    if (body.TryGetProperty("layout", out var layout)) Layouts.Add(layout);
                     if (RacingMenuSelection is not null)
                         Emit("game-options-opened", "nes", "D:/test.nes", RacingMenuSelection);
                     Emit(surface + "-opened", Id);
@@ -72,6 +75,7 @@ public sealed class EsNativePresentationClientTests
                 else
                 {
                     Assert.Equal("?instance=" + Instance, uri.Query);
+                    if (operation == "patch" && (await request.Content!.ReadFromJsonAsync<JsonElement>(token)).TryGetProperty("layout", out var layout)) Layouts.Add(layout);
                     if (operation == "close") Emit(surface + "-closed", Id, Instance.ToString(), "closed");
                 }
             }
@@ -115,6 +119,31 @@ public sealed class EsNativePresentationClientTests
         es.LoseReply = false;
         Assert.True(await open.Session!.CloseAsync());
         Assert.True(open.Session.Ended);
+    }
+
+    [Theory]
+    [InlineData(true, "overlay")]
+    [InlineData(false, "overlay")]
+    [InlineData(true, "scene")]
+    [InlineData(false, "scene")]
+    public async Task Optional_theme_fonts_follow_the_confirmed_frontend_for_open_and_patch(bool supported, string surface)
+    {
+        using var es = new Frontend { HasMenuFonts = supported };
+        var client = es.Client();
+        var context = (await client.ProbeAsync(surface))!;
+        var layout = new { elements = new[] { new { id = "title", type = "text", text = "Défi", fontRole = "title" } } };
+        var open = await client.OpenAsync(context, surface, Id, new { id = Id, layout });
+        var session = Assert.IsType<EsPresentationSession>(open.Session);
+        Assert.True(await session.PatchAsync(new { layout }));
+        Assert.True(await session.CloseAsync());
+        Assert.Equal(2, es.Layouts.Count);
+        foreach (var received in es.Layouts)
+        {
+            var title = received.GetProperty("elements")[0];
+            Assert.Equal("Défi", title.GetProperty("text").GetString());
+            Assert.Equal(supported, title.TryGetProperty("fontRole", out var role));
+            if (supported) Assert.Equal("title", role.GetString());
+        }
     }
 
     [Fact]

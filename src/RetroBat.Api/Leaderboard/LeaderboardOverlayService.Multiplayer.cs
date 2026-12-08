@@ -358,7 +358,7 @@ public sealed partial class LeaderboardOverlayService
                 chemin = Path.Combine(RetroBatPaths.ThemeResourcesRoot, "images", "nelfeplay-multiplayer.png");
             }
 
-            var logo = File.Exists(chemin) ? _service._glyphes?.Glyphe(chemin, (int)Math.Round(hauteurTitre * 1.75f)) : null;
+            var logo = !s.UseMenuPresentation && File.Exists(chemin) ? _service._glyphes?.Glyphe(chemin, (int)Math.Round(hauteurTitre * 1.75f)) : null;
             if (logo is not null && logo.Width > largeurMax)
             {
                 logo = _service._glyphes?.Glyphe(chemin, (int)Math.Round(hauteurTitre * 1.75f * largeurMax / logo.Width));

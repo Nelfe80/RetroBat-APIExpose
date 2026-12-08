@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace RetroBat.Api.Infrastructure;
 
@@ -121,23 +122,39 @@ public sealed class EsNativePresentationClient
             }
             if (ev.Args.FirstOrDefault() == id && ev.Name.StartsWith(surface + "-", StringComparison.Ordinal)) observed.Add(ev);
         }
+        bool menuFonts;
         try
         {
             var caps = await _http.GetFromJsonAsync<JsonElement>("caps", Json, ct).ConfigureAwait(false);
             if (!Supports(caps, surface) || (surface == "panel" && !AllowsPanel(caps, body)) ||
                 !await ReadNewAsync(cursor, ObserveOpening, ct).ConfigureAwait(false))
                 return new(true, null);
+            menuFonts = caps.TryGetProperty("PresentationMenuFonts", out var flag) && flag.ValueKind == JsonValueKind.True;
         }
         catch (Exception ex) when (IsTransportError(ex)) { return new(true, null); }
 
+        body = NegotiatedLayout(body, menuFonts);
         var outcome = await CommandAsync(HttpMethod.Post, surface, body, surface + ".open", id, cursor,
             ObserveOpening, ct, recoverOpen: true).ConfigureAwait(false);
         var opened = observed.FirstOrDefault(e => e.Name == surface + "-opened");
         if (outcome != Outcome.Done || opened is null) return new(outcome == Outcome.Refused && opened is null, null);
-        var session = new EsPresentationSession(this, surface, id, opened.Sequence, attachedMenu, cursor, lease);
+        var session = new EsPresentationSession(this, surface, id, opened.Sequence, attachedMenu, cursor, lease, menuFonts);
         foreach (var ev in observed) session.Observe(ev);
         session.BeginRenewal();
         return new(false, session);
+    }
+
+    internal static JsonElement NegotiatedLayout(JsonElement body, bool menuFonts)
+    {
+        if (menuFonts || body.ValueKind != JsonValueKind.Object ||
+            !body.TryGetProperty("layout", out var layout) || layout.ValueKind != JsonValueKind.Object ||
+            !layout.TryGetProperty("elements", out var elements) || elements.ValueKind != JsonValueKind.Array ||
+            !elements.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.Object && e.TryGetProperty("fontRole", out _)))
+            return body;
+        var legacy = body.Deserialize<JsonObject>()!;
+        foreach (var element in legacy["layout"]!["elements"]!.AsArray().OfType<JsonObject>())
+            element.Remove("fontRole");
+        return JsonSerializer.SerializeToElement(legacy);
     }
 
     public async Task<bool> ThemeDataAsync(EsPresentationContext context, object definition, CancellationToken ct = default)

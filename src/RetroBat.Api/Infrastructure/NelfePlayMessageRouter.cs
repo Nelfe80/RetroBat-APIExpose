@@ -297,7 +297,7 @@ public sealed class NelfePlayMessageRouter
                     return true;
 
                 case Canal.Surimpression when _overlay is not null:
-                    _overlay.ShowTop("NELFE PLAY", message.Texte, null, 6000);
+                    _overlay.ShowTop("NELFE PLAY", message.Texte, null, 6000, alerte: Est(message.Niveau, "critical"));
                     return true;
 
                 default:

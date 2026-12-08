@@ -37,19 +37,21 @@ public sealed class InGamePanelThemeTests
         {
             var row = new int[width];
             var ink = new int[count];
-            var colors = Enumerable.Range(1, count).Select(i => TraitsDesEcrans.Hex(StylesDesEcrans.CouleurDeLaPlace(i)).ToArgb()).ToArray();
+            var seatText = style.DrawingColor("player", Color.Empty);
+            Assert.Equal(Color.White.ToArgb(), seatText.ToArgb());
             for (var y = 0; y < height; y++)
             {
                 Marshal.Copy(IntPtr.Add(bits.Scan0, y * bits.Stride), row, 0, width);
-                Assert.True(Array.FindIndex(row, bands.Gauche, bands.Jeu, v => (v >>> 24) != 0) == -1,
-                    "The game viewport must stay transparent across the full frame");
+                var covered = Array.FindIndex(row, bands.Gauche, bands.Jeu, v => (v >>> 24) != 0);
+                if (covered >= 0)
+                    Assert.Fail($"The game viewport must stay transparent at ({covered},{y}), found ARGB {row[covered]:X8}");
                 for (var i = 0; i < count; i++)
                 {
                     if (count > 2 && ((y < height / 2) != (i < 2))) continue;
                     var left = i % 2 == 0 ? 8 : width - bands.Droite + 10;
                     var right = i % 2 == 0 ? bands.Gauche - 10 : width - 8;
                     for (var x = left; x < right; x++)
-                        if (row[x] == colors[i]) ink[i]++;
+                        if (row[x] == seatText.ToArgb()) ink[i]++;
                 }
             }
             Assert.All(ink, n => Assert.True(n >= 8, "The player's ink should be visible in the correct seat"));
@@ -77,6 +79,59 @@ public sealed class InGamePanelThemeTests
             }
         }
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public void A_coop_players_name_changes_only_in_that_players_quadrant_even_with_one_ink()
+    {
+        const int w = 1280, h = 720;
+        var bands = PanneauxEnJeu.Calculer(w, h, MultiplayerDecor.FormatArcade)!;
+        var style = NelfePlayThemeViews.Load(CarbonFolder(), "multiplayer-ingame");
+        var seats = Enumerable.Range(1, 4).Select(i => new PanneauxEnJeu.Joueur(i, "NOVA", "", null, "", "", null, null)).ToArray();
+        using var first = PanneauxEnJeu.DessinerAvecTheme(style, w, h, bands, StylesDesEcrans.Coop, null, seats);
+        for (var i = 0; i < seats.Length; i++)
+        {
+            var other = seats.ToArray();
+            other[i] = seats[i] with { Pseudo = "MIKI" };
+            using var next = PanneauxEnJeu.DessinerAvecTheme(style, w, h, bands, StylesDesEcrans.Coop, null, other);
+            var selected = new Rectangle(i % 2 == 0 ? 0 : w - bands.Droite, i < 2 ? 0 : h / 2,
+                i % 2 == 0 ? bands.Gauche : bands.Droite, h / 2);
+            var changes = 0;
+            for (int y = 0; y < h; y += 3)
+            for (int x = 0; x < w; x += 3)
+            {
+                if (x >= bands.Gauche && x < w - bands.Droite) continue;
+                if (first.GetPixel(x, y) == next.GetPixel(x, y)) continue;
+                Assert.True(selected.Contains(x, y), $"P{i + 1} changed another player's card at {x},{y}");
+                changes++;
+            }
+            Assert.True(changes > 8, $"The new P{i + 1} nickname must be visible");
+        }
+    }
+
+    [Fact]
+    public void Selection_and_edge_follow_the_active_palette_on_the_same_coop_rail()
+    {
+        const int w = 1280, h = 720;
+        var bands = PanneauxEnJeu.Calculer(w, h, MultiplayerDecor.FormatArcade)!;
+        var palettes = new[]
+        {
+            (Accent: "A4A4A4", End: "505050", Group: "FFFFFF"), // Carbon Gray
+            (Accent: "3675CA", End: "00205B", Group: "5178C3")  // Carbon Blue
+        };
+        var samples = new List<Color>();
+        foreach (var p in palettes)
+        {
+            var palette = new Dictionary<string, string> { ["baseColor"] = p.Accent, ["gradientEndColor"] = p.End, ["groupColor"] = p.Group };
+            var view = NelfePlayThemeViews.Load(CarbonFolder(), "multiplayer-ingame", palette);
+            using var bitmap = PanneauxEnJeu.DessinerAvecTheme(view, w, h, bands, StylesDesEcrans.Coop, null,
+                [new(1, "ADA", "", null, "", "", null, null)]);
+            Assert.Equal(TraitsDesEcrans.Hex(p.Accent).ToArgb(), bitmap.GetPixel(bands.Gauche - 2, h / 2).ToArgb());
+            // Near the left of the selection, far from the centered P1 letters and outline.
+            samples.Add(bitmap.GetPixel(14, 35));
+        }
+        Assert.True(samples[0].R == samples[0].G && samples[0].G == samples[0].B, "Gray uses neutral selection ink");
+        Assert.True(samples[1].B - samples[1].R > 50, "Blue recolors the same part of the selection");
     }
 
     [Fact]

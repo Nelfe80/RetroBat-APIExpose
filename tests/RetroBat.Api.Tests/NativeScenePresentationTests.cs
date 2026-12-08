@@ -78,6 +78,30 @@ public sealed class NativeScenePresentationTests
         var title = Assert.Single(layout.GetProperty("elements").EnumerateArray(), e => e.GetProperty("id").ValueEquals("title"));
         Assert.Equal(.1 + .165 * .8, title.GetProperty("x").GetDouble(), 6);
         Assert.Equal("B3D7EFFF", title.GetProperty("color").GetString());
+
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            // The direct projection advertises symbolic menu roles. Only the decoder loads fonts.
+            File.WriteAllBytes(Path.Combine(directory.FullName, "Cabin-Bold.ttf"), [0]);
+            File.WriteAllBytes(Path.Combine(directory.FullName, "Cabin-Regular.ttf"), [0]);
+            var menu = new NelfePlayViewStyle(JsonSerializer.SerializeToElement(new
+            {
+                flags = new { menu = true }, colors = new { title = "FAFAFA", text = "969696", shade = "242424" },
+                fonts = new { title = "Cabin-Bold.ttf", body = "Cabin-Regular.ttf" }
+            }), directory: directory.FullName);
+            var projected = JsonSerializer.SerializeToElement(NativeSceneViews.Build(content, Return(), "after", menu)!.Definition);
+            var items = projected.GetProperty("layout").GetProperty("elements").EnumerateArray().ToDictionary(e => e.GetProperty("id").GetString()!);
+            Assert.Equal("242424FF", items["shade"].GetProperty("color").GetString());
+            Assert.Equal("FAFAFAFF", items["title"].GetProperty("color").GetString());
+            Assert.Equal("title", items["title"].GetProperty("fontRole").GetString());
+            Assert.Equal("body", items["game"].GetProperty("fontRole").GetString());
+            Assert.Equal(.034, items["title"].GetProperty("fontSize").GetDouble(), 6);
+            Assert.False(items.ContainsKey("logo"));
+            Assert.Equal("rect", items["backdrop"].GetProperty("type").GetString());
+        }
+        finally { directory.Delete(true); }
+
         Assert.Equal("prepare-rematch", themed.GetProperty("actions")[1].GetProperty("id").GetString());
     }
 

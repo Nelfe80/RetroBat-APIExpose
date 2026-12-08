@@ -38,7 +38,16 @@ public sealed record ClotureDuChallenge(string AttemptId, long Frames, bool Clas
     long? Score = null);
 
 /// <summary>Un message au joueur dans RetroArch : sa cle du dictionnaire, son texte par defaut et ses valeurs.</summary>
-public sealed record MessageJoueur(string Cle, string ParDefaut, params (string Nom, string Valeur)[] Valeurs);
+public sealed record MessageJoueur(string Cle, string ParDefaut, params (string Nom, string Valeur)[] Valeurs)
+{
+    // La decision suit la cle du module, y compris quand il regroupe des annulations repetees.
+    internal bool EstUnAvertissement => Cle is
+        "speedrun.msg.no_pause" or "speedrun.msg.pause_held" or "speedrun.msg.debug_blocked" or
+        "speedrun.msg.locks_missing" or "speedrun.msg.state_failed" or "speedrun.msg.finish_unranked" or
+        "speedrun.msg.slow_game" or "speedrun.msg.failed" or "speedrun.msg.failed_time_limit" or
+        "speedrun.msg.failed_restart" or "speedrun.msg.voided"
+        || Cle.StartsWith("speedrun.msg.voided_", StringComparison.Ordinal);
+}
 
 /// <summary>Le depart publie au HUD : frame, horloge de la borne a cet instant, cadence du coeur (§11 bis.2).</summary>
 public sealed record DepartPublie(

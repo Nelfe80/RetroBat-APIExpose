@@ -21,6 +21,58 @@ THEME = """<theme><formatVersion>7</formatVersion><view name="basic,system">
 <text>{external:nelfeplay.game.title}</text><color>11FFF1</color><zIndex>81</zIndex></text></view></theme>"""
 
 
+def prepare_bezel_run(root, bench):
+    # The netplay fixture runs in a small GDI window. Exercise the cabinet display at native
+    # size with the same verified software OpenGL used by the frontend on this runner.
+    station = root / "emulationstation"
+    retroarch = root / "emulators/retroarch"
+    driver = next(path for path in (bench / "mesa").rglob("opengl32.dll") if path.parent.name == "x64")
+    for dll in driver.parent.glob("*.dll"):
+        shutil.copy2(dll, retroarch)
+    build = bench / "launcher-build"
+    get_build("Nelfe80/emulatorlauncher", os.environ["LAUNCHER_RUN"], "emulatorLauncher-windows", build)
+    for name in ["emulatorLauncher.exe", "EmulatorLauncher.Common.dll", "emulatorLauncher.session-v1.sha256"]:
+        shutil.copy2(next(build.rglob(name)), station / name)
+    expected_hash = (station / "emulatorLauncher.session-v1.sha256").read_text(encoding="utf-8-sig").strip()
+    assert fingerprint(station / "emulatorLauncher.exe") == expected_hash.lower()
+    file = station / ".emulationstation/es_settings.cfg"
+    tree = ET.parse(file)
+    for key, value in {"video_driver": "gl", "video_fullscreen": "true", "video_windowed_fullscreen": "true"}.items():
+        tree.getroot().find(f"./*[@name='global.retroarch.{key}']").set("value", value)
+    tree.write(file, encoding="utf-8", xml_declaration=True)
+
+
+def set_colorset(root, name):
+    path = root / "emulationstation/.emulationstation/es_settings.cfg"
+    tree = ET.parse(path)
+    for entry in tree.getroot().findall("./*[@name='ThemeColorSet']"):
+        tree.getroot().remove(entry)
+    ET.SubElement(tree.getroot(), "string", name="ThemeColorSet", value=name)
+    tree.write(path, encoding="utf-8", xml_declaration=True)
+
+
+def verify_artwork_setting(root, rom, result, dll, cwd):
+    # This is the disposable cabinet's actual API plugin and installed ES theme.
+    settings = cwd / "appsettings.json"
+    original = settings.read_bytes() if settings.exists() else None
+    image = root / "decorations/nelfeplay-multiplayer/games/nes" / (rom.stem + ".png")
+    try:
+        hashes = []
+        for palette, branded, name in [("blue", False, "carbon-blue"), ("gray", False, "carbon-gray"),
+                                      ("gray", True, "nelfeplay"), ("gray", False, "carbon-restored")]:
+            set_colorset(root, palette)
+            settings.write_text(json.dumps({"ApiExpose": {"NelfePlay": {"UseNelfePlayArtwork": branded}}}), encoding="utf-8")
+            subprocess.run(["dotnet", str(dll), "--carbon-bezel", str(rom), "combat"], cwd=cwd, check=True)
+            hashes.append(fingerprint(image))
+            shutil.copyfile(image, result / ("versus-" + name + ".png"))
+        assert len(set(hashes[:3])) == 3 and hashes[1] == hashes[3], hashes
+    finally:
+        if original is None:
+            settings.unlink(missing_ok=True)
+        else:
+            settings.write_bytes(original)
+
+
 def verify_game_bezel(root, rom, result, dll, cwd, kind):
     subprocess.run(["dotnet", str(dll), "--carbon-bezel", str(rom), kind], cwd=cwd, check=True)
     es = root / "emulationstation"
@@ -29,7 +81,8 @@ def verify_game_bezel(root, rom, result, dll, cwd, kind):
     info = json.loads(png.with_suffix(".info").read_text(encoding="utf-8-sig"))
     assert min(info["left"], info["right"]) > 0
     emulator = subprocess.Popen([str(es / "emulatorLauncher.exe"), "-system", "nes", "-emulator", "libretro",
-        "-core", "nestopia", "-rom", str(rom), "-bezel", "nelfeplay-multiplayer"], cwd=es)
+        "-core", "nestopia", "-rom", str(rom), "-bezel", "nelfeplay-multiplayer"], cwd=es,
+        env={**os.environ, "GALLIUM_DRIVER": "llvmpipe"})
     def playing():
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
@@ -48,10 +101,20 @@ def verify_game_bezel(root, rom, result, dll, cwd, kind):
         assert settings.get("input_overlay_enable") == "true", settings.get("input_overlay")
         overlay_cfg = retroarch / settings["input_overlay"]
         overlay = config(overlay_cfg)
+        assert overlay.get("overlay0_full_screen") == "true", overlay
+        assert settings["aspect_ratio_index"] == "23", settings["aspect_ratio_index"]  # RetroArch custom viewport
+        viewport = {k: int(settings["custom_viewport_" + k]) for k in ("x", "y", "width", "height")}
+        assert viewport == {"x": info["left"], "y": info["top"], "width": info["width"] - info["left"] - info["right"],
+                            "height": info["height"] - info["top"] - info["bottom"]}, (viewport, info)
         active_png = overlay_cfg.parent / overlay["overlay0_overlay"]
         assert fingerprint(active_png) == fingerprint(png), (active_png, png)
+        subprocess.run(["dotnet", str(dll), "--capture-bezel", str(png), str(result / ("playing-" + kind + ".png"))],
+                       cwd=cwd, check=True, timeout=30)
+        if kind == "combat":
+            subprocess.run(["dotnet", str(dll), "--game-windows", str(result)], cwd=cwd, check=True, timeout=35)
+            assert playing(), "RetroArch ended while presenting the challenge"
         (result / ("bezel-" + kind + ".json")).write_text(json.dumps({
-            "playing": True, "core": "nestopia", "source": str(active_png), "sha256": fingerprint(png), "viewport": info
+            "playing": True, "core": "nestopia", "source": str(active_png), "sha256": fingerprint(png), "viewport": viewport, "bezelInfo": info
         }, indent=2), encoding="utf-8")
         shutil.copyfile(png, result / ("bezel-" + kind + ".png"))
         print(f"PASS {kind}: running RetroArch selects the Carbon PNG generated by APIExpose", flush=True)
@@ -136,7 +199,10 @@ def main():
             frontend.proc.wait(timeout=10)
             evidence(root, result, "frontend")
     if carbon:
-        for kind in ["combat", "coop"]:
+        prepare_bezel_run(root, bench)
+        verify_artwork_setting(root, rom, result, dll, plugin)
+        for kind, palette in [("combat", "blue"), ("coop", "gray")]:
+            set_colorset(root, palette)
             verify_game_bezel(root, rom, result, dll, plugin, kind)
 
 

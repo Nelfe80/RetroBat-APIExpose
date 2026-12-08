@@ -21,6 +21,7 @@ public sealed class CarbonSceneDrawingTests
         Assert.NotNull(root);
         var appearance = NelfePlayThemeViews.Load(Path.Combine(root!.FullName, "theme-overlays", "es-theme-carbon"), scene);
         Assert.NotNull(appearance.Region("header"));
+        Assert.True(appearance.Flag("menu", false));
 
         L.JoueurDeLancement Player(int seat, string name, L.EtatAuLancement state, string label) =>
             new(seat, name, "", null, "FR", "", "", "", "", "", "", state, label, 28, 4, DateTime.UnixEpoch);
@@ -43,6 +44,9 @@ public sealed class CarbonSceneDrawingTests
         using var a = new Bitmap(originalBytes);
         using var b = new Bitmap(carbonBytes);
         Assert.Equal(a.Size, b.Size);
+        // The official menubg is an opaque 242424. Sample the clear margin inside its frame.
+        var viewport = appearance.Region("content")!.Map(new RectangleF(0, 0, b.Width, b.Height));
+        Assert.Equal(Color.FromArgb(255, 36, 36, 36).ToArgb(), b.GetPixel((int)viewport.Left + 2, (int)viewport.Top + 2).ToArgb());
         var changed = 0;
         for (var y = 8; y < a.Height; y += 16)
             for (var x = 8; x < a.Width; x += 16)

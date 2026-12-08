@@ -362,11 +362,10 @@ public sealed class ChallengeAnnounceOverlayService : BackgroundService
         private int _pulseStep;
         private NelfePlayViewStyle _view = NelfePlayViewStyle.Empty;
         private Color _timerText = Color.White;
+        private readonly OverlayThemeArt _art = new();
 
         // 70 → 140 pt en ~10 pas de 40 ms : le chiffre « saute » à l'écran.
-        private static readonly Font[] _pulseFonts = Enumerable.Range(0, 11)
-            .Select(i => new Font("Segoe UI", 70f + i * 7f, FontStyle.Bold))
-            .ToArray();
+        private Font PulseFont(int step) => _art.LabelFont("title", 70f + Math.Clamp(step, 0, 10) * 7f, FontStyle.Bold);
 
         private static Color Blend(Color from, Color to, double t) => Color.FromArgb(
             (int)(from.R + (to.R - from.R) * t),
@@ -461,31 +460,31 @@ public sealed class ChallengeAnnounceOverlayService : BackgroundService
                 if (pulse || text == "GO !")
                 {
                     // Grossit (70 → 140 pt) et fond : entrée franche, sortie douce.
-                    _timer.Font = _pulseFonts[Math.Min(_pulseFonts.Length - 1, _pulseStep)];
+                    _timer.Font = PulseFont(_pulseStep);
                     _timer.ForeColor = _pulseStep <= 4
-                        ? Blend(Color.FromArgb(70, 70, 85), _timerText, _pulseStep / 4.0)
+                        ? Blend(_view.DrawingColor("pulseStart", Color.FromArgb(70, 70, 85)), _timerText, _pulseStep / 4.0)
                         : _pulseStep >= 16
-                            ? Blend(_timerText, Color.FromArgb(110, 110, 125), Math.Min(1.0, (_pulseStep - 16) / 8.0))
+                            ? Blend(_timerText, _view.DrawingColor("pulseEnd", Color.FromArgb(110, 110, 125)), Math.Min(1.0, (_pulseStep - 16) / 8.0))
                             : _timerText;
                 }
                 else
                 {
-                    _timer.Font = _pulseFonts[2];
+                    _timer.Font = PulseFont(2);
                     _timer.ForeColor = _timerText;
                 }
             };
             _countdown.Start();
 
-            _title = MakeLabel(new Font("Segoe UI", 26, FontStyle.Bold), Color.White);
+            _title = MakeLabel(_art.LabelFont("title", 26, FontStyle.Bold), Color.White);
             // L'OBJECTIF est la star de l'annonce : gros et doré.
-            _objective = MakeLabel(new Font("Segoe UI", 26, FontStyle.Bold), Color.FromArgb(255, 210, 87));
-            _conditions = MakeLabel(new Font("Segoe UI", 13.5f, FontStyle.Bold), Color.FromArgb(200, 200, 215));
-            _ready = MakeLabel(new Font("Segoe UI", 22, FontStyle.Bold), Color.White);
+            _objective = MakeLabel(_art.LabelFont("title", 26, FontStyle.Bold), Color.FromArgb(255, 210, 87));
+            _conditions = MakeLabel(_art.LabelFont("body", 13.5f, FontStyle.Bold), Color.FromArgb(200, 200, 215));
+            _ready = MakeLabel(_art.LabelFont("title", 22, FontStyle.Bold), Color.White);
             _ready.Text = T("ready");
-            _timer = MakeLabel(_pulseFonts[4], Color.White);
+            _timer = MakeLabel(PulseFont(4), Color.White);
             _logo = new PictureBox { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Transparent };
             _qr = new PictureBox { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White };
-            _qrHint = MakeLabel(new Font("Segoe UI", 12, FontStyle.Bold), Color.White);
+            _qrHint = MakeLabel(_art.LabelFont("body", 12, FontStyle.Bold), Color.White);
             _qrHint.Text = T("scan");
             Controls.AddRange([_logo, _title, _objective, _conditions, _ready, _timer, _qr, _qrHint]);
         }
@@ -493,6 +492,7 @@ public sealed class ChallengeAnnounceOverlayService : BackgroundService
         private static Label MakeLabel(Font font, Color color) => new()
         {
             Font = font,
+            UseCompatibleTextRendering = true,
             ForeColor = color,
             BackColor = Color.Transparent,
             TextAlign = ContentAlignment.MiddleCenter
@@ -530,6 +530,12 @@ public sealed class ChallengeAnnounceOverlayService : BackgroundService
             // « Tenez-vous prêt ! / Le jeu se lance… ».
             var resultMode = !string.IsNullOrEmpty(resultLine);
             _view = appearance ?? NelfePlayThemeViews.Get(resultMode ? "challenge-result" : "challenge-announce");
+            _art.Select(_view);
+            _title.Font = _objective.Font = _art.LabelFont("title", 26, FontStyle.Bold);
+            _conditions.Font = _art.LabelFont("body", 13.5f, FontStyle.Bold);
+            _ready.Font = _art.LabelFont("title", 22, FontStyle.Bold);
+            _qrHint.Font = _art.LabelFont("body", 12, FontStyle.Bold);
+            _timer.Font = PulseFont(4);
             _timerText = _view.DrawingColor("timer", Color.White);
             BackColor = Color.FromArgb(255, _view.DrawingColor("background", Color.FromArgb(8, 8, 14)));
             _backdrop.Opacity = _view.Number("backdropOpacity", 0.7, 0.1, 1);
@@ -541,7 +547,7 @@ public sealed class ChallengeAnnounceOverlayService : BackgroundService
             if (resultMode)
             {
                 _timer.Text = resultBig ?? string.Empty;
-                _timer.Font = _pulseFonts[2];
+                _timer.Font = PulseFont(2);
                 _timer.ForeColor = _view.DrawingColor("result", Color.FromArgb(255, 210, 87));
                 _ready.Text = resultLine;
                 _conditions.Text = string.Empty;
@@ -556,7 +562,7 @@ public sealed class ChallengeAnnounceOverlayService : BackgroundService
                 _conditions.Text = conditions.Length > 0 ? "🔒 " + conditions : T("open_to_all");
             }
 
-            SwapImage(ref _background, fanartPath is null ? null : Image.FromFile(fanartPath));
+            SwapImage(ref _background, fanartPath is null || !_view.Flag("showFanart", true) ? null : Image.FromFile(fanartPath));
             var previousLogo = _logo.Image;
             _logo.Image = logoPath is null ? null : Image.FromFile(logoPath);
             previousLogo?.Dispose();
@@ -590,6 +596,7 @@ public sealed class ChallengeAnnounceOverlayService : BackgroundService
                 _logo.Image?.Dispose();
                 _qr.Image?.Dispose();
                 _background?.Dispose();
+                _art.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -603,6 +610,7 @@ public sealed class ChallengeAnnounceOverlayService : BackgroundService
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
+            _art.DrawFrame(e.Graphics, ClientRectangle, BackColor);
             if (_background is not null)
             {
                 // Fanart plein cadre (cover) assombri pour la lisibilité.
