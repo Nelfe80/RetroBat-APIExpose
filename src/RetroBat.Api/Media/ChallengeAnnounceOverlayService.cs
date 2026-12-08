@@ -331,7 +331,14 @@ public sealed class ChallengeAnnounceOverlayService : BackgroundService
         return Screen.FromRectangle(Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom));
     }
 
-    private sealed class AnnounceForm : Form
+    internal static Rectangle ViewBounds(NelfePlayViewStyle view, string role, Rectangle available, Rectangle fallback)
+    {
+        if (view.Region(role) is not { } region) return fallback;
+        var box = Rectangle.Round(region.Map(available));
+        return box.Width > 0 && box.Height > 0 ? box : fallback;
+    }
+
+    internal sealed class AnnounceForm : Form
     {
         [DllImport("user32.dll")]
         private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
@@ -353,6 +360,8 @@ public sealed class ChallengeAnnounceOverlayService : BackgroundService
         private Image? _background;
         private DateTime? _startsAtUtc;
         private int _pulseStep;
+        private NelfePlayViewStyle _view = NelfePlayViewStyle.Empty;
+        private Color _timerText = Color.White;
 
         // 70 → 140 pt en ~10 pas de 40 ms : le chiffre « saute » à l'écran.
         private static readonly Font[] _pulseFonts = Enumerable.Range(0, 11)
@@ -454,15 +463,15 @@ public sealed class ChallengeAnnounceOverlayService : BackgroundService
                     // Grossit (70 → 140 pt) et fond : entrée franche, sortie douce.
                     _timer.Font = _pulseFonts[Math.Min(_pulseFonts.Length - 1, _pulseStep)];
                     _timer.ForeColor = _pulseStep <= 4
-                        ? Blend(Color.FromArgb(70, 70, 85), Color.White, _pulseStep / 4.0)
+                        ? Blend(Color.FromArgb(70, 70, 85), _timerText, _pulseStep / 4.0)
                         : _pulseStep >= 16
-                            ? Blend(Color.White, Color.FromArgb(110, 110, 125), Math.Min(1.0, (_pulseStep - 16) / 8.0))
-                            : Color.White;
+                            ? Blend(_timerText, Color.FromArgb(110, 110, 125), Math.Min(1.0, (_pulseStep - 16) / 8.0))
+                            : _timerText;
                 }
                 else
                 {
                     _timer.Font = _pulseFonts[2];
-                    _timer.ForeColor = Color.White;
+                    _timer.ForeColor = _timerText;
                 }
             };
             _countdown.Start();
@@ -510,7 +519,7 @@ public sealed class ChallengeAnnounceOverlayService : BackgroundService
         public void Configure(
             string gameName, string objective, string conditions, DateTime? startsAtUtc,
             string? fanartPath, string? logoPath, byte[]? qrBytes,
-            string? resultBig = null, string? resultLine = null)
+            string? resultBig = null, string? resultLine = null, NelfePlayViewStyle? appearance = null)
         {
             _startsAtUtc = startsAtUtc;
             _title.Text = gameName;
@@ -520,11 +529,20 @@ public sealed class ChallengeAnnounceOverlayService : BackgroundService
             // chrono, ligne temps/score au-dessus. Pas de countdown ni de résidu
             // « Tenez-vous prêt ! / Le jeu se lance… ».
             var resultMode = !string.IsNullOrEmpty(resultLine);
+            _view = appearance ?? NelfePlayThemeViews.Get(resultMode ? "challenge-result" : "challenge-announce");
+            _timerText = _view.DrawingColor("timer", Color.White);
+            BackColor = Color.FromArgb(255, _view.DrawingColor("background", Color.FromArgb(8, 8, 14)));
+            _backdrop.Opacity = _view.Number("backdropOpacity", 0.7, 0.1, 1);
+            _title.ForeColor = _view.DrawingColor("title", Color.White);
+            _objective.ForeColor = _view.DrawingColor("objective", Color.FromArgb(255, 210, 87));
+            _conditions.ForeColor = _view.DrawingColor("conditions", Color.FromArgb(200, 200, 215));
+            _ready.ForeColor = _view.DrawingColor("status", Color.White);
+            _qrHint.ForeColor = _view.DrawingColor("qrHint", Color.White);
             if (resultMode)
             {
                 _timer.Text = resultBig ?? string.Empty;
                 _timer.Font = _pulseFonts[2];
-                _timer.ForeColor = Color.FromArgb(255, 210, 87);
+                _timer.ForeColor = _view.DrawingColor("result", Color.FromArgb(255, 210, 87));
                 _ready.Text = resultLine;
                 _conditions.Text = string.Empty;
             }
@@ -547,13 +565,33 @@ public sealed class ChallengeAnnounceOverlayService : BackgroundService
             if (qrBytes is not null)
             {
                 using var stream = new MemoryStream(qrBytes);
+                using var decoded = Image.FromStream(stream);
                 var previousQr = _qr.Image;
-                _qr.Image = Image.FromStream(stream);
+                _qr.Image = new Bitmap(decoded);
                 previousQr?.Dispose();
             }
-
+            else
+            {
+                var previousQr = _qr.Image;
+                _qr.Image = null;
+                previousQr?.Dispose();
+            }
             _qr.Visible = _qrHint.Visible = _qr.Image is not null;
             Invalidate();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _reassert.Dispose();
+                _countdown.Dispose();
+                _backdrop.Dispose();
+                _logo.Image?.Dispose();
+                _qr.Image?.Dispose();
+                _background?.Dispose();
+            }
+            base.Dispose(disposing);
         }
 
         private static void SwapImage(ref Image? slot, Image? next)
@@ -573,7 +611,7 @@ public sealed class ChallengeAnnounceOverlayService : BackgroundService
                 var h = _background.Height * scale;
                 e.Graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
                 e.Graphics.DrawImage(_background, (Width - w) / 2, (Height - h) / 2, w, h);
-                using var veil = new SolidBrush(Color.FromArgb(170, 8, 8, 14));
+                using var veil = new SolidBrush(_view.DrawingColor("scrim", Color.FromArgb(170, 8, 8, 14)));
                 e.Graphics.FillRectangle(veil, ClientRectangle);
             }
         }
@@ -584,6 +622,7 @@ public sealed class ChallengeAnnounceOverlayService : BackgroundService
             var area = screen.Bounds;
             Size = new Size((int)(area.Width * 0.8), (int)(area.Height * 0.8));
             Location = new Point(area.X + (area.Width - Width) / 2, area.Y + (area.Height - Height) / 2);
+            Bounds = ViewBounds(_view, "content", area, Bounds);
             _backdrop.Bounds = area;
 
             var w = Width;
@@ -594,7 +633,7 @@ public sealed class ChallengeAnnounceOverlayService : BackgroundService
             _title.Bounds = new Rectangle(0, (int)(h * 0.05), w, (int)(h * 0.13));
             _objective.Bounds = new Rectangle((int)(w * 0.04), (int)(h * 0.23), (int)(w * 0.92), (int)(h * 0.14));
             _conditions.Bounds = new Rectangle((int)(w * 0.05), (int)(h * 0.375), (int)(w * 0.9), (int)(h * 0.06));
-            if (_qr.Visible)
+            if (_qr.Image is not null)
             {
                 // Bas en DEUX colonnes : QR GÉANT à gauche (on le scanne à
                 // plusieurs mètres), « Tenez-vous prêt ! » + chrono à droite -
@@ -614,6 +653,15 @@ public sealed class ChallengeAnnounceOverlayService : BackgroundService
                 _ready.Bounds = new Rectangle(0, (int)(h * 0.45), w, (int)(h * 0.09));
                 _timer.Bounds = new Rectangle(0, (int)(h * 0.54), w, (int)(h * 0.32));
             }
+            void Place(Control control, string role) => control.Bounds = ViewBounds(_view, role, ClientRectangle, control.Bounds);
+            Place(_logo, "logo");
+            Place(_title, "title");
+            Place(_objective, "objective");
+            Place(_conditions, "conditions");
+            Place(_ready, _qr.Image is null ? "status" : "statusWithQr");
+            Place(_timer, _qr.Image is null ? "value" : "valueWithQr");
+            Place(_qr, "qr");
+            Place(_qrHint, "qrHint");
             Invalidate();
         }
     }

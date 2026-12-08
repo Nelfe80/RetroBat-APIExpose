@@ -185,6 +185,26 @@ public sealed class ReplayOverlayService : BackgroundService
         try { context.ExitThread(); } catch { /* arrêt best-effort */ }
     }
 
+    internal sealed class ReplayBarAppearance(NelfePlayViewStyle view)
+    {
+        public Color Background { get; } = view.DrawingColor("background", ColorTranslator.FromHtml("#0B1524"));
+        public Color Track { get; } = view.DrawingColor("track", ColorTranslator.FromHtml("#1B2B45"));
+        public Color Run { get; } = view.DrawingColor("run", ColorTranslator.FromHtml("#2E63B2"));
+        public Color Checkpoint { get; } = view.DrawingColor("checkpoint", ColorTranslator.FromHtml("#3A4E70"));
+        public Color Cursor { get; } = view.DrawingColor("cursor", ColorTranslator.FromHtml("#F4F7FF"));
+        public Color Text { get; } = view.DrawingColor("text", ColorTranslator.FromHtml("#DCE6F5"));
+        public Color Secondary { get; } = view.DrawingColor("secondary", ColorTranslator.FromHtml("#8AA0C2"));
+        public Color Accent { get; } = view.DrawingColor("accent", ColorTranslator.FromHtml("#5EA0FF"));
+        public Color Record { get; } = view.DrawingColor("record", ColorTranslator.FromHtml("#F5B940"));
+        public Color Heat { get; } = view.DrawingColor("heat", Color.FromArgb(140, 255, 150, 70));
+        public Color HeatLine { get; } = view.DrawingColor("heatLine", Color.FromArgb(220, 255, 176, 90));
+        public int SidePadding { get; } = (int)view.Number("sidePadding", 30, 4, 60);
+        public int TrackHeight { get; } = (int)view.Number("trackHeight", 8, 3, 14);
+        public int TrackTop { get; } = (int)view.Number("trackTop", 16, 8, 20);
+        public int RowTop { get; } = (int)view.Number("rowTop", 42, 42, 62);
+        public double Opacity { get; } = view.Number("opacity", 0.9, 0.35, 1);
+    }
+
     // ─────────────────────────────────────────────────────────────────────────────────────────
     // Fenêtre overlay : bande en bas de l'écran de jeu, topmost, sans focus, sans barre des tâches.
     // ─────────────────────────────────────────────────────────────────────────────────────────
@@ -192,23 +212,8 @@ public sealed class ReplayOverlayService : BackgroundService
     {
         private const int BarHeight = HauteurPleine;
         private bool _reduite;
-        private const int SidePadding = 30;
-        private const int TrackTop = 16;
-        private const int TrackHeight = 8;
-        private const int RowTop = 42;   // haut de la rangée de contrôles ES
         private const int GlyphSize = 40; // taille d'un glyphe de touche
         private const double AutoHideLingerSeconds = 1.2; // petit délai avant de cacher en fin de lecture
-
-        private static readonly Color BackColorDark = ColorTranslator.FromHtml("#0B1524");
-        private static readonly Color TrackColor = ColorTranslator.FromHtml("#1B2B45");
-        private static readonly Color RunColor = ColorTranslator.FromHtml("#2E63B2");
-        private static readonly Color CheckpointColor = ColorTranslator.FromHtml("#3A4E70");
-        private static readonly Color CursorColor = ColorTranslator.FromHtml("#F4F7FF");
-        private static readonly Color TextColor = ColorTranslator.FromHtml("#DCE6F5");
-        private static readonly Color TextDimColor = ColorTranslator.FromHtml("#8AA0C2");
-        private static readonly Color AccentColor = ColorTranslator.FromHtml("#5EA0FF");
-        private static readonly Color NelfeWhite = ColorTranslator.FromHtml("#FFFFFF");   // logo NelfePlay
-        private static readonly Color GoldColor = ColorTranslator.FromHtml("#F5B940");    // badge « vérifié/certifié »
 
         private readonly Func<ReplayPlaybackService.StateSnapshot> _snapshotProvider;
         private readonly Func<string, IReadOnlyList<ReplayReaction>> _loadReactions;
@@ -255,7 +260,7 @@ public sealed class ReplayOverlayService : BackgroundService
             StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = false;
             TopMost = true;
-            BackColor = BackColorDark;
+            BackColor = Color.Black;
             Opacity = 0d;
             Size = new Size(800, BarHeight); // recalculé à l'affichage
 
@@ -422,7 +427,8 @@ public sealed class ReplayOverlayService : BackgroundService
             var area = screen?.Bounds ?? Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080);
             Size = new Size(area.Width, HauteurCourante);
             Location = new Point(area.Left, area.Bottom - HauteurCourante);
-            Opacity = 0.9d;
+            _surface.Appearance = new ReplayBarAppearance(NelfePlayThemeViews.Get("replay-playback"));
+            Opacity = _surface.Appearance.Opacity;
             if (!Visible) Show();
             ForceTopmostNoActivate();
             _surface.Invalidate();
@@ -505,6 +511,8 @@ public sealed class ReplayOverlayService : BackgroundService
         // ─────────────────────────────────────────────────────────────────────────────────────
         private sealed class OverlaySurface : Panel
         {
+            internal ReplayBarAppearance Appearance { get; set; } = new(NelfePlayThemeViews.Get("replay-playback"));
+
             private readonly Func<ReplayPlaybackService.StateSnapshot> _get;
             private readonly Func<float[]?> _curve;
             private readonly Func<IReadOnlyList<ReactionMarker>> _markers;
@@ -545,9 +553,9 @@ public sealed class ReplayOverlayService : BackgroundService
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
 
-                using (var bg = new SolidBrush(BackColorDark)) g.FillRectangle(bg, ClientRectangle);
+                using (var bg = new SolidBrush(Appearance.Background)) g.FillRectangle(bg, ClientRectangle);
                 // liseré supérieur accent
-                using (var top = new Pen(AccentColor, 2f)) g.DrawLine(top, 0, 0, Width, 0);
+                using (var top = new Pen(Appearance.Accent, 2f)) g.DrawLine(top, 0, 0, Width, 0);
 
                 if (_reduite())
                 {
@@ -557,21 +565,21 @@ public sealed class ReplayOverlayService : BackgroundService
                 }
                 DrawTimeline(g, s);
                 // La carte d'abord : les rappels s'arretent avant son bord gauche.
-                var limite = s.Card is not null ? DrawRecordCard(g, s.Card) - 24f : Width - SidePadding;
+                var limite = s.Card is not null ? DrawRecordCard(g, s.Card) - 24f : Width - Appearance.SidePadding;
                 DrawStateAndHints(g, s, limite);
             }
 
             private void DrawTimeline(Graphics g, ReplayPlaybackService.StateSnapshot s)
-                => DrawTimeline(g, s, TrackTop, TrackHeight, 20f, 13f);
+                => DrawTimeline(g, s, Appearance.TrackTop, Appearance.TrackHeight, 20f, 13f);
 
             private void DrawTimeline(Graphics g, ReplayPlaybackService.StateSnapshot s, int y, int hauteurPiste, float tailleMarqueur, float hauteurCourbe)
             {
-                var left = SidePadding;
-                var right = Width - SidePadding;
+                var left = Appearance.SidePadding;
+                var right = Width - Appearance.SidePadding;
                 var w = Math.Max(1, right - left);
 
                 // piste
-                using (var track = new SolidBrush(TrackColor))
+                using (var track = new SolidBrush(Appearance.Track))
                     FillRounded(g, track, new Rectangle(left, y, w, hauteurPiste), hauteurPiste / 2);
 
                 var end = s.ReplayEndFrame ?? 0;
@@ -587,7 +595,7 @@ public sealed class ReplayOverlayService : BackgroundService
                 if (s.RunStartFrame is long rs && s.RunEndFrame is long re && re > rs)
                 {
                     var x0 = X(rs); var x1 = X(re);
-                    using var run = new SolidBrush(RunColor);
+                    using var run = new SolidBrush(Appearance.Run);
                     FillRounded(g, run, new Rectangle(x0, y, Math.Max(2, x1 - x0), hauteurPiste), hauteurPiste / 2);
                 }
 
@@ -596,7 +604,7 @@ public sealed class ReplayOverlayService : BackgroundService
                 var stepFrames = (long)Math.Round(5 * fps);
                 if (stepFrames > 0)
                 {
-                    using var tick = new Pen(CheckpointColor, 1f);
+                    using var tick = new Pen(Appearance.Checkpoint, 1f);
                     for (var f = stepFrames; f < end; f += stepFrames)
                     {
                         var x = X(f);
@@ -614,9 +622,9 @@ public sealed class ReplayOverlayService : BackgroundService
 
                 // curseur de lecture (position INTERPOLÉE pour un mouvement fluide)
                 var cx = X(Math.Clamp(_displayFrame(), 0, end));
-                using (var cur = new Pen(CursorColor, 2.5f))
+                using (var cur = new Pen(Appearance.Cursor, 2.5f))
                     g.DrawLine(cur, cx, y - 5, cx, y + hauteurPiste + 5);
-                using (var knob = new SolidBrush(CursorColor))
+                using (var knob = new SolidBrush(Appearance.Cursor))
                     g.FillEllipse(knob, cx - 4, y + (hauteurPiste / 2) - 4, 8, 8);
             }
 
@@ -634,9 +642,9 @@ public sealed class ReplayOverlayService : BackgroundService
                     pts[i + 1] = new PointF(x, baseY - curve[i] * H);
                 }
                 pts[^1] = new PointF(left + w, baseY);
-                using var fill = new SolidBrush(Color.FromArgb(140, 255, 150, 70)); // aire chaude
+                using var fill = new SolidBrush(Appearance.Heat); // aire chaude
                 g.FillPolygon(fill, pts);
-                using var line = new Pen(Color.FromArgb(220, 255, 176, 90), 1.5f);
+                using var line = new Pen(Appearance.HeatLine, 1.5f);
                 g.DrawLines(line, pts[1..^1]);
             }
 
@@ -661,11 +669,11 @@ public sealed class ReplayOverlayService : BackgroundService
 
             private void DrawStateAndHints(Graphics g, ReplayPlaybackService.StateSnapshot s, float limite)
             {
-                var mid = RowTop + GlyphSize / 2; // centre vertical de la rangée
-                var x = SidePadding;
+                var mid = Appearance.RowTop + GlyphSize / 2; // centre vertical de la rangée
+                var x = Appearance.SidePadding;
 
                 using var timeFont = new Font("Segoe UI", 22f, FontStyle.Bold, GraphicsUnit.Pixel);
-                using var textBrush = new SolidBrush(TextColor);
+                using var textBrush = new SolidBrush(Appearance.Text);
 
                 // état ▶/⏸ + temps mm:ss / mm:ss
                 DrawStateGlyph(g, new Rectangle(x, mid - 15, 24, 30), s.Paused);
@@ -677,7 +685,7 @@ public sealed class ReplayOverlayService : BackgroundService
                 x += (int)Math.Ceiling(tsz.Width) + 30;
 
                 // séparateur vertical
-                using (var sep = new Pen(TextDimColor)) g.DrawLine(sep, x - 15, RowTop + 4, x - 15, RowTop + GlyphSize - 4);
+                using (var sep = new Pen(Appearance.Secondary)) g.DrawLine(sep, x - 15, Appearance.RowTop + 4, x - 15, Appearance.RowTop + GlyphSize - 4);
 
                 // rappels ES-style : glyphe de touche + libellé MAJUSCULE
                 var libelles = Libelles();
@@ -727,7 +735,7 @@ public sealed class ReplayOverlayService : BackgroundService
             }
 
             /// <summary>Un rappel = pictogramme de touche + libellé. Renvoie le x du rappel suivant.</summary>
-            private static int DrawHint(Graphics g, int x, int mid, Font label, Brush textBrush, Glyphe glyphe, string text, Tenue tenue)
+            private int DrawHint(Graphics g, int x, int mid, Font label, Brush textBrush, Glyphe glyphe, string text, Tenue tenue)
             {
                 if (glyphe.Image is { } image)
                     g.DrawImage(image, x, mid - image.Height / 2, image.Width, image.Height);
@@ -757,11 +765,11 @@ public sealed class ReplayOverlayService : BackgroundService
             /// <summary>Dessine la carte du record a droite de la barre ; renvoie son bord gauche.</summary>
             private float DrawRecordCard(Graphics g, ReplayPlaybackService.ReplayCard card)
             {
-                var midY = RowTop + GlyphSize / 2;
+                var midY = Appearance.RowTop + GlyphSize / 2;
 
                 // logo NelfePlay (branding, extrême droite)
                 const int logoSize = 60;
-                var logoBox = new Rectangle(Width - SidePadding - logoSize, midY - logoSize / 2, logoSize, logoSize);
+                var logoBox = new Rectangle(Width - Appearance.SidePadding - logoSize, midY - logoSize / 2, logoSize, logoSize);
                 DrawNelfePlayLogo(g, logoBox);
 
                 using var labelFont = new Font("Segoe UI Semibold", 13f, FontStyle.Regular, GraphicsUnit.Pixel);
@@ -769,9 +777,9 @@ public sealed class ReplayOverlayService : BackgroundService
                 using var rankFont = new Font("Segoe UI", 17f, FontStyle.Bold, GraphicsUnit.Pixel);
                 using var playerFont = new Font("Segoe UI Semibold", 15f, FontStyle.Regular, GraphicsUnit.Pixel);
                 using var infoFont = new Font("Segoe UI Semibold", 14f, FontStyle.Regular, GraphicsUnit.Pixel);
-                using var white = new SolidBrush(TextColor);
-                using var dim = new SolidBrush(TextDimColor);
-                using var gold = new SolidBrush(GoldColor);
+                using var white = new SolidBrush(Appearance.Text);
+                using var dim = new SolidBrush(Appearance.Secondary);
+                using var gold = new SolidBrush(Appearance.Record);
                 // Sans marge cachee autour du texte : les ecarts sont ceux qu'on ecrit.
                 using var typo = StringFormat.GenericTypographic;
 
@@ -858,16 +866,16 @@ public sealed class ReplayOverlayService : BackgroundService
             private static void DrawNelfePlayLogo(Graphics g, Rectangle box)
             {
                 var s = box.Width / 1000f;
-                using (var pen = new Pen(NelfeWhite, Math.Max(1.5f, 40f * s)))
+                using (var pen = new Pen(Color.White, Math.Max(1.5f, 40f * s)))
                     g.DrawEllipse(pen, box.Left + 20f * s, box.Top + 20f * s, 960f * s, 960f * s);
-                using var b = new SolidBrush(NelfeWhite);
+                using var b = new SolidBrush(Color.White);
                 DrawNMark(g, box, 230f, 0.54f, b);
             }
 
-            private static void DrawVerifiedBadge(Graphics g, Rectangle box, bool certified)
+            private void DrawVerifiedBadge(Graphics g, Rectangle box, bool certified)
             {
                 var s = box.Width / 1000f;
-                var color = certified ? GoldColor : CheckpointColor; // or si certifié, gris sinon (emplacement)
+                var color = certified ? Appearance.Record : Appearance.Checkpoint; // or si certifié, gris sinon (emplacement)
                 var hex = new PointF[Hex.Length];
                 for (var i = 0; i < Hex.Length; i++)
                     hex[i] = new PointF(box.Left + Hex[i].X * s, box.Top + Hex[i].Y * s);
@@ -877,9 +885,9 @@ public sealed class ReplayOverlayService : BackgroundService
                 DrawNMark(g, box, 260f, 0.48f, b);
             }
 
-            private static void DrawStateGlyph(Graphics g, Rectangle box, bool paused)
+            private void DrawStateGlyph(Graphics g, Rectangle box, bool paused)
             {
-                using var brush = new SolidBrush(AccentColor);
+                using var brush = new SolidBrush(Appearance.Accent);
                 if (paused)
                 {
                     var bw = box.Width / 3;
@@ -899,13 +907,13 @@ public sealed class ReplayOverlayService : BackgroundService
             }
 
             /// <summary>Croix directionnelle : base grise, le(s) bras actif(s) en bleu accent.</summary>
-            private static void DrawDpad(Graphics g, Rectangle box, Dir dir)
+            private void DrawDpad(Graphics g, Rectangle box, Dir dir)
             {
                 var t = box.Width / 3;
                 var midX = box.Left + t;
                 var midY = box.Top + t;
-                using var baseB = new SolidBrush(CheckpointColor);
-                using var accB = new SolidBrush(AccentColor);
+                using var baseB = new SolidBrush(Appearance.Checkpoint);
+                using var accB = new SolidBrush(Appearance.Accent);
 
                 // croix de base
                 FillRounded(g, baseB, new Rectangle(midX, box.Top, t, box.Height), 4);
@@ -936,7 +944,7 @@ public sealed class ReplayOverlayService : BackgroundService
             }
 
             /// <summary>Badge de touche « START » (contour accent + texte). Renvoie sa largeur.</summary>
-            private static int DrawStartBadge(Graphics g, int x, int mid)
+            private int DrawStartBadge(Graphics g, int x, int mid)
             {
                 using var f = PoliceDuBadgeStart();
                 const string t = "START";
@@ -944,8 +952,8 @@ public sealed class ReplayOverlayService : BackgroundService
                 var w = LargeurDuBadgeStart(g);
                 const int h = 26;
                 var rect = new Rectangle(x, mid - h / 2, w, h);
-                using (var pen = new Pen(AccentColor, 1.5f)) DrawRounded(g, pen, rect, 7);
-                using var b = new SolidBrush(AccentColor);
+                using (var pen = new Pen(Appearance.Accent, 1.5f)) DrawRounded(g, pen, rect, 7);
+                using var b = new SolidBrush(Appearance.Accent);
                 g.DrawString(t, f, b, x + (w - tw.Width) / 2, mid - tw.Height / 2);
                 return w;
             }

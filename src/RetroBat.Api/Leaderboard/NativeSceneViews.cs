@@ -52,25 +52,55 @@ internal sealed record NativeSceneView(object Definition, object Patch, Action<s
 
 internal static class NativeSceneViews
 {
-    internal static NativeSceneView? Build(ContenuMultiplayer content, EsPresentationContext context, string id)
+    internal static NativeSceneView? Build(ContenuMultiplayer content, EsPresentationContext context, string id, NelfePlayViewStyle? style = null)
     {
         if (content.Fin is not { EsReturn: { } game, NativeAction: { } onAction, SansBoutons: false } fin ||
             !game.IsRestored(context) || fin.Joueurs.Count is < 1 or > 4 || fin.Progression is not null) return null;
+        style ??= NelfePlayThemeViews.Get("results");
+        var viewport = style.Region("content") ?? new ThemeRegion(0, 0, 1, 1);
+        ThemeRegion Place(double x, double y, double w, double h)
+            => new(viewport.X + x * viewport.W, viewport.Y + y * viewport.H, w * viewport.W, h * viewport.H);
+
+        var header = style.Region("header");
+        var players = style.Region("players");
+        ThemeRegion ElementArea(string key, double x, double y, double w, double h)
+        {
+            ThemeRegion? target = null;
+            ThemeRegion origin = new(0, 0, 1, 1);
+            if (key.StartsWith("player", StringComparison.Ordinal))
+            {
+                target = players;
+                origin = new(.05, .16, .90, .56);
+            }
+            else if (key is "logo" or "game" or "title")
+            {
+                target = header;
+                origin = new(0, 0, 1, .145);
+            }
+            return target is null ? Place(x, y, w, h) :
+                Place(target.X + (x - origin.X) / origin.W * target.W, target.Y + (y - origin.Y) / origin.H * target.H,
+                    w / origin.W * target.W, h / origin.H * target.H);
+        }
+
         var elements = new List<object>();
         bool fits = true;
         void Text(string key, string? text, double x, double y, double w, double h, double size)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
             if (Encoding.UTF8.GetByteCount(text) > 2048) { fits = false; return; }
-            elements.Add(new { id = key, type = "text", x, y, w, h, text, align = "center", fontSize = size });
+            var area = ElementArea(key, x, y, w, h);
+            var color = key is "title" or "confirm" ? style.Color("accent", "FFFFFFFF") : style.Color("text", "FFFFFFFF");
+            elements.Add(new { id = key, type = "text", x = area.X, y = area.Y, w = area.W, h = area.H, text,
+                align = "center", fontSize = Math.Min(.25, size * area.H / h), color });
         }
         void Image(string key, string? path, double x, double y, double w, double h)
         {
-            if (!string.IsNullOrEmpty(path) && Path.IsPathFullyQualified(path) && File.Exists(path))
-                elements.Add(new { id = key, type = "image", x, y, w, h, path });
+            if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path) || !File.Exists(path)) return;
+            var area = key == "backdrop" ? new ThemeRegion(x, y, w, h) : ElementArea(key, x, y, w, h);
+            elements.Add(new { id = key, type = "image", x = area.X, y = area.Y, w = area.W, h = area.H, path });
         }
         Image("backdrop", fin.Fanart, 0, 0, 1, 1);
-        elements.Add(new { id = "shade", type = "rect", x = 0, y = 0, w = 1, h = 1, color = "101928E8" });
+        elements.Add(new { id = "shade", type = "rect", x = 0, y = 0, w = 1, h = 1, color = style.Color("shade", "101928E8") });
         Image("logo", fin.Logo, .015, .02, .14, .105);
         Text("title", fin.Titre, .165, .02, .67, .07, .055);
         Text("game", Join(fin.Jeu, fin.Duree, fin.Badge), .03, .095, .94, .045, .03);
@@ -102,7 +132,8 @@ internal static class NativeSceneViews
         if (!fin.ConfirmRematch && fin.Jauge is { Parts.Count: 2 } gauge && gauge.Parts.All(p => double.IsFinite(p.Part) && p.Part is >= 0 and <= 1))
         {
             Text("ratioTitle", gauge.Libelle, .1, .767, .8, .031, .022);
-            elements.Add(new { id = "ratio", type = "gauge", x = .15, y = .80, w = .70, h = .014,
+            var area = Place(.15, .80, .70, .014);
+            elements.Add(new { id = "ratio", type = "gauge", x = area.X, y = area.Y, w = area.W, h = area.H,
                 value = gauge.Parts[0].Part, color = StylesDesEcrans.CouleurDeLaPlace(gauge.Parts[0].Place) + "FF",
                 trackColor = StylesDesEcrans.CouleurDeLaPlace(gauge.Parts[1].Place) + "FF" });
         }
@@ -117,7 +148,8 @@ internal static class NativeSceneViews
                 var part = ratio.Parts[j];
                 var width = .7 * part.Part / total;
                 if (width <= 0) continue;
-                elements.Add(new { id = "ratio" + j, type = "rect", x, y = .80, w = width, h = .014,
+                var area = Place(x, .80, width, .014);
+                elements.Add(new { id = "ratio" + j, type = "rect", x = area.X, y = area.Y, w = area.W, h = area.H,
                     color = StylesDesEcrans.CouleurDeLaPlace(part.Place) + "FF" });
                 x += width;
             }
@@ -127,7 +159,7 @@ internal static class NativeSceneViews
             id = fin.ConfirmRematch ? "rematch" : "prepare-rematch", label = fin.Textes.Revanche } };
         if (actions.Any(a => string.IsNullOrWhiteSpace(a.label) || Encoding.UTF8.GetByteCount(a.label) > 160)) return null;
         if (!fits || elements.Count > 64 || fin.Classement is { Count: > 0 }) return null;
-        var layout = new { elements, fadeMs = 150 };
+        var layout = new { elements, fadeMs = (int)style.Number("fadeMs", 150, 0, 1000) };
         return new(new { id, phase = "result", selectionSequence = context.SelectionSequence,
             session = game.Session, leaseSeconds = 15, layout, actions }, new { layout, actions }, onAction);
     }

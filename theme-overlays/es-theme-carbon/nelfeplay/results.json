@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "regions": {
+    "content": {
+      "x": 0.02,
+      "y": 0.015,
+      "w": 0.96,
+      "h": 0.97
+    },
+    "header": {
+      "x": 0.015,
+      "y": 0.008,
+      "w": 0.97,
+      "h": 0.137
+    }
+  },
+  "colors": {
+    "shade": "191D2099",
+    "accent": "${baseColor}",
+    "text": "E9EEF2"
+  },
+  "numbers": {
+    "fadeMs": 180
+  }
+}

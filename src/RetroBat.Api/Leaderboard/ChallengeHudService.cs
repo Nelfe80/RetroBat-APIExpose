@@ -335,6 +335,19 @@ public sealed class ChallengeHudService : IHostedService, IDisposable
 
     // ── La fenetre ───────────────────────────────────────────────────────────
 
+    internal static Rectangle HudBounds(Rectangle screen, NelfePlayViewStyle view)
+    {
+        if (view.Region("content") is { } region)
+        {
+            var box = Rectangle.Round(region.Map(screen));
+            if (box.Width >= 64 && box.Height >= 24) return box;
+        }
+        var width = (int)(screen.Width * 0.165);
+        var height = (int)(screen.Height * 0.072);
+        var margin = (int)(screen.Height * 0.018);
+        return new Rectangle(screen.Right - width - margin, screen.Top + margin, width, height);
+    }
+
     private sealed class Cartouche : Form
     {
         private readonly ChallengeHudService _service;
@@ -343,6 +356,7 @@ public sealed class ChallengeHudService : IHostedService, IDisposable
         private readonly System.Windows.Forms.Timer _gardien;
         private Image? _sceau;
         private int _hauteurEcran = 1080;
+        private NelfePlayViewStyle _view = NelfePlayViewStyle.Empty;
 
         public Cartouche(ChallengeHudService service, Rectangle ecran)
         {
@@ -391,12 +405,10 @@ public sealed class ChallengeHudService : IHostedService, IDisposable
             if (IsHandleCreated && InvokeRequired) { BeginInvoke(() => Placer(ecran)); return; }
             _hauteurEcran = ecran.Height;
             // Discret : il accompagne la partie, il ne la couvre pas.
-            var largeur = (int) (ecran.Width * 0.165);
-            var hauteur = (int) (ecran.Height * 0.072);
-            var marge = (int) (ecran.Height * 0.018);
-            Bounds = new Rectangle(ecran.Right - largeur - marge, ecran.Top + marge, largeur, hauteur);
+            _view = NelfePlayThemeViews.Get("challenge-hud");
+            Bounds = HudBounds(ecran, _view);
             // Coins arrondis par une REGION : decoupe statique, aucune transparence a composer.
-            using var chemin = Arrondi(new RectangleF(0, 0, largeur, hauteur), hauteur * 0.14f);
+            using var chemin = Arrondi(new RectangleF(0, 0, Width, Height), Height * 0.14f);
             Region = new Region(chemin);
         }
 
@@ -424,11 +436,11 @@ public sealed class ChallengeHudService : IHostedService, IDisposable
             g.TextRenderingHint = TextRenderingHint.AntiAlias;
 
             // Le fond : le gris du menu d'ES, et un liseré de la couleur de selection.
-            using (var fond = new SolidBrush(Couleur(s.BackgroundColor)))
+            using (var fond = new SolidBrush(_view.DrawingColor("background", Couleur(s.BackgroundColor))))
             {
                 g.FillRectangle(fond, 0, 0, Width, Height);
             }
-            using (var lisere = new Pen(Color.FromArgb(255, 60, 60, 60), 1f))
+            using (var lisere = new Pen(_view.DrawingColor("border", Color.FromArgb(255, 60, 60, 60)), 1f))
             using (var chemin = Arrondi(new RectangleF(1, 1, Width - 3, Height - 3), Height * 0.14f))
             {
                 g.DrawPath(lisere, chemin);
@@ -447,7 +459,7 @@ public sealed class ChallengeHudService : IHostedService, IDisposable
             var hautLigne = Height * 0.28f;
             if (etat.Tete is { } tete)
             {
-                using var gris = new SolidBrush(Couleur(s.TextColor));
+                using var gris = new SolidBrush(_view.DrawingColor("secondary", Couleur(s.TextColor)));
                 g.DrawString($"#1 {tete.Joueur.ToUpperInvariant()}", policePetite, gris, new RectangleF(marge, marge * 0.6f, Width * 0.62f, hautLigne), gauche);
                 g.DrawString(tete.Valeur.ToString("N0", System.Globalization.CultureInfo.CurrentCulture), policePetite, gris, new RectangleF(0, marge * 0.6f, Width - marge, hautLigne), droite);
             }
@@ -468,14 +480,14 @@ public sealed class ChallengeHudService : IHostedService, IDisposable
                 // La fleche verte, IMMOBILE : on a gagne au moins un rang.
                 var h = hCible * 0.42f;
                 var y0 = yCible + (hCible - h) / 2f;
-                using var vert = new SolidBrush(Color.FromArgb(255, 60, 203, 90));
+                using var vert = new SolidBrush(_view.DrawingColor("rankGain", Color.FromArgb(255, 60, 203, 90)));
                 g.FillPolygon(vert, new[] { new PointF(x + h / 2f, y0), new PointF(x + h, y0 + h), new PointF(x, y0 + h) });
                 x += h + marge * 0.5f;
             }
 
             // Le nom en gris du menu, le score seul en blanc : l'oeil ne va qu'a ce qui compte.
-            using var blanc = new SolidBrush(Couleur(s.TitleColor));
-            using var grisNom = new SolidBrush(Couleur(s.TextColor));
+            using var blanc = new SolidBrush(_view.DrawingColor("score", Couleur(s.TitleColor)));
+            using var grisNom = new SolidBrush(_view.DrawingColor("secondary", Couleur(s.TextColor)));
             if (etat.Cible is { } cible)
             {
                 var valeur = cible.Valeur.ToString("N0", System.Globalization.CultureInfo.CurrentCulture);

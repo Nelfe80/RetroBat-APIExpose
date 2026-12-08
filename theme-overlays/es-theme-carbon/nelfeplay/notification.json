@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "regions": {
+    "background": {
+      "x": 0.55,
+      "y": 0.045,
+      "w": 0.425,
+      "h": 0.145
+    },
+    "message": {
+      "x": 0.568,
+      "y": 0.06,
+      "w": 0.388,
+      "h": 0.114
+    }
+  },
+  "colors": {
+    "background": "222426F2",
+    "text": "F1F1F1"
+  },
+  "numbers": {
+    "fontSize": 0.029,
+    "fadeMs": 180
+  }
+}

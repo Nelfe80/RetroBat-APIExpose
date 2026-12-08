@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "regions": {
+    "leftPlayer":  { "x": 0.03, "y": 0.015, "w": 0.94, "h": 0.97 },
+    "rightPlayer": { "x": 0.03, "y": 0.015, "w": 0.94, "h": 0.97 }
+  },
+  "colors": {
+    "background": "242424FF",
+    "veil": "100F1280",
+    "text": "FAFAFAFF",
+    "secondary": "B6BEC7FF",
+    "rank": "F5C459FF",
+    "wins": "FFD567FF",
+    "streak": "FA8158FF"
+  },
+  "numbers": { "edgeWidth": 7, "portraitScale": 1.05 }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "regions": {
+    "legend":   { "x": 0.04, "y": 0.025, "w": 0.92, "h": 0.10 },
+    "charge":   { "x": 0.35, "y": 0.66,  "w": 0.30, "h": 0.32 },
+    "reaction": { "x": 0.16, "y": 0.38,  "w": 0.68, "h": 0.20 }
+  },
+  "colors": {
+    "legendBackground": "242424E8",
+    "legendText": "FAFAFAFF",
+    "glyphTint": "FAFAFAFF",
+    "track": "979797BF",
+    "chargeBackground": "242424D9"
+  }
+}

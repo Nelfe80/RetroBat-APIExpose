@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "regions": {
+    "corner": { "x": 0.02, "y": 0.02, "w": 0.96, "h": 0.96 },
+    "center": { "x": 0.05, "y": 0.05, "w": 0.90, "h": 0.90 },
+    "banner": { "x": 0.02, "y": 0.02, "w": 0.96, "h": 0.96 }
+  },
+  "colors": {
+    "background": "242424FF",
+    "brand": "${groupColor}",
+    "text": "FAFAFAFF",
+    "secondary": "B8B8B8FF"
+  },
+  "numbers": { "opacity": 0.94, "bannerOpacity": 0.96 }
+}

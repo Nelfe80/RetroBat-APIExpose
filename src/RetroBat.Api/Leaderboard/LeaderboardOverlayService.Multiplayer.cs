@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using RetroBat.Domain.Paths;
+using RetroBat.Api.Infrastructure;
 
 namespace RetroBat.Api.Leaderboard;
 
@@ -1591,13 +1592,15 @@ public sealed partial class LeaderboardOverlayService
 
 public sealed partial class LeaderboardOverlayService
 {
+    private NelfePlayViewStyle? _apercuSceneStyle;
+
     /// <summary>
     /// L'APERCU du panneau MULTIPLAYER, dessine hors ecran dans une image (outil de mise au point : juger le rendu
     /// sans borne devant soi). Aucune fenetre n'est montree. <paramref name="attente"/> dessine la presentation.
     /// </summary>
     internal static byte[] ApercuMultiplayer(EsMenuStyle style, ContenuMultiplayer contenu, string attente, string attenteTitre,
         string attenteDetail, ILogger<LeaderboardOverlayService> logger, double? temps = null, double? depart = null,
-        ProgressionDuLancement? progressionDAttente = null, VoixADessiner? vocal = null)
+        ProgressionDuLancement? progressionDAttente = null, VoixADessiner? vocal = null, NelfePlayViewStyle? sceneStyle = null)
     {
         byte[] png = [];
         Exception? erreur = null;
@@ -1607,6 +1610,7 @@ public sealed partial class LeaderboardOverlayService
             {
                 var service = new LeaderboardOverlayService(logger);
                 service._style = style;
+                service._apercuSceneStyle = sceneStyle;
                 service._contenu = service._contenu with { Attente = attente, AttenteTitre = attenteTitre, AttenteDetail = attenteDetail };
                 service._progressionDAttente = progressionDAttente;
                 service._multiplayer = contenu;

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "regions": {
+    "banner": { "x": 0.02, "y": 0.03, "w": 0.96, "h": 0.94 }
+  },
+  "colors": {
+    "bannerBackground": "242424FF",
+    "bannerBrand": "FFD190FF",
+    "bannerSecondary": "EBEBEBFF",
+    "warningStart": "B3520BFF",
+    "warningEnd": "793300FF",
+    "warningTitle": "FFFFFFFF",
+    "background": "242424FF",
+    "brand": "FFD190FF",
+    "text": "FFFFFFFF",
+    "secondary": "EBEBEBFF"
+  },
+  "numbers": { "bannerOpacity": 0.97 }
+}

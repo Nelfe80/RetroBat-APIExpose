@@ -213,7 +213,7 @@ public sealed partial class LeaderboardOverlayService
             if (panel is null || !MatchesNativeGame(context, panel.Rom)) return null;
             var definition = new Dictionary<string,object>
             {
-                ["id"] = owner.Id, ["title"] = panel.Title, ["dock"] = "left", ["widthPercent"] = 48,
+                ["id"] = owner.Id, ["title"] = panel.Title, ["dock"] = "left", ["widthPercent"] = panel.WidthPercent,
                 ["leaseSeconds"] = 15, ["view"] = panel.View, ["actions"] = panel.Actions,
                 ["selectionSequence"] = context.SelectionSequence
             };

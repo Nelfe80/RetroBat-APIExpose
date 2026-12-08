@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "numbers": {
+    "widthPercent": 53,
+    "visibleCells": 3
+  },
+  "colors": {
+    "title": "F2F2F2",
+    "text": "C5C5C5",
+    "accent": "${baseColor}"
+  }
+}

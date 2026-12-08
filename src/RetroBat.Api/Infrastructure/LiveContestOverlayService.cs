@@ -109,7 +109,7 @@ public sealed class LiveContestOverlayService : IDisposable
             }
             else
             {
-                form.PresentTop(marque, text, sub ?? "", durationMs);   // repli : l'ancien bandeau
+                form.PresentTop(marque, text, sub ?? "", durationMs, alerte);   // repli : l'ancien bandeau
             }
         });
     }
@@ -246,6 +246,23 @@ public sealed class LiveContestOverlayService : IDisposable
         {
             Envoyer(form, f => { f.Close(); Application.ExitThread(); });
         }
+    }
+
+    // Each region is relative to its own display (or the PlayerDeck game viewport).
+    // Keep the measured content size, especially for countdown digits and wrapped instructions.
+    internal static Point PlaceWindow(NelfePlayViewStyle style, string role, Rectangle area, Size size, Point fallback)
+    {
+        if (style.Region(role) is not { } region) return fallback;
+        var target = Rectangle.Round(region.Map(area));
+        var x = role == "corner" ? target.Right - size.Width : target.Left + (target.Width - size.Width) / 2;
+        var y = role switch
+        {
+            "corner" => target.Bottom - size.Height,
+            "center" => target.Top + (target.Height - size.Height) / 2,
+            _ => target.Top
+        };
+        return new Point(size.Width > area.Width ? fallback.X : Math.Clamp(x, area.Left, area.Right - size.Width),
+            size.Height > area.Height ? fallback.Y : Math.Clamp(y, area.Top, area.Bottom - size.Height));
     }
 
     private sealed class OverlayForm : Form
@@ -409,8 +426,19 @@ public sealed class LiveContestOverlayService : IDisposable
             }
         }
 
+        private NelfePlayViewStyle ApplyTheme(bool warning = false)
+        {
+            var style = NelfePlayThemeViews.Get(warning ? "ingame-warning" : "live-contest");
+            BackColor = Color.FromArgb(255, style.DrawingColor("background", Color.Black));
+            _brand.ForeColor = style.DrawingColor("brand", Color.FromArgb(139, 92, 246));
+            _text.ForeColor = style.DrawingColor("text", Color.White);
+            _sub.ForeColor = style.DrawingColor("secondary", Color.FromArgb(138, 138, 165));
+            return style;
+        }
+
         public void Present(string brand, string text, string sub, int? durationMs, bool center)
         {
+            var style = ApplyTheme();
             _brand.Text = brand.ToUpperInvariant();
             _text.Text = text;
             _sub.Text = sub;
@@ -458,7 +486,8 @@ public sealed class LiveContestOverlayService : IDisposable
                 _animGrow = false;
             }
 
-            _targetOpacity = 0.9;
+            Location = PlaceWindow(style, center ? "center" : "corner", area, Size, Location);
+            _targetOpacity = style.Number("opacity", 0.9, 0.35, 1);
             Opacity = 0.1;
             _animStep = 0;
             _fadeTimer.Stop();
@@ -478,8 +507,9 @@ public sealed class LiveContestOverlayService : IDisposable
 
         /// <summary>Bandeau haut-centre : consignes de challenge par-dessus le
         /// jeu (le joueur les lit sans quitter l'écran des yeux).</summary>
-        public void PresentTop(string brand, string text, string sub, int? durationMs)
+        public void PresentTop(string brand, string text, string sub, int? durationMs, bool warning)
         {
+            var style = ApplyTheme(warning);
             _brand.Text = brand.ToUpperInvariant();
             _text.Text = text;
             _sub.Text = sub;
@@ -499,7 +529,8 @@ public sealed class LiveContestOverlayService : IDisposable
 
             Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + 18);
             _animGrow = false;
-            _targetOpacity = 0.92;
+            Location = PlaceWindow(style, "banner", area, Size, Location);
+            _targetOpacity = style.Number("bannerOpacity", 0.92, 0.35, 1);
             Opacity = 0.1;
             _animStep = 0;
             _fadeTimer.Stop();

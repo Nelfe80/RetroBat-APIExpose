@@ -15,6 +15,12 @@ using RetroBat.Api.Leaderboard;
 using RetroBat.Api.Multiplayer;
 using static RetroBat.Api.Leaderboard.LeaderboardOverlayService;
 
+if (args is ["--carbon-bezel", var gamePath, var gameStyle])
+{
+    CarbonBezelProof.Write(gamePath, gameStyle);
+    return;
+}
+
 var rom = Path.GetFullPath(args[0]).Replace('\\', '/');
 var evidence = args[1];
 using var es = Process.GetProcessById(int.Parse(args[2]));
@@ -33,7 +39,10 @@ using var http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowA
 var start = await http.GetFromJsonAsync<JsonElement>("events");
 var epoch = start.GetProperty("epoch").GetString()!;
 ulong after = start.GetProperty("latest").GetUInt64();
-var style = new EsMenuStyle();
+var carbon = Environment.GetEnvironmentVariable("VIEW_THEME") == "carbon";
+var style = carbon ? EsMenuStyle.Lire() : new EsMenuStyle();
+if (carbon && (style.ThemeSet != "es-theme-carbon" || NelfePlayThemeViews.Get("reacts").Region("legend") is null))
+    throw new InvalidDataException("The production API did not resolve the installed Carbon templates.");
 var help = new[] { new Aide("back", "Return") };
 
 async Task<EsPresentationEvent> Event(string name, Func<string[], bool>? predicate = null, int seconds = 18)
@@ -208,12 +217,45 @@ await Capture("07-theme-cleared");
         }
     return (badge, title);
 }
-var before = ThemePixels("07-theme-before");
-var rendered = ThemePixels("07-theme");
-var cleared = ThemePixels("07-theme-cleared");
-Console.WriteLine($"Theme pixels (badge, title): {before} -> {rendered} -> {cleared}");
-if (rendered.Badge < Math.Max(before.Badge, cleared.Badge) + 100 || rendered.Title < Math.Max(before.Title, cleared.Title) + 5)
-    throw new InvalidDataException("NelfePlay theme fields did not produce the expected badge and title pixels.");
+if (!carbon)
+{
+    var before = ThemePixels("07-theme-before");
+    var rendered = ThemePixels("07-theme");
+    var cleared = ThemePixels("07-theme-cleared");
+    Console.WriteLine($"Theme pixels (badge, title): {before} -> {rendered} -> {cleared}");
+    if (rendered.Badge < Math.Max(before.Badge, cleared.Badge) + 100 || rendered.Title < Math.Max(before.Title, cleared.Title) + 5)
+        throw new InvalidDataException("NelfePlay theme fields did not produce the expected badge and title pixels.");
+
+}
+else
+{
+    // Verify that ES displays what the active theme file requested. All edits are confined
+    // to the runner's disposable RetroBat installation.
+    var file = Path.Combine(RetroBat.Domain.Paths.RetroBatPaths.EmulationStationThemesRoot,
+        "es-theme-carbon", "nelfeplay", "notification.json");
+    var original = File.ReadAllText(file);
+    try
+    {
+        var view = System.Text.Json.Nodes.JsonNode.Parse(original)!;
+        view["colors"]!["background"] = "09F136FF";
+        File.WriteAllText(file, view.ToJsonString());
+        await Task.Delay(1200);
+        if (!await messages.TryShowAsync(false, "Carbon theme check", default)) throw new InvalidOperationException("Missing Carbon overlay");
+        var instance = await Event("overlay-opened");
+        await Capture("07-carbon-edited-notice");
+        using var frame = new Bitmap(Path.Combine(evidence, "07-carbon-edited-notice.png"));
+        int matches = 0;
+        for (int y = 0; y < frame.Height; y += 2)
+            for (int x = 0; x < frame.Width; x += 2)
+            {
+                var c = frame.GetPixel(x, y);
+                if (Math.Abs(c.R - 9) < 4 && Math.Abs(c.G - 241) < 4 && Math.Abs(c.B - 54) < 4) matches++;
+            }
+        if (matches < 120) throw new InvalidDataException("The modified Carbon notification was not displayed by ES.");
+        await Event("overlay-closed", a => a[0] == instance.Args[0]);
+    }
+    finally { File.WriteAllText(file, original); }
+}
 
 using (var response = await http.PostAsync("launch", new StringContent(rom))) response.EnsureSuccessStatusCode();
 var launch = await Event("game-launching", a => a.Length >= 2 && EsReturnedGame.SamePath(a[0], rom) && a[1] == "nes", 30);
@@ -248,6 +290,8 @@ await Input("b");
 await Event("scene-closed", a => a[0] == presented.Args[0] && a[2] == "back");
 await Wait(() => actions.Count(x => x == "dismiss") == 1, "API did not receive results dismissal");
 overlay.Fermer();
+if (carbon)
+    CarbonGameOverlaysProof.Capture(Path.Combine(RetroBat.Domain.Paths.RetroBatPaths.EmulationStationThemesRoot, "es-theme-carbon"), evidence);
 Console.WriteLine("PASS: four production panels, routed input and Back, snapshot, toast, dialog, theme, real game return and results.");
 
 sealed class Options(ApiExposeOptions value) : IOptionsMonitor<ApiExposeOptions>

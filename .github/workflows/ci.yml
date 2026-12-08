@@ -52,4 +52,13 @@ jobs:
         run: dotnet build tests/RetroBat.Api.Tests/RetroBat.Api.Tests.csproj -c Release --no-restore
 
       - name: Test
+        env:
+          NELFEPLAY_THEME_EVIDENCE: ${{ runner.temp }}/carbon-module-evidence
         run: dotnet test tests/RetroBat.Api.Tests/RetroBat.Api.Tests.csproj -c Release --no-build --verbosity normal
+      - name: Upload Carbon module rendering evidence
+        if: success() && github.ref == 'refs/heads/feature/native-launch-session-v1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Carbon-module-renders
+          path: ${{ runner.temp }}/carbon-module-evidence
+          if-no-files-found: error

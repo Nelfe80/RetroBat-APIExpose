@@ -1,4 +1,5 @@
 using System.Globalization;
+using RetroBat.Api.Infrastructure;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -18,7 +19,10 @@ internal sealed record NativePanelKeys(string Accept = "a", string Back = "b", s
     };
 }
 
-internal sealed record NativePanelView(string Id, string Title, string Rom, string FocusId, object View, object Actions);
+internal sealed record NativePanelView(string Id, string Title, string Rom, string FocusId, object View, object Actions)
+{
+    internal int WidthPercent { get; init; } = 48;
+}
 
 /// <summary>Projette les modèles déjà traduits. Les gestes ES repassent par le service qui a composé la vue.</summary>
 internal static class NativePanelViews
@@ -26,14 +30,14 @@ internal static class NativePanelViews
     private sealed record Item(string Key, string Label, string[] Cells, string Detail = "", string? Image = null,
         bool Disabled = false, bool Group = false, bool Pinned = false);
 
-    internal static NativePanelView? Build(Contenu ranking, ContenuMultiplayer? multi, ContenuDefis? challenges)
+    internal static NativePanelView? Build(Contenu ranking, ContenuMultiplayer? multi, ContenuDefis? challenges, NelfePlayViewStyle? theme = null)
     {
-        if (multi is not null) return Multiplayer(multi);
-        if (challenges is not null) return Challenges(challenges);
-        return Ranking(ranking);
+        if (multi is not null) return Multiplayer(multi, theme);
+        if (challenges is not null) return Challenges(challenges, theme);
+        return Ranking(ranking, theme);
     }
 
-    private static NativePanelView? Ranking(Contenu c)
+    private static NativePanelView? Ranking(Contenu c, NelfePlayViewStyle? theme)
     {
         if (!string.IsNullOrEmpty(c.Attente)) return null;
         var items = c.Evenements is { } events
@@ -48,7 +52,7 @@ internal static class NativePanelViews
             Join(c.Jeu, items.Count == 0 ? c.Message : "", c.MaPlace, c.Pseudo, c.DefierMode), "list", 0, [],
             [.. c.Aides, .. c.ActionsDeLaLigne, .. (c.Evenements?.ElementAtOrDefault(c.LigneCourante)?.Actions ?? []),
                 new(c.NativeKeys.Y, Join(c.Defier, c.DefierMode)), new(c.NativeKeys.X, c.SuitLaLigne ? c.SuiviMot : c.SuivreMot)],
-            c.NativeKeys);
+            c.NativeKeys, theme: theme);
     }
 
     private static string ScoreKey(LeaderboardClient.Ligne l, bool personal)
@@ -58,7 +62,7 @@ internal static class NativePanelViews
         return personal ? Join(player, l.Quand) : "player." + player;
     }
 
-    internal static NativePanelView? Multiplayer(ContenuMultiplayer c)
+    internal static NativePanelView? Multiplayer(ContenuMultiplayer c, NelfePlayViewStyle? theme = null)
     {
         if (c.PleinEcran || c.Fin is not null || c.Lancement is not null || c.CaptureDeLAventure is {Length: > 0} ||
             c.PartageDesDegats is not null || c.DecompteFinUtc is not null || c.NativeHoldMs is <200 or >3000 || c.NativeFamily is not ("multiplayer" or "adventure")) return null;
@@ -79,14 +83,14 @@ internal static class NativePanelViews
         var text = Join(c.Badge,c.Info,c.Compte,c.Consigne,c.Bandeau,c.Message,choice?.Nom,c.Pseudo);
         return Compose(c.NativeFamily, adventure ? "NelfePlay Adventure" : "NelfePlay Multiplayer", c.NativeRom,
             c.Onglets, c.OngletCourant, items,c.LigneCourante,text,grid ? "grid" : "list",2,c.ColonnesDeLaListe ?? [],
-            c.Aides,c.NativeKeys,c.NativeRoom,c.NativeHoldMs);
+            c.Aides,c.NativeKeys,c.NativeRoom,c.NativeHoldMs, theme: theme);
     }
 
     private static Item ChallengeItem(LigneDeDefi l, string detail, bool pinned=false)
         => new(l.NativeKey.Length == 0 ? Join(l.Nom,l.Regle) : l.NativeKey, l.Nom, Values(l.Colonne1,l.Colonne2),
             Join(l.Regle,l.Mesure,l.Marque,l.Badge,detail), l.Image, l.Grise,l.Groupe,pinned);
 
-    internal static NativePanelView? Challenges(ContenuDefis c)
+    internal static NativePanelView? Challenges(ContenuDefis c, NelfePlayViewStyle? theme = null)
     {
         var selected = c.LigneCourante;
         List<Item> items;
@@ -113,13 +117,15 @@ internal static class NativePanelViews
             if (items.Count==0) info=Join(info,c.Message);
         }
         return Compose("challenges", "NelfePlay", c.NativeRom, c.Onglets, c.OngletCourant, items, selected,info,
-            "list",0,columns,c.Action is null ? c.Aides : [.. c.Aides,c.Action],c.NativeKeys,c.Selecteur?.Titre ?? c.NativeContext, keepRight: c.Selecteur is not null);
+            "list",0,columns,c.Action is null ? c.Aides : [.. c.Aides,c.Action],c.NativeKeys,c.Selecteur?.Titre ?? c.NativeContext, keepRight: c.Selecteur is not null, theme: theme ?? NelfePlayThemeViews.Get(c.ActiveThemeView));
     }
 
     private static NativePanelView? Compose(string family,string title,string rom,IReadOnlyList<string> tabs,int tab,
         IReadOnlyList<Item> items,int selected,string info,string layout,int columns,IReadOnlyList<string> headings,
-        IReadOnlyList<Aide> help,NativePanelKeys keys,string context="",int holdMs=600, bool keepRight=false)
+        IReadOnlyList<Aide> help,NativePanelKeys keys,string context="",int holdMs=600, bool keepRight=false, NelfePlayViewStyle? theme = null)
     {
+        theme ??= NelfePlayThemeViews.Get(family == "ranking" ? "world-scoring" : family);
+        var visibleCells = (int)theme.Number("visibleCells", 8, 1, 8);
         var description = info;
         if (!Fits(title, 160) || !Fits(description, 512) || tabs.Any(t => !Fits(t, 512)) ||
             headings.Any(h => !Fits(h, 512)) || string.IsNullOrWhiteSpace(rom) || string.IsNullOrWhiteSpace(title) || tab<0 || tab>=tabs.Count ||
@@ -148,7 +154,7 @@ internal static class NativePanelViews
             var idle = selected < 0 || items.Count == 0;
             if (!idle && selected >= items.Count) return null;
             if (layout=="grid") container["columns"]=columns;
-            else if (headings.Count>0) container["cells"]=JsonSerializer.SerializeToNode(headings);
+            else if (headings.Count>0) container["cells"]=JsonSerializer.SerializeToNode(headings.Take(visibleCells));
             JsonArray rowGroup=rows;
             for(int i=0;i<items.Count;i++)
             {
@@ -163,11 +169,21 @@ internal static class NativePanelViews
                     rows.Add(new JsonObject{["type"]="group",["id"]=id,["label"]=item.Label,["children"]=rowGroup});
                     continue;
                 }
+                // Put overflow cells in the detail area. The same row still owns every value and action.
+                var detail = item.Detail;
+                if (item.Cells.Length > visibleCells)
+                {
+                    var overflow = item.Cells.Select((value, i) => (value, i))
+                        .Where(cell => cell.i >= visibleCells && !string.IsNullOrWhiteSpace(cell.value))
+                        .Select(cell => Join(headings.ElementAtOrDefault(cell.i), cell.value));
+                    detail = Join(string.Join(" · ", overflow), detail);
+                    if (!Fits(detail, 2048)) return null;
+                }
                 var row=new JsonObject{["id"]=id,["type"]=layout=="grid"?"card":"row",["label"]=item.Label,
-                    ["cells"]=JsonSerializer.SerializeToNode(item.Cells)};
+                    ["cells"]=JsonSerializer.SerializeToNode(item.Cells.Take(visibleCells))};
                 if (item.Disabled) row["enabled"]=false;
                 if (item.Pinned) row["pinned"]=true;
-                if (!string.IsNullOrEmpty(item.Detail)) row["description"]=item.Detail;
+                if (!string.IsNullOrEmpty(detail)) row["description"]=detail;
                 if (item.Image is { Length: > 0 } image && File.Exists(image))
                 {
                     if (!TryImage(image, out var local)) return null;
@@ -211,7 +227,10 @@ internal static class NativePanelViews
             }
         }
         if (Encoding.UTF8.GetByteCount(tree.ToJsonString())+Encoding.UTF8.GetByteCount(bindings.ToJsonString())>63000) return null;
-        return new NativePanelView("nelfe-"+family,title,rom,focus,tree,bindings);
+        return new NativePanelView("nelfe-"+family,title,rom,focus,tree,bindings)
+        {
+            WidthPercent = (int)theme.Number("widthPercent", 48, 25, 75)
+        };
     }
 
     private static bool Fits(string value, int bytes) => !value.Contains('\0') && Encoding.UTF8.GetByteCount(value) <= bytes;

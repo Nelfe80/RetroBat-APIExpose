@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "regions": {
+    "content": { "x": 0.795, "y": 0.02, "w": 0.19, "h": 0.078 }
+  },
+  "colors": { "background": "242424FF", "border": "${baseColor}", "secondary": "B8B8B8FF", "score": "FAFAFAFF", "rankGain": "52D879FF" }
+}

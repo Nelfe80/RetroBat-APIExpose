@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "colors": {
+    "background": "242424FF",
+    "track": "505050FF",
+    "run": "${baseColor}",
+    "checkpoint": "8592A5FF",
+    "cursor": "FFFFFFFF",
+    "text": "FAFAFAFF",
+    "secondary": "B8B8B8FF",
+    "accent": "${groupColor}",
+    "record": "F5B940FF",
+    "heat": "FF96468C",
+    "heatLine": "FFB05ADC"
+  },
+  "numbers": {
+    "opacity": 0.94,
+    "sidePadding": 30,
+    "trackTop": 16,
+    "trackHeight": 8,
+    "rowTop": 42
+  }
+}

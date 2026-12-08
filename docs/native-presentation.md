@@ -56,3 +56,5 @@ Le panneau porte la séquence de sélection et, lorsque les options du jeu sont 
 Les champs du thème sont limités à la sélection courante. Le thème peut par exemple employer `{external:nelfeplay.game.title}` dans un texte. Lorsqu’APIExpose reconnaît ce jeu, `nelfeplay.game.available` vaut `true` et `nelfeplay.game.title` donne son nom de catalogue. Après réception d’un état de salle valide, `nelfeplay.game.rooms` et `nelfeplay.game.invitations` indiquent les nombres correspondant à ce jeu et à cette version du contenu. Une valeur absente signale qu’elle est inconnue. Les identifiants de connexion restent dans APIExpose.
 
 Le workflow **NelfePlay native views on Windows** fournit le kit de validation et les traces du journal ES. Il utilise les binaires du fork ES et d’emulatorLauncher sur RetroBat 8.4.1. La suite **CI** couvre les régressions API et les cas de repli.
+
+Pour personnaliser les panneaux latéraux en jeu, les avertissements, Reacts et les autres vues du thème par défaut, voir [Personnaliser les vues NelfePlay de Carbon](carbon-nelfeplay.md).

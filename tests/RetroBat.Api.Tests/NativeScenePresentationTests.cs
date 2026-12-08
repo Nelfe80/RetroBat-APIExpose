@@ -66,6 +66,19 @@ public sealed class NativeScenePresentationTests
         var confirm = Assert.IsType<NativeSceneView>(NativeSceneViews.Build(content with { Fin = fin with { ConfirmRematch = true } }, Return(), "result01"));
         Assert.Equal("rematch", JsonSerializer.SerializeToElement(confirm.Patch).GetProperty("actions")[1].GetProperty("id").GetString());
         Assert.Null(NativeSceneViews.Build(content, Return(session: "11"), "result01"));
+        var style = new NelfePlayViewStyle(JsonSerializer.SerializeToElement(new
+        {
+            regions = new { content = new { x = .1, y = .1, w = .8, h = .8 } },
+            colors = new { accent = "B3D7EF", shade = "14141488" }, numbers = new { fadeMs = 240 }
+        }));
+        var themed = JsonSerializer.SerializeToElement(NativeSceneViews.Build(content, Return(), "result01", style)!.Definition);
+        Assert.Equal(17UL, themed.GetProperty("session").GetUInt64());
+        var layout = themed.GetProperty("layout");
+        Assert.Equal(240, layout.GetProperty("fadeMs").GetInt32());
+        var title = Assert.Single(layout.GetProperty("elements").EnumerateArray(), e => e.GetProperty("id").ValueEquals("title"));
+        Assert.Equal(.1 + .165 * .8, title.GetProperty("x").GetDouble(), 6);
+        Assert.Equal("B3D7EFFF", title.GetProperty("color").GetString());
+        Assert.Equal("prepare-rematch", themed.GetProperty("actions")[1].GetProperty("id").GetString());
     }
 
     [Fact]
@@ -106,5 +119,25 @@ public sealed class NativeScenePresentationTests
         Assert.Equal("Saved", modal.GetProperty("components")[0].GetProperty("value").GetString());
         Assert.Equal("ok", modal.GetProperty("components")[1].GetProperty("id").GetString());
         Assert.False(NativePresentationMessages.FrontendReady(JsonSerializer.SerializeToElement(new { availability = new { @event = "frontend-unavailable" } })));
+    }
+
+    [Fact]
+    public void Modal_and_passive_toast_apply_their_geometry_without_creating_a_new_action()
+    {
+        var style = new NelfePlayViewStyle(JsonSerializer.SerializeToElement(new
+        {
+            regions = new { message = new { x = .02, y = .06, w = .4, h = .1 } },
+            colors = new { text = "DEADBEEF" }, numbers = new { fontSize = .05 },
+            flags = new { fullscreen = true }
+        }));
+        var toast = JsonSerializer.SerializeToElement(NativePresentationMessages.Notification("notice", "Invite", style));
+        var message = toast.GetProperty("layout").GetProperty("elements")[1];
+        Assert.Equal(.02, message.GetProperty("x").GetDouble());
+        Assert.Equal(.05, message.GetProperty("fontSize").GetDouble());
+        Assert.Equal("DEADBEEF", message.GetProperty("color").GetString());
+        Assert.False(toast.TryGetProperty("actions", out _));
+        var modal = JsonSerializer.SerializeToElement(NativePresentationMessages.MessageBox("ack", "Invite", style));
+        Assert.True(modal.GetProperty("fullscreen").GetBoolean());
+        Assert.Equal("ok", modal.GetProperty("components")[1].GetProperty("id").GetString());
     }
 }

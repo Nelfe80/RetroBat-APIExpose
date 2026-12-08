@@ -4,6 +4,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Globalization;
 using RetroBat.Domain.Paths;
+using RetroBat.Api.Infrastructure;
 
 namespace RetroBat.Api.Leaderboard;
 
@@ -162,6 +163,7 @@ public sealed partial class LeaderboardOverlayService
         private string? _cleDeLaFin;
         private readonly RejeuDuTitre _rejeuDuTitre = new();
         private System.Windows.Forms.Timer? _imagesDeLaFin;
+        private Color _accentDeFin = Color.FromArgb(212, 255, 58);
         private Bitmap? _fondDeFin;
         private string? _cleDuFond;
         private Color _accent = Color.FromArgb(212, 255, 58);
@@ -231,6 +233,34 @@ public sealed partial class LeaderboardOverlayService
 
         // ── Le dessin ────────────────────────────────────────────────────────
 
+        private static GraphicsState? EntrerDansLaRegion(Graphics graphics, NelfePlayViewStyle appearance, string role, RectangleF source)
+        {
+            if (appearance.Region(role) is not { } region) return null;
+            var target = region.Map(new RectangleF(0, 0, 1920, 1080));
+            var scale = Math.Min(target.Width / source.Width, target.Height / source.Height);
+            var state = graphics.Save();
+            graphics.TranslateTransform(target.X + (target.Width - source.Width * scale) / 2, target.Y + (target.Height - source.Height * scale) / 2);
+            graphics.ScaleTransform(scale, scale);
+            graphics.TranslateTransform(-source.X, -source.Y);
+            return state;
+        }
+
+        private float AppliquerLaVueDeScene(Graphics g, NelfePlayViewStyle appearance)
+        {
+            // The existing renderer owns the animation and game state. The theme frames its logical 1920×1080 canvas.
+            var shade = appearance.DrawingColor("shade", Color.Transparent);
+            if (shade.A > 0)
+            {
+                using var brush = new SolidBrush(shade);
+                g.FillRectangle(brush, ClientRectangle);
+            }
+            var scene = appearance.Region("content")?.Map(ClientRectangle) ?? ClientRectangle;
+            var scale = Math.Min(scene.Width / 1920f, scene.Height / 1080f);
+            g.TranslateTransform(scene.X + (scene.Width - 1920 * scale) / 2f, scene.Y + (scene.Height - 1080 * scale) / 2f);
+            g.ScaleTransform(scale, scale);
+            return scale;
+        }
+
         private void DessinerLEcranDeFin(Graphics g, EcranDeFin fin, Font secours)
         {
             var t = TempsDeLaFin(fin);
@@ -245,23 +275,27 @@ public sealed partial class LeaderboardOverlayService
                 g.Clear(Nuit);
             }
 
-            var k = Math.Min(Width / 1920f, Height / 1080f);
+            var appearance = _service._apercuSceneStyle ?? NelfePlayThemeViews.Get("results");
+            _accent = appearance.DrawingColor("accent", _accentDeFin);
             var etat = g.Save();
-            g.TranslateTransform((Width - 1920 * k) / 2f, (Height - 1080 * k) / 2f);
-            g.ScaleTransform(k, k);
+            var k = AppliquerLaVueDeScene(g, appearance);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
             var titre = TraitsDesEcrans.Famille(fin.Police ?? style.Police, secours);
             try
             {
                 DessinerLeDecor(g, fin.Type, t);
+                var header = EntrerDansLaRegion(g, appearance, "header", new RectangleF(0, 0, 1920, 150));
                 DessinerLeLogo(g, k, fin.Logo);
                 DessinerLEnTete(g, fin, secours);
+                if (header is not null) g.Restore(header);
                 DessinerLeTitre(g, fin.Titre, titre, _service._tempsDApercu is null ? _rejeuDuTitre.Temps(t) : t);
                 DessinerLeVainqueur(g, fin, titre, secours, t);
                 DessinerLaPhrase(g, fin.Textes.Phrase, secours);
                 var haut = DessinerLaJauge(g, fin, titre, secours, t);
+                var players = EntrerDansLaRegion(g, appearance, "players", new RectangleF(840, haut, 1040, 875 - haut));
                 DessinerLesJoueursDeFin(g, fin, style, titre, secours, haut, t);
+                if (players is not null) g.Restore(players);
                 if (fin.Classement is { Count: > 0 } classement)
                 {
                     DessinerLeClassementDuBilan(g, classement, secours, t);
@@ -324,7 +358,7 @@ public sealed partial class LeaderboardOverlayService
             try
             {
                 var (titre, relief) = CouleurDuTitre.Choisir(fanart, fin.Joueurs.Where(j => j.Place is not null).Select(j => j.Place!.Value), style.Couleur);
-                _accent = TraitsDesEcrans.Hex(titre);
+                _accentDeFin = TraitsDesEcrans.Hex(titre);
                 _relief = TraitsDesEcrans.Hex(relief);
                 _fondDeFin = DessinerLeFond(fanart, fin.Type, Math.Max(1, Width), Math.Max(1, Height));
             }

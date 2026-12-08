@@ -45,23 +45,31 @@ public sealed class NativePresentationMessages(
         state.TryGetProperty("availability", out var availability) && availability.ValueKind == JsonValueKind.Object &&
         availability.TryGetProperty("event", out var ev) && ev.ValueKind == JsonValueKind.String && ev.ValueEquals("frontend-ready");
 
-    internal static object MessageBox(string id, string text) => new
+    internal static object MessageBox(string id, string text, NelfePlayViewStyle? style = null) => new
     {
-        id, title = "APIExpose", leaseSeconds = 15, components = new object[]
+        id, title = "APIExpose", fullscreen = (style ?? NelfePlayThemeViews.Get("message")).Flag("fullscreen", false),
+        leaseSeconds = 15, components = new object[]
         {
             new { id = "message", type = "text", value = text },
             new { id = "ok", type = "action", label = "OK" }
         }
     };
 
-    internal static object Notification(string id, string text) => new
+    internal static object Notification(string id, string text, NelfePlayViewStyle? style = null)
     {
-        id, leaseSeconds = 8, layout = new { fadeMs = 150, elements = new object[]
+        style ??= NelfePlayThemeViews.Get("notification");
+        var box = style.Region("background") ?? new ThemeRegion(.53, .045, .44, .17);
+        var label = style.Region("message") ?? new ThemeRegion(.548, .053, .406, .153);
+        return new
         {
-            new { id = "background", type = "rect", x = .53, y = .045, w = .44, h = .17, color = "142333F2" },
-            new { id = "message", type = "text", x = .548, y = .053, w = .406, h = .153, text, fontSize = .028, color = "FFFFFFFF" }
-        } }
-    };
+            id, leaseSeconds = 8, layout = new { fadeMs = (int)style.Number("fadeMs", 150, 0, 1000), elements = new object[]
+            {
+                new { id = "background", type = "rect", x = box.X, y = box.Y, w = box.W, h = box.H, color = style.Color("background", "142333F2") },
+                new { id = "message", type = "text", x = label.X, y = label.Y, w = label.W, h = label.H, text,
+                    fontSize = style.Number("fontSize", .028, .01, .25), color = style.Color("text", "FFFFFFFF") }
+            } }
+        };
+    }
 
     private async Task AwaitAcknowledgementAsync(EsPresentationSession? session, CancellationToken ct)
     {

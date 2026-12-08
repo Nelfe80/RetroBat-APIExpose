@@ -656,9 +656,26 @@ public sealed partial class LeaderboardOverlayService : IDisposable
         lock (_gate) return _contenu;
     }
 
+    private (EsMenuStyle Source, NelfePlayViewStyle Appearance, EsMenuStyle Result)? _menuStyleCache;
+
     private EsMenuStyle Style()
     {
-        lock (_gate) return _style;
+        lock (_gate)
+        {
+            var viewId = _multiplayer?.NativeFamily ?? _defis?.ActiveThemeView ?? "world-scoring";
+            var appearance = NelfePlayThemeViews.Get(viewId);
+            if (ReferenceEquals(appearance, NelfePlayViewStyle.Empty)) return _style;
+            if (_menuStyleCache is { } cached && ReferenceEquals(cached.Source, _style) &&
+                ReferenceEquals(cached.Appearance, appearance)) return cached.Result;
+            var result = _style with
+            {
+                TitleColor = appearance.Color("title", _style.TitleColor),
+                GroupColor = appearance.Color("accent", _style.GroupColor),
+                TextColor = appearance.Color("text", _style.TextColor)
+            };
+            _menuStyleCache = (_style, appearance, result);
+            return result;
+        }
     }
 
     public void Dispose()

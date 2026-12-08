@@ -28,6 +28,10 @@ foreach ($file in 'emulationstation.exe','emulatorLauncher.exe','EmulatorLaunche
 if ((Get-FileHash "$es/emulatorLauncher.exe").Hash -ne (Get-Content "$es/emulatorLauncher.session-v1.sha256" -Raw).Trim()) {
     throw 'Unexpected launcher digest.'
 }
+$carbon = "$es/.emulationstation/themes/es-theme-carbon"
+New-Item -ItemType Directory -Force -Path $carbon | Out-Null
+Copy-Item "$source/theme-overlays/es-theme-carbon/nelfeplay" $carbon -Recurse
+Copy-Item "$source/docs/carbon-nelfeplay.md" $package
 Copy-Item "$source/docs/native-presentation.md","$source/docs/native-multiplayer-launch.md" $package
 $files = @(Get-ChildItem $package -File -Recurse | ForEach-Object {
     [ordered]@{ path = [IO.Path]::GetRelativePath($package, $_.FullName); sha256 = (Get-FileHash $_.FullName).Hash.ToLowerInvariant() }

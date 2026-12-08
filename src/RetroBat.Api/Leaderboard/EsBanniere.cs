@@ -3,6 +3,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using RetroBat.Api.Infrastructure;
 
 namespace RetroBat.Api.Leaderboard;
 
@@ -41,6 +42,8 @@ internal sealed class EsBanniereForm : Form
     private bool _alerte;
     private float _hauteurEcran = 1080f;
     private int _pas;
+    private double _opacity = 0.96;
+    private Color _alertStart = OrangeDebut, _alertEnd = OrangeFin, _alertTitle = Color.White;
     private int _lignesTitre = 1;
 
     public EsBanniereForm()
@@ -56,7 +59,7 @@ internal sealed class EsBanniereForm : Form
         _fondu.Tick += (_, _) =>
         {
             _pas++;
-            Opacity = Math.Min(0.96, 0.12 + _pas * 0.08);
+            Opacity = Math.Min(_opacity, 0.12 + _pas * 0.08);
             if (_pas >= 12) _fondu.Stop();
         };
     }
@@ -87,10 +90,24 @@ internal sealed class EsBanniereForm : Form
     /// Montre le bandeau en haut de l'ecran, centre, pour la duree donnee. <paramref name="zone"/> : le trou du decor du
     /// PlayerDeck (ecran principal) ; le bandeau s'y tient, centre en haut du jeu, sans deborder sur les rails (08/11).
     /// </summary>
-    public void Presenter(string marque, string titre, string detail, int? dureeMs, bool alerte = false, Rectangle? zone = null)
+    public void Presenter(string marque, string titre, string detail, int? dureeMs, bool alerte = false, Rectangle? zone = null, NelfePlayViewStyle? appearance = null)
     {
         _alerte = alerte;
-        _style = EsMenuStyle.Lire();
+        var view = appearance ?? NelfePlayThemeViews.Get(alerte ? "ingame-warning" : "live-contest");
+        _alertStart = view.DrawingColor("warningStart", OrangeDebut);
+        _alertEnd = view.DrawingColor("warningEnd", OrangeFin);
+        _alertTitle = view.DrawingColor("warningTitle", Color.White);
+        var menu = EsMenuStyle.Lire();
+        _style = menu with
+        {
+            BackgroundColor = view.Color("bannerBackground", menu.BackgroundColor),
+            GroupColor = view.Color("bannerBrand", menu.GroupColor),
+            SelectedTextColor = view.Color("bannerTitle", menu.SelectedTextColor),
+            TextColor = view.Color("bannerSecondary", menu.TextColor),
+            SelectorColor = view.Color("bannerHighlight", menu.SelectorColor),
+            SelectorColorEnd = view.Color("bannerHighlightEnd", menu.SelectorColorEnd)
+        };
+        _opacity = view.Number("bannerOpacity", 0.96, 0.35, 1);
         ChargerLesPolices(_style);
         if (_glyphes is null)
         {
@@ -125,7 +142,8 @@ internal sealed class EsBanniereForm : Form
         }
         var hauteur = (int) (hGroupe + hTitre + (lignesDetail == 0 ? Marge * 0.6f : lignesDetail * tPetit * 1.45f + Marge));
         Size = new Size(largeur, hauteur);
-        Location = new Point(ecran.Left + (ecran.Width - largeur) / 2, ecran.Top + (int) (_hauteurEcran * 0.02f));
+        var fallback = new Point(ecran.Left + (ecran.Width - largeur) / 2, ecran.Top + (int) (_hauteurEcran * 0.02f));
+        Location = LiveContestOverlayService.PlaceWindow(view, "banner", ecran, Size, fallback);
 
         Invalidate();
         _pas = 0;
@@ -221,12 +239,12 @@ internal sealed class EsBanniereForm : Form
         var hTitre = HauteurDuTitre(tTitre, _lignesTitre);
         var bande = new RectangleF(0, hGroupe, Width, hTitre);
         using (var selection = new LinearGradientBrush(new RectangleF(0, hGroupe, Width + 1, hTitre),
-                   _alerte ? OrangeDebut : Teinte(s.SelectorColor), _alerte ? OrangeFin : Teinte(s.SelectorColorEnd), LinearGradientMode.Horizontal))
+                   _alerte ? _alertStart : Teinte(s.SelectorColor), _alerte ? _alertEnd : Teinte(s.SelectorColorEnd), LinearGradientMode.Horizontal))
         {
             g.FillRectangle(selection, bande);
         }
         using (var policeTitre = Police(s.TitleFontPath, tTitre, FontStyle.Bold))
-        using (var encre = new SolidBrush(_alerte ? Color.White : Teinte(s.SelectedTextColor)))
+        using (var encre = new SolidBrush(_alerte ? _alertTitle : Teinte(s.SelectedTextColor)))
         using (var centre = new StringFormat(StringFormat.GenericTypographic)
         { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = _lignesTitre > 1 ? StringTrimming.EllipsisWord : StringTrimming.EllipsisCharacter,
           FormatFlags = _lignesTitre > 1 ? StringFormatFlags.LineLimit : StringFormatFlags.NoWrap })

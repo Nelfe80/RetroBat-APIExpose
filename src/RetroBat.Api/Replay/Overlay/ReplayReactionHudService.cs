@@ -9,6 +9,7 @@ using RetroBat.Api.Replay.Input;
 using RetroBat.Api.Replay.Models;
 using RetroBat.Api.Replay.Playback;
 using RetroBat.Api.Replay.Storage;
+using static RetroBat.Api.Replay.Overlay.ReplayReactionView;
 using Foule = RetroBat.Api.Netplay.LiveCrowdModel;
 using RetroBat.Domain.Events;
 using RetroBat.Domain.Interfaces;
@@ -204,6 +205,8 @@ public sealed class ReplayReactionHudService : BackgroundService
         private Bitmap? _buffer;          // GDI+ dessine dedans (mémoire partagée avec le DIB)
         private IntPtr _memDc, _dib, _oldSel;
         private Rectangle _region;
+        private ReplayReactionView _view = new(NelfePlayViewStyle.Empty);
+        private RectangleF PlayArea => new(0, 0, _region.Width, Math.Max(1, _region.Height - BarHeight));
         private readonly Func<bool> _enDirect;
         private readonly Func<long, int, Foule.Instantane> _foule;
         private readonly Action<int> _capaciteFoule;
@@ -342,7 +345,11 @@ public sealed class ReplayReactionHudService : BackgroundService
                 }
 
                 if (!EnsureRegion()) return;
-                if (!Visible) Show();
+                if (!Visible)
+                {
+                    _view = new ReplayReactionView(NelfePlayThemeViews.Get("reacts"));
+                    Show();
+                }
 
                 // Le coût = compositing DWM d'une fenêtre layered PLEIN ÉCRAN par-dessus RetroArch.
                 // On ne recompose donc à 25 fps QUE quand quelque chose BOUGE (nuée/mot/jauge/bulle) ;
@@ -552,11 +559,14 @@ public sealed class ReplayReactionHudService : BackgroundService
             // En mode REDUIT, l'ecran est au jeu : la legende des reactions disparait avec la barre.
             // Ce qui raconte quelque chose (les cameos, les cartes, la nuee) reste.
             var reduit = ReplayOverlayService.ReduiteVoulue;
-            if (!reduit && (playing || foule is not null)) DrawLegend(g, av);
+            if (!reduit && (playing || foule is not null))
+                _view.DrawLegend(g, PlayArea, av, _sprites, _sprites is { Ok: true } ? "en" : _locale());
             foreach (var p in _parts) DrawParticle(g, p, now);
             foreach (var l in _labels) DrawLabel(g, l, now);
             // Jauge de charge seulement s'il reste du budget (sinon la maintenir ne mène à rien).
-            if (!reduit && charge.Active && av.Budget > 0) DrawGauge(g, charge);
+            if (!reduit && charge.Active && av.Budget > 0)
+                _view.DrawCharge(g, PlayArea, charge, _sprites, _locale(), WordFont(22),
+                    _sprites is { Ok: true } ? null : EmojiFont((66f + charge.Level * 10f) * 0.7f));
             if (playing) DrawBubble(g, now);
             if (playing && _cameoEtat is { } cameo) DrawCameo(g, cameo, now);
         }
@@ -1048,96 +1058,6 @@ public sealed class ReplayReactionHudService : BackgroundService
             try { return _avail(); } catch { return new ReplayReactionService.Availability(1, 1, true, 1); }
         }
 
-        // ── légende (bandeau haut) : bouton -> petite icône de réaction (niveau 1) ──
-        private static readonly (string Btn, string Fam)[] LegendItems =
-        {
-            ("A", "hype"), ("B", "wow"), ("X", "respect"), ("Y", "laugh"),
-            ("L", "tension"), ("R", "ouch"), ("L2", "love"), ("R2", "rage"), ("×3", "celebrate"),
-        };
-
-        private void DrawLegend(Graphics g, ReplayReactionService.Availability av)
-        {
-            // Sans planche, la legende garde ses emojis : elle disparaissait tout entiere, et le
-            // spectateur ne savait plus qu'il pouvait reagir.
-            var can = av.CanReact;
-            var rowAlpha = can ? 1f : 0.4f; // légende ESTOMPÉE quand on ne peut pas réagir
-
-            const int icon = 44, gap = 20, padX = 20, padY = 8, statusW = 96;
-            using var btnF = new Font("Segoe UI", 15f, FontStyle.Bold, GraphicsUnit.Pixel);
-            using var gold = new SolidBrush(Color.FromArgb((int)(245 * rowAlpha), 245, 200, 90));
-
-            float total = statusW; // pastille de statut à gauche
-            // Les touches se DESSINENT comme dans la barre d'aide d'ES (pictogrammes du theme), et
-            // non en lettres : le joueur ne doit apprendre ses boutons qu'une fois. Tant qu'un
-            // pictogramme n'est pas pret, la lettre reste en repli.
-            const int touche = 30;
-            var images = new Image?[LegendItems.Length];
-            var bw = new float[LegendItems.Length];
-            for (var i = 0; i < LegendItems.Length; i++)
-            {
-                var id = LegendItems[i].Btn.ToLowerInvariant();
-                // En BLANC : la couleur d'aide du theme (bleu) se lisait mal sur la bande sombre.
-                images[i] = id.StartsWith('\u00d7') ? null : RetroBat.Api.Leaderboard.EsButtonGlyphs.Touche(id, touche, Color.White);
-                bw[i] = images[i]?.Width ?? g.MeasureString(LegendItems[i].Btn, btnF).Width;
-                total += bw[i] + 6 + icon + gap;
-            }
-            total -= gap;
-
-            var rowH = icon + padY * 2;
-            var x = (_region.Width - total) / 2f;
-            var y = 16f;
-            using (var bg = new SolidBrush(Color.FromArgb(150, 8, 16, 28)))
-                FillRounded(g, bg, x - padX, y - padY, total + padX * 2, rowH, 16);
-            var mid = y + rowH / 2f - padY;
-
-            // pastille de statut : anneau de cooldown + compteur de budget restant.
-            DrawStatus(g, x + 24, mid, av);
-            x += statusW;
-
-            for (var i = 0; i < LegendItems.Length; i++)
-            {
-                var (btn, fam) = LegendItems[i];
-                if (images[i] is { } image)
-                {
-                    using var attributs = new System.Drawing.Imaging.ImageAttributes();
-                    var matrice = new System.Drawing.Imaging.ColorMatrix { Matrix33 = rowAlpha };
-                    attributs.SetColorMatrix(matrice);
-                    g.DrawImage(image, new Rectangle((int) x, (int) (mid - image.Height / 2f), image.Width, image.Height),
-                        0, 0, image.Width, image.Height, GraphicsUnit.Pixel, attributs);
-                }
-                else
-                {
-                    var bh = g.MeasureString(btn, btnF);
-                    g.DrawString(btn, btnF, gold, x, mid - bh.Height / 2f);
-                }
-                x += bw[i] + 6;
-                if (_sprites is { Ok: true }) _sprites.Draw(g, fam, DesignBase, x + icon / 2f, mid, icon, rowAlpha);
-                else DrawEmoji(g, ReplayReactionText.Resolve(fam, 1, _locale()).Emoji, x + icon / 2f, mid, icon * 0.7f, ReplayReactionText.ColorOf(fam), rowAlpha);
-                x += icon + gap;
-            }
-        }
-
-        private void DrawStatus(Graphics g, float cx, float cy, ReplayReactionService.Availability av)
-        {
-            const float r = 20f;
-            var empty = av.Budget <= 0;
-            var color = empty ? Color.FromArgb(235, 90, 90) : av.CanReact ? Color.FromArgb(90, 220, 120) : Color.FromArgb(240, 190, 70);
-
-            using (var ring = new Pen(Color.FromArgb(90, 200, 214, 235), 4f)) g.DrawEllipse(ring, cx - r, cy - r, r * 2, r * 2);
-            // remplissage cooldown (ou plein si prêt)
-            using (var arc = new Pen(color, 4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                g.DrawArc(arc, cx - r, cy - r, r * 2, r * 2, -90, (float)(360 * (empty ? 1 : av.CooldownProgress)));
-
-            // compteur de budget — chiffre GROS avec CONTOUR (effet typo), centré, déborde l'anneau.
-            using var fam = new FontFamily("Segoe UI");
-            using var path = new GraphicsPath();
-            path.AddString(av.Budget.ToString(), fam, (int)FontStyle.Bold, 38f, PointF.Empty, StringFormat.GenericTypographic);
-            var bnd = path.GetBounds();
-            using (var mat = new Matrix()) { mat.Translate(cx - bnd.X - bnd.Width / 2f, cy - bnd.Y - bnd.Height / 2f); path.Transform(mat); }
-            using (var outline = new Pen(Color.FromArgb(235, 6, 12, 22), 5f) { LineJoin = LineJoin.Round }) g.DrawPath(outline, path);
-            using (var fill = new SolidBrush(color)) g.FillPath(fill, path);
-        }
-
         private static GraphicsPath CheminArrondi(float x, float y, float w, float h, float r)
         {
             var d = r * 2f;
@@ -1150,17 +1070,6 @@ public sealed class ReplayReactionHudService : BackgroundService
             return chemin;
         }
 
-        private static void FillRounded(Graphics g, Brush b, float x, float y, float w, float h, float r)
-        {
-            using var path = new GraphicsPath();
-            path.AddArc(x, y, r * 2, r * 2, 180, 90);
-            path.AddArc(x + w - r * 2, y, r * 2, r * 2, 270, 90);
-            path.AddArc(x + w - r * 2, y + h - r * 2, r * 2, r * 2, 0, 90);
-            path.AddArc(x, y + h - r * 2, r * 2, r * 2, 90, 90);
-            path.CloseFigure();
-            g.FillPath(b, path);
-        }
-
         // ── tunnel : emoji gros au bord → petit/transparent au centre ──
         private void DrawParticle(Graphics g, Particle p, long now)
         {
@@ -1170,10 +1079,11 @@ public sealed class ReplayReactionHudService : BackgroundService
             if (t >= 1f) return;
             var e = EaseIn(t);   // accélère vers le point de fuite (aspiration)
 
-            float cx = _region.Width / 2f, cy = _region.Height / 2f;
+            var target = _view.ReactionBounds(PlayArea, _region.Size);
+            float cx = target.X + target.Width / 2, cy = target.Y + target.Height / 2;
             double dx = Math.Cos(p.Angle), dy = Math.Sin(p.Angle);
-            var rx = dx != 0 ? _region.Width / 2f / (float)Math.Abs(dx) : 1e6f;
-            var ry = dy != 0 ? _region.Height / 2f / (float)Math.Abs(dy) : 1e6f;
+            var rx = dx != 0 ? (dx > 0 ? _region.Width - cx : cx) / (float)Math.Abs(dx) : 1e6f;
+            var ry = dy != 0 ? (dy > 0 ? _region.Height - cy : cy) / (float)Math.Abs(dy) : 1e6f;
             var r = Math.Min(rx, ry) * p.Radial;         // > bord = hors écran
             float sx = cx + (float)dx * r, sy = cy + (float)dy * r;
 
@@ -1196,50 +1106,19 @@ public sealed class ReplayReactionHudService : BackgroundService
         {
             var t = (now - l.Born) / (float)LabelLifeMs;
             if (t < 0f || t >= 1f) return;
-            float cx = _region.Width / 2f, cy = _region.Height / 2f; // pile au centre
+            var target = _view.ReactionBounds(PlayArea, _region.Size);
+            float cx = target.X + target.Width / 2, cy = target.Y + target.Height / 2;
             float scale = t < 0.16f ? Lerp(0.6f, 1.06f, t / 0.16f)
                 : t < 0.30f ? Lerp(1.06f, 1f, (t - 0.16f) / 0.14f) : 1f;
             var alpha = t < 0.74f ? 1f : 1f - (t - 0.74f) / 0.26f;
 
             // Le mot occupe ~70 % de la LARGEUR de l'écran : on calcule la taille de police pour ça.
             var word = l.Word.ToUpperInvariant();
-            var targetW = _region.Width * 0.70f;
-            var mw = g.MeasureString(word, WordFont(48)).Width;
-            var size = mw > 1f ? 48f * targetW / mw : 48f;
-            DrawWord(g, word, cx, cy, size * scale, l.Color, Math.Clamp(alpha, 0f, 1f), true);
-        }
-
-        // ── jauge de charge (bas-centre, au-dessus de la barre) ──
-        private void DrawGauge(Graphics g, ReplayReactionService.ChargeSnapshot c)
-        {
-            var (emoji, word) = ReplayReactionText.Resolve(c.Family, c.Level, _locale());
-            var color = ReplayReactionText.ColorOf(c.Family);
-            float cx = _region.Width / 2f;
-            float cy = _region.Height - BarHeight - 150f; // au-dessus de la barre d'info (sinon le texte
-                                                          // clignote : 2 fenêtres topmost se disputent la zone)
-            const float R = 54f;
-
-            using (var back = new SolidBrush(Color.FromArgb(150, 8, 16, 28)))
-                g.FillEllipse(back, cx - R - 14, cy - R - 14, (R + 14) * 2, (R + 14) * 2);
-            using (var bp = new Pen(Color.FromArgb(90, 200, 214, 235), 8f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                g.DrawArc(bp, cx - R, cy - R, R * 2, R * 2, 135, 270);
-            using (var pp = new Pen(Color.FromArgb(235, color), 8f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                g.DrawArc(pp, cx - R, cy - R, R * 2, R * 2, 135, (float)(270 * c.Progress));
-
-            // sprite central : escalade à travers les 6 colonnes selon la charge (le maintien fait « monter » l'icône)
-            var eSize = 66f + c.Level * 10f;
-            if (_sprites is { Ok: true })
-            {
-                var col = DesignBase + Math.Clamp(c.Level - 1, 0, 2); // icône du design au niveau courant
-                _sprites.Draw(g, c.Family, col, cx, cy - 2, eSize, 1f);
-            }
-            else DrawEmoji(g, emoji, cx, cy - 4, eSize * 0.7f, color, 1f);
-            DrawWord(g, word, cx, cy + R + 22, 22f, color, 1f, true);
-            for (var i = 0; i < 3; i++)
-            {
-                using var b = new SolidBrush(i < c.Level ? color : Color.FromArgb(120, 150, 165, 190));
-                g.FillEllipse(b, cx - 16 + i * 14, cy + R + 46, 8, 8);
-            }
+            var measured = g.MeasureString(word, WordFont(48));
+            var size = measured.Width > 1f ? 48f * target.Width / measured.Width : 48f;
+            if (_view.HasReactionRegion && measured.Height > 1)
+                size = Math.Min(size, 48f * target.Height / measured.Height);
+            DrawWord(g, word, cx, cy, WordFont(size * scale), l.Color, Math.Clamp(alpha, 0f, 1f));
         }
 
         // ── primitives (polices en cache pour la perf) ──
@@ -1264,19 +1143,6 @@ public sealed class ReplayReactionHudService : BackgroundService
             using var b = new SolidBrush(Color.FromArgb((int)(255 * Math.Clamp(alpha, 0f, 1f)), color));
             var sz = g.MeasureString(emoji, f);
             g.DrawString(emoji, f, b, cx - sz.Width / 2f, cy - sz.Height / 2f);
-        }
-
-        private void DrawWord(Graphics g, string word, float cx, float cy, float size, Color color, float alpha, bool bold)
-        {
-            if (alpha <= 0.02f) return;
-            var f = WordFont(size);
-            var sz = g.MeasureString(word, f);
-            var a = (int)(255 * Math.Clamp(alpha, 0f, 1f));
-            var off = Math.Max(2f, f.Size * 0.03f); // ombre proportionnelle à la taille
-            using (var sh = new SolidBrush(Color.FromArgb((int)(a * 0.55f), 0, 0, 0)))
-                g.DrawString(word, f, sh, cx - sz.Width / 2f + off, cy - sz.Height / 2f + off);
-            using var br = new SolidBrush(Color.FromArgb(a, color));
-            g.DrawString(word, f, br, cx - sz.Width / 2f, cy - sz.Height / 2f);
         }
 
         private static float EaseOut(float t) => 1f - (float)Math.Pow(1 - t, 3);

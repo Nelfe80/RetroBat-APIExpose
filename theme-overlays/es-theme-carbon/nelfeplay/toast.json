@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "colors": {
+    "background": "242424",
+    "titleBackground": "${baseColor}",
+    "text": "FAFAFA",
+    "border": "44484D"
+  },
+  "numbers": {
+    "titleSize": 19,
+    "bodySize": 14
+  }
+}

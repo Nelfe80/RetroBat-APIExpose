@@ -89,6 +89,8 @@ public sealed partial class LeaderboardOverlayService
         public string NativeRom { get; init; } = "";
         internal NativePanelKeys NativeKeys { get; init; } = new();
         internal string NativeContext { get; init; } = "";
+        internal string ThemeView { get; init; } = "challenges";
+        internal string ActiveThemeView => Selecteur is not null ? "ghosts" : MassRun is not null ? "mass-run" : ThemeView;
     }
 
     /// <summary>

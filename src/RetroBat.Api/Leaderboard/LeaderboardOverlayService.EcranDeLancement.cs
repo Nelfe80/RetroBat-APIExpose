@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using RetroBat.Api.Infrastructure;
 
 namespace RetroBat.Api.Leaderboard;
 
@@ -183,6 +184,7 @@ public sealed partial class LeaderboardOverlayService
         private readonly Stopwatch _horlogeDuLancement = new();
         private string? _cleDuLancement;
         private System.Windows.Forms.Timer? _imagesDuLancement;
+        private Color _accentDuLancement = Color.FromArgb(212, 255, 58);
         private Bitmap? _fondDuLancement;
         private string? _cleDuFondDuLancement;
 
@@ -246,10 +248,10 @@ public sealed partial class LeaderboardOverlayService
                 g.Clear(Nuit);
             }
 
-            var k = Math.Min(Width / 1920f, Height / 1080f);
+            var appearance = _service._apercuSceneStyle ?? NelfePlayThemeViews.Get("launch");
+            _accent = appearance.DrawingColor("accent", _accentDuLancement);
             var etat = g.Save();
-            g.TranslateTransform((Width - 1920 * k) / 2f, (Height - 1080 * k) / 2f);
-            g.ScaleTransform(k, k);
+            var k = AppliquerLaVueDeScene(g, appearance);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
             var famille = TraitsDesEcrans.Famille(l.Police ?? style.Police, secours);
@@ -266,8 +268,11 @@ public sealed partial class LeaderboardOverlayService
 
             try
             {
+                var header = EntrerDansLaRegion(g, appearance, "header", new RectangleF(0, 0, 1920, 142));
                 DessinerLeLogo(g, k, l.Logo);
                 DessinerLEnTeteDuLancement(g, l, secours);
+                if (header is not null) g.Restore(header);
+                var players = EntrerDansLaRegion(g, appearance, "players", new RectangleF(90, 135, 1740, 710));
                 var liste = !FaceAFace(l);
                 if (l.Fiche is { Count: > 0 } fiche)
                 {
@@ -298,6 +303,7 @@ public sealed partial class LeaderboardOverlayService
                     DessinerLesLignesDeLancement(g, l.Joueurs, style, famille, secours, t);
                 }
 
+                if (players is not null) g.Restore(players);
                 if (depuisLeDepart < 0 || depuisLeDepart < 0.15)
                 {
                     DessinerLeMotDuLancement(g, l, famille, liste, t);
@@ -361,7 +367,7 @@ public sealed partial class LeaderboardOverlayService
                 // La carte de la cible porte la couleur de P2 : le titre s'en ecarte comme d'un adversaire.
                 var placesVues = l.Joueurs.Where(j => j.Place is not null).Select(j => j.Place!.Value).Concat(l.Cible is not null ? [2] : []);
                 var (titre, relief) = CouleurDuTitre.Choisir(fanart, placesVues, style.Couleur);
-                _accent = TraitsDesEcrans.Hex(titre);
+                _accentDuLancement = TraitsDesEcrans.Hex(titre);
                 _relief = TraitsDesEcrans.Hex(relief);
                 _fondDuLancement = DessinerLeFondDuLancement(fanart, l.Type, FaceAFace(l), Math.Max(1, Width), Math.Max(1, Height));
             }

@@ -22,7 +22,12 @@ jobs:
   native-views:
     runs-on: windows-2022
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        theme: [bindings, carbon]
     env:
+      VIEW_THEME: ${{ matrix.theme }}
       GH_TOKEN: ${{ github.token }}
       ES_RUN: ${{ inputs.es_run || '48004599222' }}
     steps:
@@ -45,7 +50,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-view-evidence
+          name: native-view-${{ matrix.theme }}-evidence
           path: ${{ runner.temp }}/launch-bench/evidence
           if-no-files-found: warn
 
@@ -96,6 +101,7 @@ jobs:
         if: matrix.role == 'host'
         with:
           name: NelfePlay-native-views-Windows-x64
+          include-hidden-files: true
           path: ${{ runner.temp }}/launch-bench/package
           if-no-files-found: error
           retention-days: 14

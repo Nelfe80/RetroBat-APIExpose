@@ -673,6 +673,14 @@ public sealed partial class DefisPanelService
     {
         lock (_verrou) return ComposerLaVue() with
         {
+            ThemeView = _modele.OngletCourant switch
+            {
+                DefisPanelModel.Onglet.Speedruns => "speedruns",
+                DefisPanelModel.Onglet.Training => "training",
+                DefisPanelModel.Onglet.Records => "records",
+                DefisPanelModel.Onglet.MassRun => "mass-run",
+                _ => "challenges"
+            },
             NativeRom = _chemin, NativeKeys = new(_glypheValider, _glypheAnnuler, _glypheX, _glypheDefier, _glypheLb, _glypheRb)
         };
     }

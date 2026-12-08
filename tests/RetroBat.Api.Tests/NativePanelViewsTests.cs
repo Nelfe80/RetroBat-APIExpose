@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using RetroBat.Api.Infrastructure;
 using RetroBat.Api.Leaderboard;
@@ -25,6 +26,32 @@ public sealed class NativePanelViewsTests
 
     private static EsPresentationEvent Press(NativePanelView view, string button, string gesture = "press")
         => new(21, "panel-input", [view.Id, view.FocusId, button, gesture, "14"]);
+
+    [Fact]
+    public void Theme_moves_overflow_columns_into_row_details_without_changing_the_action_target()
+    {
+        var row = new LeaderboardClient.Ligne(1, "Alice", 1000, "Lyon", "FR", "", true, null, "", false, Poignee: "alice");
+        var ranked = Ranking with { Lignes = [row] };
+        var standard = NativePanelViews.Build(ranked, null, null, NelfePlayViewStyle.Empty)!;
+        var compact = new NelfePlayViewStyle(JsonSerializer.SerializeToElement(new { numbers = new { visibleCells = 1, widthPercent = 59 } }));
+        var themed = NativePanelViews.Build(ranked, null, null, compact)!;
+        var selected = Current(themed, 0)["children"]![0]!;
+        Assert.Single(selected["cells"]!.AsArray());
+        Assert.Contains("FR", selected["description"]!.GetValue<string>());
+        Assert.Equal(59, themed.WidthPercent);
+        Assert.Equal(standard.FocusId, themed.FocusId);
+        Assert.True(LeaderboardInputService.GesteDuPanneauCourant(Press(standard, "accept"), themed));
+    }
+
+    [Fact]
+    public void Ghost_and_mass_run_have_independent_views_regardless_of_tab_translation()
+    {
+        var speedruns = Defis with { ThemeView = "speedruns", Onglets = ["Défis"] };
+        Assert.Equal("speedruns", speedruns.ActiveThemeView);
+        Assert.Equal("ghosts", (speedruns with { Selecteur = new("Fantômes", [], 0) }).ActiveThemeView);
+        var mass = speedruns with { MassRun = new("Waiting", false, "Room", "Players", "1", "Time", "8:30", "") };
+        Assert.Equal("mass-run", mass.ActiveThemeView);
+    }
 
     [Fact]
     public void Score_and_live_targets_follow_their_business_identity()
