@@ -97,14 +97,8 @@ public static class NetplayLaunch
     /// </summary>
     public static Func<string, Task>? AvantLeLancement { get; set; }
 
-    public static Process? DemarrerDirectement(string arguments, ILogger logger)
+    internal static void PreparerLeLancement(string arguments, ILogger logger)
     {
-        var exe = Path.Combine(RetroBatPaths.RetroBatRoot, "emulationstation", "emulatorLauncher.exe");
-        if (!File.Exists(exe))
-        {
-            logger.LogWarning("Netplay : emulatorLauncher introuvable ({Chemin}).", exe);
-            return null;
-        }
         try
         {
             // 5 s au plus : le profil se lit au site au premier lancement d'un jeu ; sans reponse, le lancement ne attend pas.
@@ -115,6 +109,17 @@ public static class NetplayLaunch
         {
             logger.LogWarning(ex, "NVRAM : effacement avant le lancement impossible, le jeu part quand meme.");
         }
+    }
+
+    public static Process? DemarrerDirectement(string arguments, ILogger logger)
+    {
+        var exe = Path.Combine(RetroBatPaths.RetroBatRoot, "emulationstation", "emulatorLauncher.exe");
+        if (!File.Exists(exe))
+        {
+            logger.LogWarning("Netplay : emulatorLauncher introuvable ({Chemin}).", exe);
+            return null;
+        }
+        PreparerLeLancement(arguments, logger);
         string? fiche = null;
         try
         {

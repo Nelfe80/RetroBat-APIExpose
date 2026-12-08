@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using Microsoft.Extensions.Options;
+using RetroBat.Api.Controllers;
 using RetroBat.Api.Infrastructure;
 using RetroBat.Api.Netplay;
 using ProgressionDuLancement = RetroBat.Api.Leaderboard.ProgressionDuLancement;
@@ -49,6 +51,8 @@ public sealed class MultiplayerLaunchService : IHostedService
     private readonly NetplayLobbyClient _lobby;
     private readonly ApiContext _contexte;
     private readonly IEventBus _bus;
+    private readonly IOptionsMonitor<ApiExposeOptions>? _options;
+    private readonly NativeMultiplayerLaunch _native;
 
     /// <summary>ES se tait pendant la partie : il ne sait pas qu'un jeu tourne (retour du user du 26/10).</summary>
     private readonly SonDEmulationStation? _sonDEs;
@@ -125,8 +129,11 @@ public sealed class MultiplayerLaunchService : IHostedService
         IEventBus bus,
         ILogger<MultiplayerLaunchService> journal,
         SonDEmulationStation? sonDEs = null,
-        RetroBat.Api.Media.RomPackInstallerService? gestionnaireDeRoms = null)
+        RetroBat.Api.Media.RomPackInstallerService? gestionnaireDeRoms = null,
+        IOptionsMonitor<ApiExposeOptions>? options = null)
     {
+        _options = options;
+        _native = new NativeMultiplayerLaunch(journal);
         _sonDEs = sonDEs;
         _gestionnaireDeRoms = gestionnaireDeRoms;
         _session = session;
@@ -182,6 +189,51 @@ public sealed class MultiplayerLaunchService : IHostedService
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        // A queued command may still be owned by ES after APIExpose restarts.
+        try
+        {
+            if (_native.ReadOwner() is { } owner)
+            {
+                lock (_verrou)
+                {
+                    _enCours = owner.Room;
+                    _lancees.Add(owner.Room);
+                }
+                _session.Change += SurChangement;
+                _ = ReprendreApresLeLanceurAsync(owner);
+                return Task.CompletedTask;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
+        {
+            _journal.LogError(ex, "MULTIPLAYER : journal de session native illisible, réglages conservés");
+            return Task.CompletedTask;
+        }
+
+        RendreAuDemarrage();
+        _session.Change += SurChangement;
+        return Task.CompletedTask;
+    }
+
+    private async Task ReprendreApresLeLanceurAsync(NativeMultiplayerLaunch.Owner owner)
+    {
+        try
+        {
+            using var process = await _native.TrackAsync(owner.SessionId, null, TimeSpan.Zero).ConfigureAwait(false);
+            if (process is not null) await process.WaitForExitAsync().ConfigureAwait(false);
+            RendreAuDemarrage();
+            _native.Clean(owner.SessionId);
+            lock (_verrou) _enCours = null;
+            SurChangement(_session.Etat);
+        }
+        catch (Exception ex)
+        {
+            _journal.LogError(ex, "MULTIPLAYER : reprise de la session {Session} interrompue", owner.SessionId);
+        }
+    }
+
+    private void RendreAuDemarrage()
+    {
         try
         {
             // Une partie interrompue par l'arret de l'API a laisse ses reglages : on les rend.
@@ -196,8 +248,6 @@ public sealed class MultiplayerLaunchService : IHostedService
             _journal.LogWarning(ex, "MULTIPLAYER : reglages d'une partie interrompue non rendus");
         }
 
-        _session.Change += SurChangement;
-        return Task.CompletedTask;
     }
 
     public Task StopAsync(CancellationToken cancellationToken)
@@ -286,7 +336,7 @@ public sealed class MultiplayerLaunchService : IHostedService
             {
                 MultiplayerSpectateur.Prevoir();
             }
-            var partie = Lancer(room, jeu, MultiplayerLaunchPlan.ArgumentsHote(pseudo, motJoueur, motSpectateur, relais), progression, lignesDesHeros);
+            var partie = await LancerAsync(room, jeu, MultiplayerLaunchPlan.ArgumentsHote(pseudo, motJoueur, motSpectateur, relais), progression, lignesDesHeros).ConfigureAwait(false);
             if (partie is null)
             {
                 MultiplayerSpectateur.Arreter();
@@ -1129,7 +1179,7 @@ public sealed class MultiplayerLaunchService : IHostedService
             // La borne invitee joue la partie de l'hote : le rapporteur ne soumettra pas le score du P1 sous son nom.
             NetplayGuestService.NoterInviteMultiplayer(room.Launch.Seat);
             var pseudo = MultiplayerLaunchPlan.Pseudo(MonPseudo(room), Hex(2));
-            var partie = Lancer(room, jeu, MultiplayerLaunchPlan.ArgumentsInvite(pseudo, session), progression, lignesDesHerosInvite);
+            var partie = await LancerAsync(room, jeu, MultiplayerLaunchPlan.ArgumentsInvite(pseudo, session), progression, lignesDesHerosInvite).ConfigureAwait(false);
             if (partie is null)
             {
                 NetplayGuestService.OublierInviteMultiplayer();
@@ -1234,7 +1284,7 @@ public sealed class MultiplayerLaunchService : IHostedService
     }
 
     private sealed record Partie(Process Lanceur, Dictionary<string, Dictionary<string, string?>> ARendre, DateTime Debut, GameReference Jeu,
-        string? DepartDuCoeur = null);
+        string? DepartDuCoeur = null, string? NativeSessionId = null);
 
     /// <summary>Le lancement avec le PlayerDeck (pose par Program.cs : pas de changement du constructeur).</summary>
     public RetroBat.Api.Deck.DeckLaunchService? Deck { get; set; }
@@ -1335,7 +1385,7 @@ public sealed class MultiplayerLaunchService : IHostedService
     }
 
     /// <summary>Pose les reglages, lance, et annonce la partie quand l'emulateur est la.</summary>
-    private Partie? Lancer(MultiplayerRoom room, MultiplayerInstalledGame jeu, IReadOnlyList<string> netplay, ProgressionDuLancement? progression = null, string? lignesDuJoueur = null)
+    private async Task<Partie?> LancerAsync(MultiplayerRoom room, MultiplayerInstalledGame jeu, IReadOnlyList<string> netplay, ProgressionDuLancement? progression = null, string? lignesDuJoueur = null)
     {
         var lancement = room.Launch!;
         var systeme = MultiplayerCollectionSyncService.SystemeDuLancement(jeu.Game.System,
@@ -1386,12 +1436,25 @@ public sealed class MultiplayerLaunchService : IHostedService
         // LES SUCCES (02/12, revise V24-24) : hardcore quand aucun etat n'est charge, hors hardcore avec un depart pret, coupes en aventure.
         var succes = MultiplayerLaunchPlan.SuccesDeLaPartie(Aventure is { } pourLesSucces && pourLesSucces.EstUneAventure(room), DepartDeLaRoom(room, jeu) is not null);
         _journal.LogInformation("MULTIPLAYER : {Jeu}, succes RetroAchievements {Succes} ({Room})", jeu.Game.Id, succes, room.Room);
-        var arguments = MultiplayerLaunchPlan.Arguments(manettes, systeme, coeur, jeu.Fichier, jeuLance, lancement.Seat, netplay, joueurs, decor, reglagesDuLanceur, succes);
-        if (arguments is null)
+        var options = MultiplayerLaunchPlan.OptionsDuLancement(jeuLance, lancement.Seat, netplay, joueurs, decor, reglagesDuLanceur, succes);
+        if (options is null || !CommandsController.NomDeLanceur(systeme) || !CommandsController.NomDeLanceur(coeur))
         {
             progression?.Echouer(ProgressionDuLancement.Lanceur);
             _journal.LogWarning("MULTIPLAYER : lancement de {Jeu} refuse (systeme « {Systeme} », coeur « {Coeur} »)", jeu.Game.Id, systeme, coeur);
             return null;
+        }
+
+        var arguments = MultiplayerLaunchPlan.ArgumentsAvecOptions(manettes, systeme, coeur, jeu.Fichier, options);
+        // V1 is restricted to a physical ROM, the ordinary controller order and profiles fully represented by the descriptor.
+        MultiplayerManifest? manifest = null;
+        if (NativeMultiplayerLaunch.Enabled(_options?.CurrentValue) && File.Exists(jeu.Path) &&
+            string.Equals(jeu.Path, jeu.Fichier, StringComparison.OrdinalIgnoreCase) && manettes == choix.Arguments &&
+            !jeu.Game.TwinStick && jeu.Game.SeatRemap is not { Count: > 0 } && jeu.Game.LauncherOptions is not { Count: > 0 } &&
+            jeu.Game.IdentityFile is not { Length: > 0 } && Aventure?.EstUneAventure(room) != true &&
+            jeu.Game.CoreStart is null && lancement.Role is ("host" or "guest"))
+        {
+            manifest = MultiplayerManifest.FromPlan(systeme, jeu.Fichier, coeur, lancement.Role == "host" ? "host" : "client",
+                jeu.Game.PortsDeLaPlace(lancement.Seat), options, jeu.Game.ClassePour(joueurs) || MultiplayerScoring.Concourt(jeu.Game));
         }
 
         // LE DEPART PAR PLACE (29/10) : l'etat de cette place, la ou le coeur le cherche ; sans lui, la borne ne part pas
@@ -1533,16 +1596,28 @@ public sealed class MultiplayerLaunchService : IHostedService
         // Jusqu'a l'arrivee de l'emulateur, la salle ne se quitte pas et le panneau ne se rouvre pas (voir LancementEnCours).
         var lanceA = DateTime.Now;
         _session.LancementEnCours = room.Room;
-        _sonDEs?.Couper();
         PoserLaPartieQuiConcourt(room, jeu, lancement);
-        var lanceur = NetplayLaunch.DemarrerDirectement(arguments, _journal);
+        var native = manifest is null ? null : await _native.TryStartAsync(manifest, room.Room,
+            () => NetplayLaunch.PreparerLeLancement(arguments, _journal)).ConfigureAwait(false);
+        Process? lanceur;
+        if (native is null)
+        {
+            _sonDEs?.Couper();
+            lanceur = NetplayLaunch.DemarrerDirectement(arguments, _journal);
+        }
+        else
+        {
+            lanceur = native.Launcher;
+            if (lanceur is not null) NotificationsRetroArch.Suivre(arguments, lanceur, _journal);
+        }
         if (lanceur is null)
         {
             progression?.Echouer(ProgressionDuLancement.Lanceur);
             MultiplayerScoring.Oublier();
-            _sonDEs?.Rendre();
+            if (native is null) _sonDEs?.Rendre();
             FinDuLancement(room.Room);
             Rendre(aRendre);
+            if (native is not null) _native.Clean(manifest!.SessionId);
             MultiplayerDepartDuCoeur.Retirer(departDuCoeur.Fichier);
             _panneau.Fermer();
             return null;
@@ -1551,9 +1626,9 @@ public sealed class MultiplayerLaunchService : IHostedService
         progression?.Finir(ProgressionDuLancement.Lanceur);
         progression?.Commencer(ProgressionDuLancement.Jeu);
         var reference = new GameReference { SystemId = systeme, GamePath = jeu.Path, GameName = jeu.Game.Name };
-        _ = Task.Run(() => AnnoncerQuandLEmulateurEstLaAsync(reference, room.Room, lanceA, sansManette: manettes.Length == 0,
+        _ = Task.Run(() => AnnoncerQuandLEmulateurEstLaAsync(reference, room.Room, lanceA, sansManette: native is null && manettes.Length == 0, parEs: native is not null,
             hote: lancement.Role == "host" ? (room, jeu) : null, progression: progression));
-        return new Partie(lanceur, aRendre, DateTime.UtcNow, reference, departDuCoeur.Fichier);
+        return new Partie(lanceur, aRendre, DateTime.UtcNow, reference, departDuCoeur.Fichier, native is null ? null : manifest!.SessionId);
     }
 
     /// <summary>
@@ -1595,7 +1670,7 @@ public sealed class MultiplayerLaunchService : IHostedService
     /// « Les joueurs se synchronisent… » pendant que RetroArch charge encore. Seul compte un emulateur demarre apres ce
     /// lancement : un RetroArch deja ouvert (un banc, le 25/10) effacait la presentation 48 s avant le vrai jeu.
     /// </summary>
-    private async Task AnnoncerQuandLEmulateurEstLaAsync(GameReference jeu, string room, DateTime lanceA, bool sansManette,
+    private async Task AnnoncerQuandLEmulateurEstLaAsync(GameReference jeu, string room, DateTime lanceA, bool sansManette, bool parEs,
         (MultiplayerRoom Room, MultiplayerInstalledGame Jeu)? hote = null, ProgressionDuLancement? progression = null)
     {
         var limite = DateTime.UtcNow.AddSeconds(60);
@@ -1613,15 +1688,18 @@ public sealed class MultiplayerLaunchService : IHostedService
         }
 
         FinDuLancement(room);
-        jeu.LaunchId ??= LaunchIdentity.Open(jeu.GamePath);   // ECR-08
-        _contexte.Ui.Running = jeu;
-        _contexte.Ui.State = "playing";
         _panneau.EffacerPourLeJeu();
-        await _bus.PublishAsync(new EventEnvelope
+        if (!parEs)
         {
-            Type = "ui.game.started",
-            Payload = new { Source = "multiplayer", jeu.SystemId, jeu.GamePath, jeu.GameName, Direct = true, jeu.LaunchId },
-        }).ConfigureAwait(false);
+            jeu.LaunchId ??= LaunchIdentity.Open(jeu.GamePath);   // ECR-08
+            _contexte.Ui.Running = jeu;
+            _contexte.Ui.State = "playing";
+            await _bus.PublishAsync(new EventEnvelope
+            {
+                Type = "ui.game.started",
+                Payload = new { Source = "multiplayer", jeu.SystemId, jeu.GamePath, jeu.GameName, Direct = true, jeu.LaunchId },
+            }).ConfigureAwait(false);
+        }
         // LE DIRECT D'UNE PARTIE MULTIPLAYER (27/10) : l'hote voit toute la partie ; sa borne la filme et se porte candidate
         // au direct partage, avec les joueurs de chaque place (voir DirectPartageService).
         if (hote is { } h)
@@ -1633,7 +1711,7 @@ public sealed class MultiplayerLaunchService : IHostedService
             }).ConfigureAwait(false);
         }
 
-        _ = EmulatorForeground.FocusEmulatorWhenUpAsync();
+        if (!parEs) _ = EmulatorForeground.FocusEmulatorWhenUpAsync();
         if (sansManette)
         {
             await PrevenirSansManetteAsync().ConfigureAwait(false);
@@ -1889,7 +1967,7 @@ public sealed class MultiplayerLaunchService : IHostedService
         var coeurDecharge = _bilans.AttendreAsync(partie.Debut, Timeout.InfiniteTimeSpan, arret.Token);
         await Task.WhenAny(sortie, coeurDecharge).ConfigureAwait(false);
         arret.Cancel();
-        if (!sortie.IsCompleted && EmulatorForeground.RenduEnCours)
+        if (!sortie.IsCompleted && (partie.NativeSessionId is not null || EmulatorForeground.RenduEnCours))
         {
             // Le RetroArch cache d'un rendu video a peut-etre rendu ce bilan : seule la sortie du lanceur fait foi.
             await sortie.ConfigureAwait(false);
@@ -1948,9 +2026,15 @@ public sealed class MultiplayerLaunchService : IHostedService
         }
 
         // Le son d'ES revient au premier appui : cet appui le sort aussi de son ecran de veille.
-        _sonDEs?.RendreAuProchainAppui();
+        if (partie.NativeSessionId is null) _sonDEs?.RendreAuProchainAppui();
         Rendre(partie.ARendre);
         MultiplayerDepartDuCoeur.Retirer(partie.DepartDuCoeur);
+        if (partie.NativeSessionId is { } nativeId)
+        {
+            _native.Clean(nativeId);
+            partie.Lanceur.Dispose();
+            return;
+        }
         if (ReferenceEquals(_contexte.Ui.Running, partie.Jeu))
         {
             _contexte.Ui.Running = null;

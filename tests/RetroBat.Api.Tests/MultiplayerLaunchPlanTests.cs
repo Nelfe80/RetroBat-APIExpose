@@ -229,7 +229,9 @@ public class MultiplayerLaunchPlanTests : IDisposable
     {
         var place = MultiplayerLaunchPlan.Place(2);
         Assert.Equal("true", place["netplay_request_device_p2"]);
-        Assert.Equal(7, place.Values.Count(v => v == "false"));
+        Assert.Equal(15, place.Values.Count(v => v == "false"));
+        Assert.Equal("true", MultiplayerLaunchPlan.Place([2, 16])["netplay_request_device_p16"]);
+        Assert.Equal("false", place["netplay_request_device_p16"]);
     }
 
     [Fact]

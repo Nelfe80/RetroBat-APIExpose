@@ -198,7 +198,7 @@ public static class MultiplayerLaunchPlan
     public static IReadOnlyDictionary<string, string> Place(IReadOnlyCollection<int> ports)
     {
         var reglages = new Dictionary<string, string>(StringComparer.Ordinal);
-        for (var i = 1; i <= 8; i++)
+        for (var i = 1; i <= 16; i++)
         {
             reglages["netplay_request_device_p" + i] = ports.Contains(i) ? "true" : "false";
         }
@@ -229,7 +229,22 @@ public static class MultiplayerLaunchPlan
             return null;
         }
 
+        var options = OptionsDuLancement(jeu, place, netplay, joueurs, decor, reglagesDuLanceur, succes);
+        return options is null ? null : ArgumentsAvecOptions(manettes, systeme, coeur, rom, options);
+    }
+
+    internal static string ArgumentsAvecOptions(string manettes, string systeme, string coeur, string rom, IReadOnlyList<string> options)
+    {
         var morceaux = new List<string> { manettes, "-system", systeme, "-emulator", "libretro", "-core", coeur };
+        morceaux.AddRange(options);
+        morceaux.AddRange(["-rom", '"' + rom.Replace("\"", "") + '"']);
+        return string.Join(' ', morceaux.Where(morceau => morceau.Length > 0));
+    }
+
+    internal static IReadOnlyList<string>? OptionsDuLancement(MultiplayerGame jeu, int place, IEnumerable<string> netplay, int joueurs,
+        string? decor, IReadOnlyDictionary<string, string>? reglagesDuLanceur, MultiplayerSucces succes)
+    {
+        var morceaux = new List<string>();
         morceaux.AddRange(ArgumentsDesSucces(succes));
         // Les notifications de RetroArch coupees pour la partie (11/11) : les messages de NelfePlay vont au bandeau de l'API
         morceaux.AddRange(RetroBat.Api.Infrastructure.NotificationsRetroArch.Arguments);
@@ -262,8 +277,7 @@ public static class MultiplayerLaunchPlan
 
         morceaux.AddRange(netplay);
         morceaux.AddRange(ArgumentsDeLaPlace(jeu.PortsDeLaPlace(place)));
-        morceaux.AddRange(["-rom", '"' + rom.Replace("\"", "") + '"']);
-        return string.Join(' ', morceaux.Where(morceau => morceau.Length > 0));
+        return morceaux;
     }
 
     /// <summary>

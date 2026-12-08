@@ -916,6 +916,7 @@ public class ApiExposeOptions
 
     public class EsControllerOptions
     {
+        public bool NativeMultiplayerLaunch { get; set; }
         public bool Enabled { get; set; } = true;
         public string Backend { get; set; } = "dry-run";
         public bool RequireEmulationStationForeground { get; set; } = true;
