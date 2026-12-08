@@ -28,7 +28,7 @@ foreach ($file in 'emulationstation.exe','emulatorLauncher.exe','EmulatorLaunche
 if ((Get-FileHash "$es/emulatorLauncher.exe").Hash -ne (Get-Content "$es/emulatorLauncher.session-v1.sha256" -Raw).Trim()) {
     throw 'Unexpected launcher digest.'
 }
-Copy-Item "$source/docs/native-presentation.md" "$package/NelfePlay-vues.md"
+Copy-Item "$source/docs/native-presentation.md","$source/docs/native-multiplayer-launch.md" $package
 $files = @(Get-ChildItem $package -File -Recurse | ForEach-Object {
     [ordered]@{ path = [IO.Path]::GetRelativePath($package, $_.FullName); sha256 = (Get-FileHash $_.FullName).Hash.ToLowerInvariant() }
 })

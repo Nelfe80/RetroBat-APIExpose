@@ -262,6 +262,7 @@ public class InvitationsCibleesTests
         var aventures = new AventuresDuJeu("USA", 4, [new AventureLigne("x", "USA", 2, null, false, "Mon aventure", ["Nelfe80"], "Nelfe80")]);
         var avec = MultiplayerPanelService.LesLignesDeLaListe(aventures, "Diablo", Texte, lignes)!;
         Assert.Equal(3, avec.Count);
+        Assert.Equal(new[] { "invite.b", "invite.a", "adventure.x" }, avec.Select(l => l.NativeKey));
         Assert.Equal("Mon aventure", avec[2].Nom);
 
         Assert.Null(MultiplayerPanelService.LesLignesDeLaListe(null, "Diablo", Texte, []));

@@ -126,6 +126,7 @@ public sealed class HavreTests : IDisposable
     {
         var mes = new[] { new HeroDuJoueur("h1", "warrior", "Aldric", 12, 3, false), new HeroDuJoueur("h2", "rogue", "Mira", 4, 1, true) };
         var lignes = MultiplayerPanelService.LesLignesDesHeros(mes, null, false, Texte)!;
+        Assert.Equal(new[] { "h1", "h2" }, lignes.Select(l => l.NativeKey));
         Assert.Equal(("Aldric", "WARRIOR", "LV 12", false), (lignes[0].Nom, lignes[0].Colonne1, lignes[0].Colonne2, lignes[0].Grise));
         Assert.True(lignes[1].Grise);
         Assert.Equal("IN USE ELSEWHERE", lignes[1].Colonne2);
@@ -140,6 +141,7 @@ public sealed class HavreTests : IDisposable
     {
         var presents = new[] { new HeroPresent("h9", "Borin", "sorcerer", 7, 60, 70, 2, true, "borin-handle", "Borin") };
         var lignes = MultiplayerPanelService.LesLignesDesHeros([], presents, true, Texte)!;
+        Assert.Equal("h9", Assert.Single(lignes).NativeKey);
         Assert.Equal(("Borin", "SORCERER", "LV 7"), (lignes[0].Nom, lignes[0].Colonne1, lignes[0].Colonne2));
         Assert.Contains("NO OTHER HERO", MultiplayerPanelService.ConsigneDesHeros([], true, [], true, Texte));
         Assert.Null(MultiplayerPanelService.LesLignesDesHeros([], [], true, Texte));

@@ -382,7 +382,9 @@ public sealed class AdventureListeTests
         ]);
         var lignes = MultiplayerPanelService.LesLignesDeLaListe(etat, "Kirby", Texte)!;
         Assert.Equal(4, lignes.Count);
-        Assert.Equal(new LeaderboardOverlayService.LigneDeDefi("Kirby #2", local, "alice, bob, carl"), lignes[0]);
+        Assert.Equal(new LeaderboardOverlayService.LigneDeDefi("Kirby #2", local, "alice, bob, carl")
+            { NativeKey = "adventure.a1" }, lignes[0]);
+        Assert.Equal(new[] { "adventure.a1", "adventure.a2", "adventure.a3", "adventure.a4" }, lignes.Select(l => l.NativeKey));
         // Trop de pseudos pour la colonne : leur nombre, jamais un texte coupe en plein pseudo.
         Assert.Equal("4 players", lignes[1].Colonne2);
         // Sans titre : le jeu et sa version ; une seance ouverte remplace la date.
