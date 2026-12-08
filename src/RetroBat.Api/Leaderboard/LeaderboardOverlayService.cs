@@ -390,6 +390,12 @@ public sealed partial class LeaderboardOverlayService : IDisposable
         return pris;
     }
 
+    internal bool CederLaPresentationAuLancement(string room, IntPtr frontend, int pid)
+        => _forme?.CederLaPresentationAuLancement(room, frontend, pid) == true;
+
+    internal static bool PeutCederLaPresentation(bool active, bool visible, string? presentedRoom, string requestedRoom, IntPtr foreground, IntPtr overlay)
+        => active && visible && !string.IsNullOrEmpty(presentedRoom) && presentedRoom == requestedRoom && overlay != IntPtr.Zero && foreground == overlay;
+
     /// <summary>Rend la manette a EmulationStation. Verifie, et reessaye.</summary>
     public bool RendreLeFocus(string contexte = "geste")
     {
@@ -923,6 +929,23 @@ public sealed partial class LeaderboardOverlayService : IDisposable
                 ok = GetForegroundWindow() == Handle;
             });
             return ok;
+        }
+
+        public bool CederLaPresentationAuLancement(string room, IntPtr frontend, int pid)
+        {
+            if (!IsHandleCreated || frontend == IntPtr.Zero) return false;
+            var rendu = false;
+            Invoke(() =>
+            {
+                ProcessusDeLaFenetre(frontend, out var owner);
+                if (pid <= 0 || owner != (uint)pid || !PeutCederLaPresentation(_service.ANousLaMain, _service.Affiche,
+                    _service.LireMultiplayer()?.Lancement?.Cle, room, GetForegroundWindow(), Handle)) return;
+                if (!SetForegroundWindow(frontend) || GetForegroundWindow() != frontend) return;
+                SetWindowLong(Handle, GwlExStyle, GetWindowLong(Handle, GwlExStyle) | WsExNoActivate);
+                _service.ANousLaMain = false;
+                rendu = true;
+            });
+            return rendu;
         }
 
         /// <summary>Le panneau redevient inactivable : il ne prendra plus le focus par accident.</summary>

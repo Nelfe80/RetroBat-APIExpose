@@ -1598,7 +1598,8 @@ public sealed class MultiplayerLaunchService : IHostedService
         _session.LancementEnCours = room.Room;
         PoserLaPartieQuiConcourt(room, jeu, lancement);
         var native = manifest is null ? null : await _native.TryStartAsync(manifest, room.Room,
-            () => NetplayLaunch.PreparerLeLancement(arguments, _journal)).ConfigureAwait(false);
+            () => NetplayLaunch.PreparerLeLancement(arguments, _journal),
+            (window, pid) => _panneau.CederLaPresentationAuLancement(room.Room, window, pid)).ConfigureAwait(false);
         Process? lanceur;
         if (native is null)
         {

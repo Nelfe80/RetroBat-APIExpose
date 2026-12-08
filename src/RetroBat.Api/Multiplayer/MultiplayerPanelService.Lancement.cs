@@ -144,6 +144,9 @@ public sealed partial class MultiplayerPanelService
         get { lock (_verrou) return _mode == Mode.Presentation && _tenirLeLancement && _jeuArrive && _roomDuLancement is not null; }
     }
 
+    internal bool CederLaPresentationAuLancement(string room, IntPtr frontend, int pid)
+        => _overlay.CederLaPresentationAuLancement(room, frontend, pid);
+
     /// <summary>Le lancement commence : chaque place charge. <paramref name="tenir"/> : l'ecran restera devant le jeu.</summary>
     private void PreparerLeLancement(MultiplayerRoom room, bool tenir)
     {

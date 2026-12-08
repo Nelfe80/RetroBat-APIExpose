@@ -6,6 +6,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using RetroBat.Api.Infrastructure;
 using RetroBat.Api.Multiplayer;
+using RetroBat.Api.Leaderboard;
 using Xunit;
 
 namespace RetroBat.Api.Tests;
@@ -108,6 +109,9 @@ public sealed class NativeMultiplayerLaunchTests : IDisposable
     [InlineData("accepted", 1, true)]
     [InlineData("lost-response", 1, true)]
     [InlineData("rejected", 1, true)]
+    [InlineData("own-overlay", 1, true)]
+    [InlineData("foreign-window", 0, false)]
+    [InlineData("focus-then-selection-changes", 0, false)]
     public async Task Pas_de_seconde_commande_apres_la_soumission(string mode, int expectedPosts, bool submitted)
     {
         var exe = Path.Combine(_dir, "emulatorLauncher.exe");
@@ -118,6 +122,8 @@ public sealed class NativeMultiplayerLaunchTests : IDisposable
         var owner = Path.Combine(_dir, "owner.json");
         var posts = 0;
         var prepared = false;
+        var focusRequests = 0;
+        var needsFocus = mode is "own-overlay" or "foreign-window" or "focus-then-selection-changes";
         string? message = null;
         string? descriptor = null;
         using var http = new HttpClient(new Handler(req =>
@@ -125,7 +131,9 @@ public sealed class NativeMultiplayerLaunchTests : IDisposable
             string body;
             var status = HttpStatusCode.OK;
             if (req.RequestUri!.AbsolutePath == "/caps") body = mode == "classic" ? "{}" : """{"LaunchSession":1,"Events":2}""";
-            else if (req.RequestUri.AbsolutePath == "/events") body = State(mode == "changed-selection" ? "nes" : "snes").GetRawText();
+            else if (req.RequestUri.AbsolutePath == "/events") body = State(
+                mode == "changed-selection" || (mode == "focus-then-selection-changes" && focusRequests > 0) ? "nes" : "snes",
+                needsFocus && focusRequests == 0 ? "frontend-unavailable" : "frontend-ready").GetRawText();
             else
             {
                 posts++;
@@ -138,7 +146,12 @@ public sealed class NativeMultiplayerLaunchTests : IDisposable
             return new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
         })) { BaseAddress = new("http://127.0.0.1/") };
         var native = new NativeMultiplayerLaunch(http, _dir, exe, owner, TimeSpan.Zero, NullLogger.Instance);
-        var attempt = await native.TryStartAsync(manifest, "room", () => prepared = true);
+        var attempt = await native.TryStartAsync(manifest, "room", () => prepared = true, (_, _) =>
+        {
+            focusRequests++;
+            return mode != "foreign-window";
+        });
+        Assert.Equal(needsFocus ? 1 : 0, focusRequests);
         Assert.Equal(expectedPosts, posts);
         Assert.Equal(submitted, attempt is not null);
         Assert.Equal(submitted, prepared);
@@ -153,6 +166,64 @@ public sealed class NativeMultiplayerLaunchTests : IDisposable
         Assert.DoesNotContain("player123", message);
         native.Clean(manifest.SessionId);
         Assert.False(File.Exists(owner));
+    }
+
+    [Theory]
+    [InlineData(true, true, "room", 1, true)]
+    [InlineData(true, true, "room", 2, false)]
+    [InlineData(true, true, "other-room", 1, false)]
+    [InlineData(true, true, null, 1, false)]
+    [InlineData(true, false, "room", 1, false)]
+    [InlineData(false, true, "room", 1, false)]
+    public void Seule_la_presentation_active_de_cette_salle_cede_sa_propre_fenetre(bool active, bool visible, string? displayed, int foreground, bool expected)
+        => Assert.Equal(expected, LeaderboardOverlayService.PeutCederLaPresentation(active, visible, displayed, "room", (IntPtr)foreground, (IntPtr)1));
+
+    [Fact]
+    public async Task La_reponse_perdue_apres_la_prise_retrouve_le_processus_et_survit_au_redemarrage()
+    {
+        var exe = Path.Combine(_dir, "emulatorLauncher.exe");
+        File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), exe);
+        File.WriteAllText(Path.Combine(_dir, "emulatorLauncher.session-v1.sha256"), Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(exe))));
+        using var child = Process.Start(new ProcessStartInfo(exe, "/d /q") {
+            RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true,
+        })!;
+        try
+        {
+            var m = Manifest("client");
+            var owner = Path.Combine(_dir, "owner.json");
+            var posts = 0;
+            using var http = new HttpClient(new Handler(req =>
+            {
+                if (req.RequestUri!.AbsolutePath == "/launch-session")
+                {
+                    posts++;
+                    File.Move(Path.Combine(_dir, m.SessionId + ".json"), Path.Combine(_dir, m.SessionId + ".claimed.json"));
+                    var identity = new { m.SessionId, launcherPid = child.Id, launcherStartTimeUtc = child.StartTime.ToUniversalTime(), m.System, m.Core, m.Role, m.Ports };
+                    File.WriteAllText(Path.Combine(_dir, m.SessionId + ".started.json"), JsonSerializer.Serialize(identity, Json));
+                    throw new HttpRequestException("response lost after claim");
+                }
+                var body = req.RequestUri.AbsolutePath == "/caps" ? """{"LaunchSession":1,"Events":2}""" : State().GetRawText();
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            })) { BaseAddress = new("http://127.0.0.1/") };
+            var transport = new NativeMultiplayerLaunch(http, _dir, exe, owner, TimeSpan.Zero, NullLogger.Instance);
+            var result = await transport.TryStartAsync(m, "room", () => { });
+            Assert.Equal(1, posts);
+            using var tracked = Assert.IsType<Process>(result!.Launcher);
+            Assert.Equal(child.Id, tracked.Id);
+            var afterRestart = new NativeMultiplayerLaunch(http, _dir, exe, owner, TimeSpan.Zero, NullLogger.Instance);
+            using var same = await afterRestart.TrackAsync(afterRestart.ReadOwner()!.SessionId, null, TimeSpan.Zero);
+            Assert.Equal(child.Id, same!.Id);
+            Assert.False(same.HasExited);
+            await child.StandardInput.WriteLineAsync("exit");
+            await same.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            afterRestart.Clean(m.SessionId);
+            Assert.Null(transport.ReadOwner());
+        }
+        finally
+        {
+            if (!child.HasExited) child.Kill();
+            await child.WaitForExitAsync();
+        }
     }
 
     [Theory]

@@ -41,6 +41,8 @@ internal sealed record MultiplayerManifest(int Version, string SessionId, string
         if (!needed.All(values.ContainsKey)) return null;
         foreach (var (key, value) in values)
         {
+            if (value.Length is < 1 or > 255 || value[0] == '-' ||
+                value.Any(c => c < '!' || c > '~' || c is '"' or '\\')) return null;
             var ok = key switch
             {
                 "netplay.port" or "netplayport" => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var p) && p is >= 1 and <= 65535,
@@ -100,12 +102,12 @@ internal sealed class NativeMultiplayerLaunch
     private static bool Version(JsonElement obj, string key, int version) => obj.ValueKind == JsonValueKind.Object
         && obj.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i) && i == version;
 
-    internal static string? SelectedEpoch(JsonElement caps, JsonElement events, MultiplayerManifest m)
+    internal static string? SelectedEpoch(JsonElement caps, JsonElement events, MultiplayerManifest m, string availabilityEvent = "frontend-ready")
     {
         if (!Version(caps, "LaunchSession", 1) || !Version(caps, "Events", 2) ||
             StringValue(events, "epoch") is not { Length: > 0 and <= 80 } epoch ||
             !events.TryGetProperty("state", out var state) || state.ValueKind != JsonValueKind.Object ||
-            !state.TryGetProperty("availability", out var availability) || StringValue(availability, "event") != "frontend-ready" ||
+            !state.TryGetProperty("availability", out var availability) || StringValue(availability, "event") != availabilityEvent ||
             !state.TryGetProperty("selection", out var selection) || StringValue(selection, "event") != "frontend-selection" ||
             !selection.TryGetProperty("args", out var args) || args.ValueKind != JsonValueKind.Array || args.GetArrayLength() != 5 ||
             args.EnumerateArray().Any(v => v.ValueKind != JsonValueKind.String) || args[0].GetString() != "gamelist" ||
@@ -131,7 +133,7 @@ internal sealed class NativeMultiplayerLaunch
 
     // Null means no POST was attempted. After submission, even a lost response cannot select the direct path.
     internal sealed record Attempt(Process? Launcher);
-    internal async Task<Attempt?> TryStartAsync(MultiplayerManifest manifest, string room, Action prepare)
+    internal async Task<Attempt?> TryStartAsync(MultiplayerManifest manifest, string room, Action prepare, Func<IntPtr, int, bool>? returnOverlayFocus = null)
     {
         FileStream? image = null;
         var owns = false;
@@ -139,6 +141,8 @@ internal sealed class NativeMultiplayerLaunch
         {
             var marker = Path.Combine(Path.GetDirectoryName(_launcher)!, "emulatorLauncher.session-v1.sha256");
             if (!File.Exists(marker)) return null;
+            var frontendWindow = IntPtr.Zero;
+            var frontendPid = 0;
             if (_checkFrontendProcess)
             {
                 var processes = Process.GetProcessesByName("emulationstation");
@@ -146,6 +150,8 @@ internal sealed class NativeMultiplayerLaunch
                 {
                     if (processes.Length != 1 || !string.Equals(Path.GetDirectoryName(processes[0].MainModule?.FileName),
                         Path.GetDirectoryName(_launcher), StringComparison.OrdinalIgnoreCase)) return null;
+                    frontendWindow = processes[0].MainWindowHandle;
+                    frontendPid = processes[0].Id;
                 }
                 finally { foreach (var frontend in processes) frontend.Dispose(); }
             }
@@ -155,6 +161,18 @@ internal sealed class NativeMultiplayerLaunch
             if (!Version(caps, "LaunchSession", 1) || !Version(caps, "Events", 2)) return null;
             var events = await _http.GetFromJsonAsync<JsonElement>("events").ConfigureAwait(false);
             var epoch = SelectedEpoch(caps, events, manifest);
+            if (epoch is null && SelectedEpoch(caps, events, manifest, "frontend-unavailable") is { } previous &&
+                returnOverlayFocus?.Invoke(frontendWindow, frontendPid) == true)
+            {
+                // The existing selection must settle again in the same ES process after SDL regains focus.
+                for (var poll = 0; poll < 5 && epoch is null; poll++)
+                {
+                    await Task.Delay(100).ConfigureAwait(false);
+                    events = await _http.GetFromJsonAsync<JsonElement>("events").ConfigureAwait(false);
+                    if (StringValue(events, "epoch") != previous) return null;
+                    epoch = SelectedEpoch(caps, events, manifest);
+                }
+            }
             if (epoch is null || !events.TryGetProperty("latest", out var sequence) || sequence.ValueKind != JsonValueKind.Number ||
                 !sequence.TryGetUInt64(out var after)) return null;
             // Persist ownership first, so a restart can revoke a queued descriptor or wait for its owner.
