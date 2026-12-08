@@ -61,7 +61,10 @@ def main():
         origin = wait_for(selected, "ES selected the fixture cartridge", [("ES", frontend.proc)], seconds=60)
         dll = Path(os.environ["RUNNER_TEMP"]) / "viewprobe/RetroBat.Api.Tests.dll"
         handle = subprocess.run(["dotnet", str(dll), str(rom), str(result), str(frontend.proc.pid)],
-                                creationflags=subprocess.CREATE_NO_WINDOW, timeout=210)
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240)
+        output = handle.stdout.decode("utf-8", errors="replace")
+        (result / "probe.log").write_text(output, encoding="utf-8")
+        print(output, flush=True)
         handle.check_returncode()
     finally:
         try:

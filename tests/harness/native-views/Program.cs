@@ -80,16 +80,16 @@ async Task Capture(string name)
     await Task.Delay(400);
     es.Refresh();
     var window = es.MainWindowHandle;
-    if (window == IntPtr.Zero || !Windows.GetClientRect(window, out var r)) throw new IOException("No live ES window");
+    if (window == IntPtr.Zero || !ProbeWindow.GetClientRect(window, out var r)) throw new IOException("No live ES window");
     var origin = new Point();
-    if (!Windows.ClientToScreen(window, ref origin)) throw new IOException("ES window position unavailable");
+    if (!ProbeWindow.ClientToScreen(window, ref origin)) throw new IOException("ES window position unavailable");
     using var bitmap = new Bitmap(r.Right, r.Bottom);
     using var g = Graphics.FromImage(bitmap);
     g.CopyFromScreen(origin.X, origin.Y, 0, 0, bitmap.Size);
     bitmap.Save(Path.Combine(evidence, name + ".png"), ImageFormat.Png);
 }
 
-async Task CheckPanel(string name, Action show, Action? refresh = null)
+async Task CheckPanel(string name, Action show, Action? refresh = null, string? hostMenu = null)
 {
     show();
     var opened = await Event("panel-opened");
@@ -97,6 +97,15 @@ async Task CheckPanel(string name, Action show, Action? refresh = null)
     var instance = opened.Sequence.ToString();
     await Wait(() => overlay.NativeCurrentPanel is not null && overlay.NativeOwnsInput, "API did not acquire " + name);
     var viewId = overlay.NativeCurrentPanel!.Id;
+    if (hostMenu is not null)
+    {
+        await Event("game-options-focus", a => a.SequenceEqual(new[] { hostMenu, "menu" }));
+        await Wait(() => !overlay.ANousLaMain, "API must leave input with the host menu");
+        await Capture(name + "-menu");
+        await Input("left");
+        await Event("game-options-focus", a => a.SequenceEqual(new[] { hostMenu, "panel" }));
+        await Wait(() => overlay.ANousLaMain, "API did not receive focus from the host game menu");
+    }
     await Capture(name);
     await Input("down");
     var down = await Event("panel-input", a => a.Length == 5 && a[0] == wire && a[2] == "down" && a[3] == "press" && a[4] == instance);
@@ -131,12 +140,38 @@ var players = new ContenuMultiplayer(["Room", "Friends"], 0, true, "Co-op", "NES
      new("Sam", "CH", "0088FF", false, false, true, 4, "Guest", Place: 2)],
     0, "", "Ready", help, Disposition: DispositionDesJoueurs.Colonnes) { NativeRoom = "room-17", NativeRom = rom };
 await CheckPanel("02-multiplayer", () => overlay.OuvrirMultiplayer(style, players));
+
+// A running countdown must remain live above the cabinet. Starting from a focused ES pane,
+// retire its instance, show the real WinForms window and verify which HWND actually owns input.
+overlay.OuvrirMultiplayer(style, players);
+var countdownPanel = await Event("panel-opened");
+await Wait(() => overlay.NativeCurrentPanel is not null && overlay.ANousLaMain, "ES pane did not own input before countdown");
+overlay.MontrerMultiplayer(players with { DecompteFinUtc = DateTime.UtcNow.AddMinutes(1) });
+await Event("panel-closed", a => a[0] == countdownPanel.Args[0] && a[1] == countdownPanel.Sequence.ToString());
+await Wait(() => !overlay.NativeOwnsInput && overlay.ANousLaMain && overlay.EstAuPremierPlan(),
+    "Countdown moved to WinForms without acquiring the foreground");
+await Capture("02-multiplayer-countdown-windows");
+overlay.Fermer();
+await Wait(() => !overlay.Affiche && !overlay.EstAuPremierPlan(), "WinForms did not return the foreground after countdown");
+
 var adventure = players with { NativeFamily = "adventure", Onglets = ["Adventure", "Friends"],
     ListeDAventures = [new("First stage", "Ready", "NES"), new("Next stage", "Locked", "NES")] };
 await CheckPanel("03-adventure", () => overlay.OuvrirMultiplayer(style, adventure));
 var challenges = new ContenuDefis(["Trials", "Records"], 0, true, false, ["Rule", "Best"],
     [new("Time attack", "One life", "01:42"), new("High score", "Two lives", "7200")], 0, [], null, help) { NativeRom = rom };
 await CheckPanel("04-challenges", () => overlay.OuvrirDefis(style, challenges));
+
+// /input sends a complete tap. Hold physical Enter across frames to enter the real Extended menu.
+EsPresentationEvent menu;
+ProbeWindow.keybd_event(0x0D, 0x1C, 0, UIntPtr.Zero);
+try
+{
+    menu = await Event("game-options-opened", a => a.Length == 3 && a[0] == "nes" && EsReturnedGame.SamePath(a[1], rom));
+}
+finally { ProbeWindow.keybd_event(0x0D, 0x1C, 2, UIntPtr.Zero); }
+await CheckPanel("04-extended-dock", () => overlay.Ouvrir(style, ranking), hostMenu: menu.Sequence.ToString());
+await Input("b");
+await Event("game-options-closed", a => a.Length == 1 && a[0] == menu.Sequence.ToString());
 
 if (!await messages.TryShowAsync(false, "Session ready", default)) throw new InvalidDataException("API declined toast");
 var toast = await Event("overlay-opened");
@@ -230,9 +265,10 @@ sealed class Lifetime : IHostApplicationLifetime
     public void StopApplication() { }
 }
 
-static class Windows
+static class ProbeWindow
 {
     [StructLayout(LayoutKind.Sequential)] internal struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] internal static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll")] internal static extern bool GetClientRect(IntPtr hWnd, out Rect rect);
     [DllImport("user32.dll")] internal static extern bool ClientToScreen(IntPtr hWnd, ref Point point);
 }
