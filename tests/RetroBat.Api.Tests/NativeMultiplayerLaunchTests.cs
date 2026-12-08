@@ -27,7 +27,7 @@ public sealed class NativeMultiplayerLaunchTests : IDisposable
         return Assert.IsType<MultiplayerManifest>(MultiplayerManifest.FromPlan("snes", Rom, "snes9x", role, game.PortsDeLaPlace(2), options, true));
     }
 
-    private JsonElement State(string system = "snes", string ready = "frontend-ready") => Element(new { epoch = "boot-1", state = new {
+    private JsonElement State(string system = "snes", string ready = "frontend-ready") => Element(new { epoch = "boot-1", latest = 55, state = new {
         availability = new { @event = ready }, selection = new { @event = "frontend-selection", args = new[] { "gamelist", "favorites", "favorites", system, Rom.Replace('\\', '/') } },
     } });
 
@@ -77,13 +77,15 @@ public sealed class NativeMultiplayerLaunchTests : IDisposable
     public void Il_faut_un_opt_in_et_un_ES_pret_sur_le_meme_jeu_source()
     {
         var options = new ApiExposeOptions();
-        Assert.False(NativeMultiplayerLaunch.Enabled(options));
+        Assert.False(NativeMultiplayerLaunch.Enabled(options, 2));
         options.EsController.NativeMultiplayerLaunch = true;
-        Assert.False(NativeMultiplayerLaunch.Enabled(options)); // dry-run
+        Assert.False(NativeMultiplayerLaunch.Enabled(options, 2)); // dry-run
         options.EsController.Backend = "keyboard";
-        Assert.True(NativeMultiplayerLaunch.Enabled(options));
+        Assert.True(NativeMultiplayerLaunch.Enabled(options, 2));
+        Assert.False(NativeMultiplayerLaunch.Enabled(options, 3));
+        Assert.False(NativeMultiplayerLaunch.Enabled(options, 1));
         options.TestMode.Enabled = true;
-        Assert.False(NativeMultiplayerLaunch.Enabled(options));
+        Assert.False(NativeMultiplayerLaunch.Enabled(options, 2));
         var m = Manifest();
         var caps = JsonSerializer.Deserialize<JsonElement>("""{"LaunchSession":1,"Events":2}""");
         Assert.Equal("boot-1", NativeMultiplayerLaunch.SelectedEpoch(caps, State(), m));

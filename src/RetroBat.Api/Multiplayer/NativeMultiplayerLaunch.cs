@@ -14,10 +14,12 @@ namespace RetroBat.Api.Multiplayer;
 internal sealed record MultiplayerManifest(int Version, string SessionId, string System, string Rom, string Emulator, string Core,
     string Role, int[] Ports, bool RequireProxy, Dictionary<string, string> Options)
 {
+    private static bool NativeName(string value) => CommandsController.NomDeLanceur(value) && value[0] != '.';
+
     internal static MultiplayerManifest? FromPlan(string system, string rom, string core, string role, IReadOnlyList<int> requestedPorts,
         IReadOnlyList<string> tokens, bool requireProxy)
     {
-        if (!CommandsController.NomDeLanceur(system) || !CommandsController.NomDeLanceur(core)
+        if (!NativeName(system) || !NativeName(core)
             || role is not ("host" or "client") || !Path.IsPathFullyQualified(rom) || tokens.Count % 2 != 0
             || requestedPorts.Count == 0 || requestedPorts.Any(p => p is < 1 or > 16)
             || requestedPorts.Distinct().Count() != requestedPorts.Count) return null;
@@ -44,12 +46,12 @@ internal sealed record MultiplayerManifest(int Version, string SessionId, string
                 "netplay.port" or "netplayport" => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var p) && p is >= 1 and <= 65535,
                 "netplay_public_announce" => value == "true",
                 "netplay.nickname" => CommandsController.NomDeLanceur(value) && value.Length <= 32,
-                "netplay.relay" => CommandsController.NomDeLanceur(value) && !value.Equals("custom", StringComparison.OrdinalIgnoreCase),
+                "netplay.relay" => NativeName(value) && !value.Equals("custom", StringComparison.OrdinalIgnoreCase),
                 "netplayip" => Uri.CheckHostName(value) is UriHostNameType.IPv4 or UriHostNameType.IPv6 or UriHostNameType.Dns,
                 "retroachievements" or "retroachievements.hardcore" or "OnScreenMsg" => value is "0" or "1",
                 "rewind" or "autosave" or "runahead" => value == "0",
                 "fastforward_ratio" => value is "1" or "1.000000",
-                "bezel" => CommandsController.NomDeLanceur(value),
+                "bezel" or "netplaysession" => NativeName(value),
                 _ => needed.Contains(key, StringComparer.Ordinal) && value.Length is >= 1 and <= 64 &&
                      value[0] != '-' && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-'),
             };
@@ -87,7 +89,7 @@ internal sealed class NativeMultiplayerLaunch
     internal NativeMultiplayerLaunch(HttpClient http, string directory, string launcher, string owner, TimeSpan timeout, ILogger log)
         => (_http, _directory, _launcher, _owner, _claimTimeout, _log) = (http, directory, launcher, owner, timeout, log);
 
-    internal static bool Enabled(ApiExposeOptions? options) => options is { TestMode.Enabled: false,
+    internal static bool Enabled(ApiExposeOptions? options, int players) => players == 2 && options is { TestMode.Enabled: false,
         EsController: { Enabled: true, NativeMultiplayerLaunch: true } es } &&
         !string.Equals(es.Backend, "dry-run", StringComparison.OrdinalIgnoreCase);
 
@@ -145,7 +147,7 @@ internal sealed class NativeMultiplayerLaunch
                     if (processes.Length != 1 || !string.Equals(Path.GetDirectoryName(processes[0].MainModule?.FileName),
                         Path.GetDirectoryName(_launcher), StringComparison.OrdinalIgnoreCase)) return null;
                 }
-                finally { foreach (var process in processes) process.Dispose(); }
+                finally { foreach (var frontend in processes) frontend.Dispose(); }
             }
             image = File.Open(_launcher, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (!string.Equals(File.ReadAllText(marker).Trim(), Convert.ToHexString(SHA256.HashData(image)), StringComparison.OrdinalIgnoreCase)) return null;
@@ -153,24 +155,32 @@ internal sealed class NativeMultiplayerLaunch
             if (!Version(caps, "LaunchSession", 1) || !Version(caps, "Events", 2)) return null;
             var events = await _http.GetFromJsonAsync<JsonElement>("events").ConfigureAwait(false);
             var epoch = SelectedEpoch(caps, events, manifest);
-            if (epoch is null) return null;
+            if (epoch is null || !events.TryGetProperty("latest", out var sequence) || sequence.ValueKind != JsonValueKind.Number ||
+                !sequence.TryGetUInt64(out var after)) return null;
             // Persist ownership first, so a restart can revoke a queued descriptor or wait for its owner.
             AtomicJson(_owner, new Owner(manifest.SessionId, room));
             owns = true;
             AtomicJson(Part(manifest.SessionId, ".json"), manifest);
             prepare();
+            string? requestId = null;
+            var patience = _claimTimeout;
             try
             {
                 using var response = await _http.PostAsJsonAsync("launch-session", new { sessionId = manifest.SessionId,
                     system = manifest.System, path = manifest.Rom, epoch }).ConfigureAwait(false);
+                if (response.StatusCode == System.Net.HttpStatusCode.Accepted)
+                    requestId = StringValue(await response.Content.ReadFromJsonAsync<JsonElement>().ConfigureAwait(false), "requestId");
+                else if ((int)response.StatusCode is >= 400 and < 500)
+                    patience = TimeSpan.Zero;
                 _log.LogInformation("MULTIPLAYER : commande ES {Session}, HTTP {Status}", manifest.SessionId, (int)response.StatusCode);
             }
-            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or JsonException or NotSupportedException)
             {
                 _log.LogInformation("MULTIPLAYER : réponse ES inconnue pour {Session}, vérification du reçu local", manifest.SessionId);
             }
 
-            var process = await TrackAsync(manifest.SessionId, manifest, _claimTimeout).ConfigureAwait(false);
+            var process = await TrackAsync(manifest.SessionId, manifest, patience,
+                requestId is null ? null : () => RejectedAsync(epoch, after, requestId, manifest.SessionId)).ConfigureAwait(false);
             return new Attempt(process);
         }
         catch (Exception ex) when (!owns && ex is (IOException or UnauthorizedAccessException or JsonException or HttpRequestException or OperationCanceledException or Win32Exception or InvalidOperationException))
@@ -186,6 +196,32 @@ internal sealed class NativeMultiplayerLaunch
             return new Attempt(process);
         }
         finally { image?.Dispose(); }
+    }
+
+    private async Task<bool> RejectedAsync(string epoch, ulong after, string requestId, string id)
+    {
+        try
+        {
+            var url = "events?epoch=" + Uri.EscapeDataString(epoch) + "&after=" + after.ToString(CultureInfo.InvariantCulture);
+            var snapshot = await _http.GetFromJsonAsync<JsonElement>(url).ConfigureAwait(false);
+            if (StringValue(snapshot, "epoch") != epoch || !snapshot.TryGetProperty("events", out var events) ||
+                events.ValueKind != JsonValueKind.Array) return false;
+            foreach (var entry in events.EnumerateArray())
+            {
+                var name = StringValue(entry, "event");
+                if (name is not ("command-result" or "launch-session-rejected") ||
+                    !entry.TryGetProperty("args", out var args) || args.ValueKind != JsonValueKind.Array ||
+                    args.EnumerateArray().Any(a => a.ValueKind != JsonValueKind.String)) continue;
+                if (name == "launch-session-rejected" && args.GetArrayLength() == 2 && args[0].GetString() == id) return true;
+                if (args.GetArrayLength() == 4 && args[0].GetString() == requestId && args[1].GetString() == "launch-session" &&
+                    args[2].GetString() == id && args[3].GetString() is { Length: > 0 }) return true;
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or JsonException or NotSupportedException)
+        {
+            // Journal reset, ES exit or malformed answer: the exclusive local receipt remains authoritative.
+        }
+        return false;
     }
 
     internal Owner? ReadOwner()
@@ -234,9 +270,10 @@ internal sealed class NativeMultiplayerLaunch
         return null;
     }
 
-    internal async Task<Process?> TrackAsync(string id, MultiplayerManifest? manifest, TimeSpan patience)
+    internal async Task<Process?> TrackAsync(string id, MultiplayerManifest? manifest, TimeSpan patience, Func<Task<bool>>? rejected = null)
     {
         var elapsed = Stopwatch.StartNew();
+        var nextCheck = TimeSpan.FromSeconds(1);
         while (true)
         {
             try
@@ -255,9 +292,21 @@ internal sealed class NativeMultiplayerLaunch
                         using (proc) await proc.WaitForExitAsync().ConfigureAwait(false);
                         return null;
                     }
-                    proc.Dispose();
+                    using (proc)
+                    {
+                        if (File.Exists(Part(id, ".finished.json")))
+                        {
+                            await proc.WaitForExitAsync().ConfigureAwait(false);
+                            return null;
+                        }
+                    }
                 }
-                if (File.Exists(Part(id, ".finished.json"))) return null;
+                if (claim is null && File.Exists(Part(id, ".finished.json"))) return null;
+                if (claim is null && rejected is not null && elapsed.Elapsed >= nextCheck)
+                {
+                    if (await rejected().ConfigureAwait(false)) patience = TimeSpan.Zero;
+                    nextCheck = elapsed.Elapsed + TimeSpan.FromSeconds(1);
+                }
                 if (elapsed.Elapsed >= patience)
                 {
                     if (Revoke(id)) return null;
@@ -279,8 +328,11 @@ internal sealed class NativeMultiplayerLaunch
     internal void Clean(string id)
     {
         if (!ValidId(id)) return;
-        foreach (var suffix in new[] { ".json", ".claimed.json", ".claimed-pid.json", ".started.json", ".finished.json", ".cancelled.json" })
-            File.Delete(Part(id, suffix));
+        if (Directory.Exists(_directory))
+        {
+            foreach (var suffix in new[] { ".json", ".claimed.json", ".claimed-pid.json", ".started.json", ".finished.json", ".cancelled.json" })
+                File.Delete(Part(id, suffix));
+        }
         if (ReadOwner()?.SessionId == id) File.Delete(_owner);
     }
 }

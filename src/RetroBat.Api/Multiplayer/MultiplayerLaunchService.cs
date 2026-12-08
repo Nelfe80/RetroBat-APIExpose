@@ -1447,14 +1447,14 @@ public sealed class MultiplayerLaunchService : IHostedService
         var arguments = MultiplayerLaunchPlan.ArgumentsAvecOptions(manettes, systeme, coeur, jeu.Fichier, options);
         // V1 is restricted to a physical ROM, the ordinary controller order and profiles fully represented by the descriptor.
         MultiplayerManifest? manifest = null;
-        if (NativeMultiplayerLaunch.Enabled(_options?.CurrentValue) && File.Exists(jeu.Path) &&
+        if (NativeMultiplayerLaunch.Enabled(_options?.CurrentValue, lancement.Players) && File.Exists(jeu.Path) &&
             string.Equals(jeu.Path, jeu.Fichier, StringComparison.OrdinalIgnoreCase) && manettes == choix.Arguments &&
             !jeu.Game.TwinStick && jeu.Game.SeatRemap is not { Count: > 0 } && jeu.Game.LauncherOptions is not { Count: > 0 } &&
             jeu.Game.IdentityFile is not { Length: > 0 } && Aventure?.EstUneAventure(room) != true &&
             jeu.Game.CoreStart is null && lancement.Role is ("host" or "guest"))
         {
             manifest = MultiplayerManifest.FromPlan(systeme, jeu.Fichier, coeur, lancement.Role == "host" ? "host" : "client",
-                jeu.Game.PortsDeLaPlace(lancement.Seat), options, jeu.Game.ClassePour(joueurs) || MultiplayerScoring.Concourt(jeu.Game));
+                jeu.Game.PortsDeLaPlace(lancement.Seat), options, jeu.Game.ClassePour(PlacesDe(room)) || MultiplayerScoring.Concourt(jeu.Game));
         }
 
         // LE DEPART PAR PLACE (29/10) : l'etat de cette place, la ou le coeur le cherche ; sans lui, la borne ne part pas
@@ -1626,7 +1626,8 @@ public sealed class MultiplayerLaunchService : IHostedService
         progression?.Finir(ProgressionDuLancement.Lanceur);
         progression?.Commencer(ProgressionDuLancement.Jeu);
         var reference = new GameReference { SystemId = systeme, GamePath = jeu.Path, GameName = jeu.Game.Name };
-        _ = Task.Run(() => AnnoncerQuandLEmulateurEstLaAsync(reference, room.Room, lanceA, sansManette: native is null && manettes.Length == 0, parEs: native is not null,
+        var finNative = native is null ? null : lanceur.WaitForExitAsync();
+        _ = Task.Run(() => AnnoncerQuandLEmulateurEstLaAsync(reference, room.Room, lanceA, sansManette: native is null && manettes.Length == 0, finNative: finNative,
             hote: lancement.Role == "host" ? (room, jeu) : null, progression: progression));
         return new Partie(lanceur, aRendre, DateTime.UtcNow, reference, departDuCoeur.Fichier, native is null ? null : manifest!.SessionId);
     }
@@ -1670,13 +1671,21 @@ public sealed class MultiplayerLaunchService : IHostedService
     /// « Les joueurs se synchronisent… » pendant que RetroArch charge encore. Seul compte un emulateur demarre apres ce
     /// lancement : un RetroArch deja ouvert (un banc, le 25/10) effacait la presentation 48 s avant le vrai jeu.
     /// </summary>
-    private async Task AnnoncerQuandLEmulateurEstLaAsync(GameReference jeu, string room, DateTime lanceA, bool sansManette, bool parEs,
+    private async Task AnnoncerQuandLEmulateurEstLaAsync(GameReference jeu, string room, DateTime lanceA, bool sansManette, Task? finNative,
         (MultiplayerRoom Room, MultiplayerInstalledGame Jeu)? hote = null, ProgressionDuLancement? progression = null)
     {
         var limite = DateTime.UtcNow.AddSeconds(60);
-        while (DateTime.UtcNow < limite && !EmulatorForeground.EmulateurDeJeuTourne(lanceA.AddSeconds(-1)))
+        while (DateTime.UtcNow < limite && finNative?.IsCompleted != true && !EmulatorForeground.EmulateurDeJeuTourne(lanceA.AddSeconds(-1)))
         {
             await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+        }
+
+        var parEs = finNative is not null;
+        if (parEs && (finNative!.IsCompleted || !EmulatorForeground.EmulateurDeJeuTourne(lanceA.AddSeconds(-1))))
+        {
+            FinDuLancement(room);
+            progression?.Echouer(ProgressionDuLancement.Jeu);
+            return;
         }
 
         // L'emulateur est la (ou le delai passe) ; l'invite rejoint alors l'hote, que le depart donne termine.
