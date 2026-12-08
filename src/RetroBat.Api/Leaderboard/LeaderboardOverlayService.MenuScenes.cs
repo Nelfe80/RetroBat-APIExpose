@@ -8,14 +8,32 @@ namespace RetroBat.Api.Leaderboard;
 
 public sealed partial class LeaderboardOverlayService
 {
+    internal sealed record MenuEntry(string Title, string[] Lines, string? Portrait = null,
+        IReadOnlyList<string?>? Team = null);
+
+    private static string SceneText(params string?[] values)
+        => string.Join(" · ", values.Where(v => !string.IsNullOrWhiteSpace(v)));
+
+    internal static MenuEntry CarteDeBilan(JoueurDeFin player, TextesDeFin textes)
+    {
+        var lines = new List<string>
+        {
+            SceneText(player.Personnage, player.Gagnant ? textes.Vainqueur : null, player.Distinction),
+            SceneText(player.Rang is { } rank ? "#" + rank : "", player.Lettre,
+                string.IsNullOrEmpty(player.Cote) ? "" : player.PrefixeCote + player.Cote, player.Ecart)
+        };
+        foreach (var stat in player.Mesures)
+        {
+            var value = stat.Texte ?? stat.Valeur?.ToString(stat.Milliers ? "N0" : "0", CultureInfo.CurrentCulture);
+            lines.Add(SceneText(stat.Libelle, value is null ? "" : value + stat.Suffixe));
+        }
+        return new(SceneText(player.Pastille ?? (player.Place is { } seat ? "P" + seat : ""), player.Pseudo),
+            lines.ToArray(), player.Portrait, player.Coequipiers);
+    }
+
     private sealed partial class Panneau
     {
-        private sealed record MenuEntry(string Title, string[] Lines, string? Portrait = null,
-            IReadOnlyList<string?>? Team = null);
         private sealed record MenuHint(string Glyph, string Label);
-
-        private static string SceneText(params string?[] values)
-            => string.Join(" · ", values.Where(v => !string.IsNullOrWhiteSpace(v)));
 
         private void DessinerLaSceneDeMenu(Graphics g, NelfePlayViewStyle style, EcranDeLancement l, Font fallback)
         {
@@ -50,22 +68,7 @@ public sealed partial class LeaderboardOverlayService
         private void DessinerLaSceneDeMenu(Graphics g, NelfePlayViewStyle style, EcranDeFin fin, Font fallback)
         {
             var cards = new List<MenuEntry>();
-            foreach (var player in fin.Joueurs)
-            {
-                var lines = new List<string>
-                {
-                    SceneText(player.Personnage, player.Gagnant ? fin.Textes.Vainqueur : null, player.Distinction),
-                    SceneText(player.Rang is { } rank ? "#" + rank : "", player.Lettre,
-                        string.IsNullOrEmpty(player.Cote) ? "" : player.PrefixeCote + player.Cote, player.Ecart)
-                };
-                foreach (var stat in player.Mesures)
-                {
-                    var value = stat.Texte ?? stat.Valeur?.ToString(stat.Milliers ? "N0" : "0", CultureInfo.CurrentCulture);
-                    lines.Add(SceneText(stat.Libelle, value is null ? "" : value + stat.Suffixe));
-                }
-                cards.Add(new(SceneText(player.Pastille ?? (player.Place is { } seat ? "P" + seat : ""), player.Pseudo),
-                    lines.ToArray(), player.Portrait, player.Coequipiers));
-            }
+            cards.AddRange(fin.Joueurs.Select(player => CarteDeBilan(player, fin.Textes)));
             if (fin.Classement is { Count: > 0 } ranking)
                 cards.Add(new(fin.Textes.FinDePartie, ranking.Select(row => SceneText(row.Nom, row.Colonne1, row.Colonne2, row.Marque)).ToArray()));
             var score = fin.MonScore;

@@ -209,7 +209,7 @@ public sealed partial class LeaderboardOverlayService
                 var scene = NativeSceneViews.Build(_multiplayer!, context, owner.Id);
                 return scene is null ? null : new(scene.Definition, scene.Patch, null, scene, _presentationVersion);
             }
-            var panel = NativePanelViews.Build(_contenu, _multiplayer, _defis);
+            var panel = NativePanelViews.Build(_contenu, _multiplayer, _defis, richRows: context.RichRows);
             if (panel is null || !MatchesNativeGame(context, panel.Rom)) return null;
             var definition = new Dictionary<string,object>
             {

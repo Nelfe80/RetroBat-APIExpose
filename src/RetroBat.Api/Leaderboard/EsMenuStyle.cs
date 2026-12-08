@@ -26,6 +26,7 @@ public sealed record EsMenuStyle
 {
     public string ThemeSet { get; init; } = "";
     internal bool UseMenuPresentation { get; init; }
+    internal int PanelWidthPercent { get; init; }
 
     /// <summary>Le fond du menu (carbon : 242424). Les couleurs sont « RRGGBB » ou « RRGGBBAA ».</summary>
     public string BackgroundColor { get; init; } = "242424";

@@ -670,6 +670,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
             var result = _style with
             {
                 UseMenuPresentation = appearance.Flag("menu", false),
+                PanelWidthPercent = (int)appearance.Number("widthPercent", 0, 25, 75),
                 TitleColor = appearance.Color("title", _style.TitleColor),
                 GroupColor = appearance.Color("accent", _style.GroupColor),
                 TextColor = appearance.Color("text", _style.TextColor)
@@ -706,6 +707,13 @@ public sealed partial class LeaderboardOverlayService : IDisposable
 
     // ── La fenetre ───────────────────────────────────────────────────────────
 
+    internal static int LargeurDuVolet(int ecran, float menuEs, int pourcentage)
+    {
+        var disponible = ecran - menuEs;
+        var voulue = pourcentage > 0 ? ecran * (pourcentage / 100f) : disponible - ecran * 0.15f;
+        return Math.Max(1, (int)Math.Min(voulue, disponible));
+    }
+
     private sealed partial class Panneau : Form
     {
         private readonly LeaderboardOverlayService _service;
@@ -714,7 +722,6 @@ public sealed partial class LeaderboardOverlayService : IDisposable
         private readonly int _largeurEcran;
         /// <summary>La camera des onglets, comme ComponentTab : l'onglet courant reste visible.</summary>
         private float _cameraOnglets;
-        private int _largeurNormale;
         private int _imageAttente;
         private int _imageSablier;
 
@@ -762,26 +769,9 @@ public sealed partial class LeaderboardOverlayService : IDisposable
             // blurfx) se peint dans OnPaint, la propriete ne recoit que l'opaque.
             BackColor = Color.FromArgb(255, Teinte(service.Style().BackgroundColor));
 
-            // La largeur du menu de jeu d'ES (GuiGameOptions) : max(W/3, min(W/2, 33 x « S »)).
-            // Il est colle au bord droit sur toute la hauteur ; nous, au bord gauche, mais on
-            // s'arrete AU-DESSUS de la barre d'aide d'ES (HelpStyle : 0,9515 x H) pour ne jamais
-            // cacher ses consignes.
-            var tailleTexte = (float) Math.Max(9, service.Style().TextFontSize * _hauteurEcran);
-            float largeurDeS;
-            using (var police = Police(service.Style().TextFontPath, tailleTexte, FontStyle.Regular))
-            using (var g = CreateGraphics())
-            {
-                largeurDeS = g.MeasureString("S", police, PointF.Empty, StringFormat.GenericTypographic).Width;
-            }
-            var largeurMenuEs = Math.Min(_largeurEcran * 0.5f, largeurDeS * 33f);
-            largeurMenuEs = Math.Max(largeurMenuEs, _largeurEcran / 3f);
-            // Le panneau prend TOUT ce qui reste une fois le menu d'ES servi et les 15 % d'ecart
-            // gardes entre les deux volets : c'est le plus large possible sans rien empieter.
-            var w = _largeurEcran - largeurMenuEs - _largeurEcran * 0.15f;
-            _largeurNormale = (int) w;
-            Bounds = service.LireMultiplayer() is { PleinEcran: true }
+            Bounds = service.LireMultiplayer() is { PleinEcran: true } || service.Lire().Attente.Length > 0
                 ? ecranDEs
-                : new Rectangle(ecranDEs.X, ecranDEs.Y, (int) w, BasDuPanneau(_hauteurEcran));
+                : BornesDuVolet(ecranDEs);
 
             _minuteur = new System.Windows.Forms.Timer { Interval = 500 };
             _minuteur.Tick += (_, _) =>
@@ -940,6 +930,26 @@ public sealed partial class LeaderboardOverlayService : IDisposable
             });
         }
 
+        private Rectangle BornesDuVolet(Rectangle ecranDEs)
+        {
+            var style = _service.Style();
+            // La largeur du menu de jeu d'ES (GuiGameOptions) : max(W/3, min(W/2, 33 x « S »)).
+            // Il est colle au bord droit sur toute la hauteur ; nous, au bord gauche, mais on
+            // s'arrete AU-DESSUS de la barre d'aide d'ES (HelpStyle : 0,9515 x H) pour ne jamais
+            // cacher ses consignes.
+            var tailleTexte = (float) Math.Max(9, style.TextFontSize * _hauteurEcran);
+            float largeurDeS;
+            using (var police = Police(style.TextFontPath, tailleTexte, FontStyle.Regular))
+            using (var g = CreateGraphics())
+            {
+                largeurDeS = g.MeasureString("S", police, PointF.Empty, StringFormat.GenericTypographic).Width;
+            }
+            var largeurMenuEs = Math.Min(_largeurEcran * 0.5f, largeurDeS * 33f);
+            largeurMenuEs = Math.Max(largeurMenuEs, _largeurEcran / 3f);
+            var w = LargeurDuVolet(_largeurEcran, largeurMenuEs, style.PanelWidthPercent);
+            return new Rectangle(ecranDEs.X, ecranDEs.Y, w, BasDuPanneau(_hauteurEcran));
+        }
+
         /// <summary>Plein ecran (boite d'attente) ou le volet normal.</summary>
         public void SEtendre(bool pleinEcran)
         {
@@ -949,7 +959,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
                 var (ecran, _, _) = EcranDEs();
                 Bounds = pleinEcran
                     ? ecran
-                    : new Rectangle(ecran.X, ecran.Y, _largeurNormale, BasDuPanneau(_hauteurEcran));
+                    : BornesDuVolet(ecran);
                 Invalidate();
             });
         }

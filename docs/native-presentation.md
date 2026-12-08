@@ -41,8 +41,8 @@ La configuration distribuée laisse `NativePresentation.Enabled` à `false`. Cha
 | `Adventure` | Liste des aventures, fiche et joueurs des écrans représentables. |
 | `Challenges` | Défis, speedruns, groupes, fiche, choix de fantômes et réglages, disponibilité des salles Mass Run. Les onglets dépendent du contenu du jeu. |
 | `Scenes` | Bilan compatible d’une rencontre Multiplayer lancée via ES et revenue dans ES. La revanche repasse par la salle après confirmation. |
-| `Choices` | Boîte de message avec acquittement. Les choix de fantômes appartiennent au panneau Défis. |
-| `Notifications` | Message temporaire, y compris pour une invitation signalée par le service de notifications. Le message laisse le joueur naviguer. |
+| `Choices` | Choix interactifs d’une présentation structurée. Les messages ordinaires à acquitter passent par la commande ES `/messagebox`. Les choix de fantômes appartiennent au panneau Défis. |
+| `Notifications` | Surimpressions structurées du frontend. Les notifications ordinaires passent toujours par la commande ES `/notify` et utilisent la notification du thème ES. |
 | `ThemeData` | Champs du jeu sélectionné pour un thème qui utilise les liaisons externes. |
 
 Les listes et les cartes adoptent le thème de navigation d’ES. Les animations de podium, le cadrage des portraits et le médaillon vocal peuvent différer de la présentation WinForms. Dans un bilan natif, Retour ferme directement l’écran.

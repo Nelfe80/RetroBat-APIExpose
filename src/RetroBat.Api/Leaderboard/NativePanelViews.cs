@@ -25,28 +25,29 @@ internal sealed record NativePanelView(string Id, string Title, string Rom, stri
 }
 
 /// <summary>Projette les modèles déjà traduits. Les gestes ES repassent par le service qui a composé la vue.</summary>
-internal static class NativePanelViews
+internal static partial class NativePanelViews
 {
     private sealed record Item(string Key, string Label, string[] Cells, string Detail = "", string? Image = null,
-        bool Disabled = false, bool Group = false, bool Pinned = false);
+        bool Disabled = false, bool Group = false, bool Pinned = false, JsonObject? Visual = null);
 
-    internal static NativePanelView? Build(Contenu ranking, ContenuMultiplayer? multi, ContenuDefis? challenges, NelfePlayViewStyle? theme = null)
+    internal static NativePanelView? Build(Contenu ranking, ContenuMultiplayer? multi, ContenuDefis? challenges, NelfePlayViewStyle? theme = null, bool richRows = false)
     {
-        if (multi is not null) return Multiplayer(multi, theme);
-        if (challenges is not null) return Challenges(challenges, theme);
-        return Ranking(ranking, theme);
+        NativePanelView? Project(bool rich) => multi is not null ? Multiplayer(multi, theme, rich)
+            : challenges is not null ? Challenges(challenges, theme, rich) : Ranking(ranking, theme, rich);
+        return richRows ? Project(true) ?? Project(false) : Project(false);
     }
 
-    private static NativePanelView? Ranking(Contenu c, NelfePlayViewStyle? theme)
+    private static NativePanelView? Ranking(Contenu c, NelfePlayViewStyle? theme, bool richRows)
     {
         if (!string.IsNullOrEmpty(c.Attente)) return null;
         var items = c.Evenements is { } events
             ? events.Select(e => new Item(e.NativeKey.Length > 0 ? e.NativeKey : Join(e.Etiquette, e.Qui), e.Qui, Values(e.Etiquette, e.Detail),
                 Help(e.Actions ?? []))).ToList()
-            : c.Lignes.Select(l => new Item(ScoreKey(l, c.SansPodium),
+            : c.Lignes.Select((l,i) => new Item(ScoreKey(l, c.SansPodium),
                 l.Joueur, Values(l.Rang.ToString(CultureInfo.CurrentCulture), l.Valeur.ToString("N0", CultureInfo.CurrentCulture), l.Pays),
-                Join(l.Ville, l.Salle, l.Monde, l.Quand, l.Motif, l.Clear ? "1CC" : "", l.ReplayId is null ? "" : c.EtiquetteReplay,
-                    l.CestMoi ? c.MaPlace : "", Help(c.ActionsDeLaLigne)))).ToList();
+                Join(l.Ville, l.Salle, l.Monde, l.Quand, l.Motif, !richRows && l.Clear ? "1CC" : "", !richRows && l.ReplayId is not null ? c.EtiquetteReplay : "",
+                    l.CestMoi ? c.MaPlace : "", richRows ? null : Help(c.ActionsDeLaLigne)),
+                Visual: richRows ? ScoreVisual(c,l,i) : null)).ToList();
         var labels = c.Onglets.Select((t,i) => Join(t, c.Pastilles?.ElementAtOrDefault(i))).ToArray();
         return Compose("ranking", c.Titre, c.NativeRom, labels, c.OngletCourant, items, c.LigneCourante,
             Join(c.Jeu, items.Count == 0 ? c.Message : "", c.MaPlace, c.Pseudo, c.DefierMode), "list", 0, [],
@@ -62,7 +63,7 @@ internal static class NativePanelViews
         return personal ? Join(player, l.Quand) : "player." + player;
     }
 
-    internal static NativePanelView? Multiplayer(ContenuMultiplayer c, NelfePlayViewStyle? theme = null)
+    internal static NativePanelView? Multiplayer(ContenuMultiplayer c, NelfePlayViewStyle? theme = null, bool richRows = false)
     {
         if (c.PleinEcran || c.Fin is not null || c.Lancement is not null || c.CaptureDeLAventure is {Length: > 0} ||
             c.PartageDesDegats is not null || c.DecompteFinUtc is not null || c.NativeHoldMs is <200 or >3000 || c.NativeFamily is not ("multiplayer" or "adventure")) return null;
@@ -73,15 +74,15 @@ internal static class NativePanelViews
             ? adventures.Select((l,i) => ChallengeItem(l, i==c.LigneCourante ? fields : "")).ToList()
             : c.Lignes.Select(p => new Item(p.NativeKey.Length > 0 ? p.NativeKey : p.Place is { } n ? "seat." + n : Join(p.Nom,p.Couleur),
                 p.Nom, Values(p.Personnage,p.Etat, p.Hote ? p.MotHote : "", p.Pays),
-                Join(p.Cote,p.Provisoire,p.Evolution,p.Issue,p.Barres?.ToString(CultureInfo.InvariantCulture),
-                     string.Join(" · ", (p.Stats ?? []).Select(s => Join(s.Libelle,s.Valeur))), Help(c.Aides)),
-                p.Portrait ?? (p.ChoixModifiable ? choice?.Chemin : null))).ToList();
+                Join(p.Cote,p.Provisoire,p.Evolution,p.Issue,richRows ? null : p.Barres?.ToString(CultureInfo.InvariantCulture),
+                     string.Join(" · ", (p.Stats ?? []).Select(s => Join(s.Libelle,s.Valeur))), richRows ? null : Help(c.Aides)),
+                p.Portrait ?? (p.ChoixModifiable ? choice?.Chemin : null), Visual: richRows ? IdentityVisual(p) : null)).ToList();
         var grid = c.ListeDAventures is null && c.Disposition != DispositionDesJoueurs.Liste;
         // Sur le dernier onglet, droite doit atteindre le menu, même dans une rangée de cartes.
         if (c.OngletCourant == c.Onglets.Count - 1 && c.LigneCourante >= 0 &&
             c.LigneCourante % 2 == 0 && c.LigneCourante < items.Count - 1) grid = false;
         var text = Join(c.Badge,c.Info,c.Compte,c.Consigne,c.Bandeau,c.Message,choice?.Nom,c.Pseudo);
-        return Compose(c.NativeFamily, adventure ? "NelfePlay Adventure" : "NelfePlay Multiplayer", c.NativeRom,
+        return Compose(c.NativeFamily, richRows ? TitreMultiplayer(c.Logo) : adventure ? "NelfePlay Adventure" : "NelfePlay Multiplayer", c.NativeRom,
             c.Onglets, c.OngletCourant, items,c.LigneCourante,text,grid ? "grid" : "list",2,c.ColonnesDeLaListe ?? [],
             c.Aides,c.NativeKeys,c.NativeRoom,c.NativeHoldMs, theme: theme);
     }
@@ -90,44 +91,49 @@ internal static class NativePanelViews
         => new(l.NativeKey.Length == 0 ? Join(l.Nom,l.Regle) : l.NativeKey, l.Nom, Values(l.Colonne1,l.Colonne2),
             Join(l.Regle,l.Mesure,l.Marque,l.Badge,detail), l.Image, l.Grise,l.Groupe,pinned);
 
-    internal static NativePanelView? Challenges(ContenuDefis c, NelfePlayViewStyle? theme = null)
+    internal static NativePanelView? Challenges(ContenuDefis c, NelfePlayViewStyle? theme = null, bool richRows = false)
     {
         var selected = c.LigneCourante;
         List<Item> items;
         var info=Join(c.Bandeau,c.Types?.ElementAtOrDefault(c.TypeCourant),c.Pseudo);
         var columns=c.Colonnes;
+        JsonObject? decoration = null;
         if (c.Selecteur is { } selector)
         {
             items=selector.Lignes.Select(r => new Item(r.Etiquette,r.Etiquette,[r.Valeur], Disabled:!r.Active)).ToList();
             selected=selector.Courante;
-            info=selector.Titre;
+            info = richRows ? c.Lignes.ElementAtOrDefault(c.LigneCourante)?.Nom ?? c.Bandeau : selector.Titre;
+            if (richRows) decoration = SelectorVisual(c, selector);
             columns=[];
         }
         else if (c.MassRun is { } room)
         {
-            info=Join(info,room.Etat,room.Ligne);
+            if (!richRows) info=Join(info,room.Etat,room.Ligne);
             items=[new Item("room",room.Ligne,Values(Join(room.EtiquetteGauche,room.ValeurGauche),
-                Join(room.EtiquetteDroite,room.ValeurDroite)), Join(room.Pied,c.Action?.Mot))];
+                Join(room.EtiquetteDroite,room.ValeurDroite)), Join(room.Pied,c.Action?.Mot),
+                Visual: richRows ? MetricVisual(room) : null)];
             selected=0;
         }
         else
         {
             var details=string.Join("\n", c.Fiche.Select(f => Join(f.Etiquette,f.Valeur)));
             items=c.Lignes.Select((l,i)=>ChallengeItem(l,i==selected ? Join(details,c.Action?.Mot) : "",c.LigneEpinglee==i)).ToList();
+            if (richRows && c.Bandeaux)
+                items = items.Select((item,i) => item.Group ? item : item with { Visual = BannerVisual(c.Lignes[i]) }).ToList();
             if (items.Count==0) info=Join(info,c.Message);
         }
-        return Compose("challenges", "NelfePlay", c.NativeRom, c.Onglets, c.OngletCourant, items, selected,info,
-            "list",0,columns,c.Action is null ? c.Aides : [.. c.Aides,c.Action],c.NativeKeys,c.Selecteur?.Titre ?? c.NativeContext, keepRight: c.Selecteur is not null, theme: theme ?? NelfePlayThemeViews.Get(c.ActiveThemeView));
+        return Compose("challenges", richRows ? TitreDefis : "NelfePlay", c.NativeRom, c.Onglets, c.OngletCourant, items, selected,info,
+            "list",0,columns,c.Action is null ? c.Aides : [.. c.Aides,c.Action],c.NativeKeys,c.Selecteur?.Titre ?? c.NativeContext, keepRight: c.Selecteur is not null, theme: theme ?? NelfePlayThemeViews.Get(c.ActiveThemeView), decoration: decoration);
     }
 
     private static NativePanelView? Compose(string family,string title,string rom,IReadOnlyList<string> tabs,int tab,
         IReadOnlyList<Item> items,int selected,string info,string layout,int columns,IReadOnlyList<string> headings,
-        IReadOnlyList<Aide> help,NativePanelKeys keys,string context="",int holdMs=600, bool keepRight=false, NelfePlayViewStyle? theme = null)
+        IReadOnlyList<Aide> help,NativePanelKeys keys,string context="",int holdMs=600, bool keepRight=false, NelfePlayViewStyle? theme = null, JsonObject? decoration = null)
     {
         theme ??= NelfePlayThemeViews.Get(family == "ranking" ? "world-scoring" : family);
         var visibleCells = (int)theme.Number("visibleCells", 8, 1, 8);
         var description = info;
-        if (!Fits(title, 160) || !Fits(description, 512) || tabs.Any(t => !Fits(t, 512)) ||
+        if (!FitsVisual(decoration) || !Fits(title, 160) || !Fits(description, 512) || tabs.Any(t => !Fits(t, 512)) ||
             headings.Any(h => !Fits(h, 512)) || string.IsNullOrWhiteSpace(rom) || string.IsNullOrWhiteSpace(title) || tab<0 || tab>=tabs.Count ||
             tabs.Any(string.IsNullOrWhiteSpace) || tabs.Distinct(StringComparer.Ordinal).Count()!=tabs.Count ||
             items.Count + 2*tabs.Count + 1 + (selected < 0 || items.Count == 0 ? 1 : 0) > 512 || headings.Count>8) return null;
@@ -149,6 +155,7 @@ internal static class NativePanelViews
             if (t!=tab) continue;
             focus=tid;
             container["label"]=description;
+            if (decoration != null) container["visual"] = decoration;
             // Quand le métier attend encore le choix d’une ligne, conserver une cible neutre.
             // Un focus sur l’onglet lui-même ferait consommer Retour par le navigateur d’ES.
             var idle = selected < 0 || items.Count == 0;
@@ -160,7 +167,7 @@ internal static class NativePanelViews
             {
                 var item=items[i];
                 var id=IdForRow(tid,item);
-                if (id is null || !Fits(item.Label, 512) || !Fits(item.Detail, 2048) ||
+                if (id is null || !FitsVisual(item.Visual) || !Fits(item.Label, 512) || !Fits(item.Detail, 2048) ||
                     item.Cells.Length > 8 || item.Cells.Any(cell => !Fits(cell, 512))) return null;
                 if(item.Group)
                 {
@@ -181,6 +188,7 @@ internal static class NativePanelViews
                 }
                 var row=new JsonObject{["id"]=id,["type"]=layout=="grid"?"card":"row",["label"]=item.Label,
                     ["cells"]=JsonSerializer.SerializeToNode(item.Cells.Take(visibleCells))};
+                if (item.Visual != null) row["visual"] = item.Visual;
                 if (item.Disabled) row["enabled"]=false;
                 if (item.Pinned) row["pinned"]=true;
                 if (!string.IsNullOrEmpty(detail)) row["description"]=detail;
@@ -199,8 +207,11 @@ internal static class NativePanelViews
             if (idle)
             {
                 focus = Key("idle", tid);
-                rows.Add(new JsonObject { ["type"] = layout == "grid" ? "card" : "row",
-                    ["id"] = focus, ["label"] = items.Count == 0 ? info : tabs[t] });
+                var anchor = new JsonObject { ["type"] = layout == "grid" ? "card" : "row",
+                    ["id"] = focus, ["label"] = items.Count == 0 ? info : tabs[t] };
+                if (items.Count > 0 && items[0].Visual?["kind"]?.GetValue<string>() == "identity")
+                    anchor["visual"] = new JsonObject { ["kind"] = "anchor" };
+                rows.Add(anchor);
             }
         }
         var bindings=new JsonArray();

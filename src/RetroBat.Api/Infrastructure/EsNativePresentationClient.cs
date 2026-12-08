@@ -11,6 +11,7 @@ public sealed record EsPresentationEvent(ulong Sequence, string Name, string[] A
 public sealed record EsPresentationContext(string Epoch, ulong Latest, JsonElement State)
 {
     internal string Surface { get; init; } = "";
+    internal bool RichRows { get; init; }
     public ulong SelectionSequence => SequenceOf("selection");
     public ulong GameMenuInstance => SequenceOf("gameMenu");
 
@@ -46,7 +47,7 @@ public sealed class EsNativePresentationClient
             var caps = await _http.GetFromJsonAsync<JsonElement>("caps", Json, ct).ConfigureAwait(false);
             if (!Supports(caps, surface)) return null;
             var page = await ReadSnapshotAsync("events", ct).ConfigureAwait(false);
-            return page is null ? null : page.Context with { Surface = surface };
+            return page is null ? null : page.Context with { Surface = surface, RichRows = caps.TryGetProperty("PanelRichRows", out var rich) && rich.ValueKind == JsonValueKind.True };
         }
         catch (Exception ex) when (IsTransportError(ex)) { return null; }
     }

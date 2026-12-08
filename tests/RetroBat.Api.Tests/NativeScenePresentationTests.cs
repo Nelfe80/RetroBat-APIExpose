@@ -97,6 +97,10 @@ public sealed class NativeScenePresentationTests
             Assert.Equal("title", items["title"].GetProperty("fontRole").GetString());
             Assert.Equal("body", items["game"].GetProperty("fontRole").GetString());
             Assert.Equal(.034, items["title"].GetProperty("fontSize").GetDouble(), 6);
+            Assert.Equal("left", items["player0name"].GetProperty("align").GetString());
+            Assert.Equal(fin.Titre.ToUpperInvariant(), items["title"].GetProperty("text").GetString());
+            Assert.Equal(LeaderboardOverlayService.CarteDeBilan(fin.Joueurs[0], fin.Textes).Title.ToUpperInvariant(),
+                items["player0name"].GetProperty("text").GetString());
             Assert.False(items.ContainsKey("logo"));
             Assert.Equal("rect", items["backdrop"].GetProperty("type").GetString());
         }

@@ -10,6 +10,14 @@ namespace RetroBat.Api.Tests;
 public class LeaderboardVeilleuseTests
 {
     [Theory]
+    [InlineData(1280, 500, 60, 768)]
+    [InlineData(1280, 587, 60, 693)]
+    [InlineData(1280, 587, 0, 501)]
+    [InlineData(1920, 640, 55, 1056)]
+    public void La_largeur_du_theme_respecte_le_menu_du_jeu(int ecran, float menu, int pourcentage, int attendu)
+        => Assert.Equal(attendu, LeaderboardOverlayService.LargeurDuVolet(ecran, menu, pourcentage));
+
+    [Theory]
     [InlineData("browsing", true)]
     [InlineData("Browsing", true)]
     [InlineData("playing", false)]

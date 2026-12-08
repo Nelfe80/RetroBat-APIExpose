@@ -3318,7 +3318,8 @@ public sealed partial class MultiplayerPanelService
                 // Coop a fin lue (06/11, V24-18) : son meilleur stage sur ce jeu.
                 : joueur.BestStage is { Name.Length: > 0 } etape ? MeilleurStage() + " " + etape.Name
                 : string.Empty,
-            Provisoire: joueur.Rating is { Provisional: true } ? T("multiplayer.rating.provisional") : string.Empty);
+            Provisoire: joueur.Rating is { Provisional: true } ? T("multiplayer.rating.provisional") : string.Empty)
+        { RttMs = joueur.RttMs is > 0 ? joueur.RttMs : null };
 
     /// <summary>NIVEAU NELFEPLAY : le portrait du personnage de ce joueur.</summary>
     private string? PortraitDeJoueur(MultiplayerJoueur joueur)

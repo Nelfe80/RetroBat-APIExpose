@@ -102,7 +102,8 @@ internal static class NativeSceneViews
             var fontSize = menu ? style.Number(isTitle ? "titleSize" : group ? "groupSize" : "bodySize",
                 isTitle ? .034 : group ? .018 : .026, .007, .12) : size * area.H / h;
             var element = JsonSerializer.SerializeToNode(new { id = key, type = "text", x = area.X, y = area.Y, w = area.W, h = area.H,
-                text, align = "center", fontSize = Math.Min(.25, fontSize), color })!.AsObject();
+                text, align = menu && key.StartsWith("player", StringComparison.Ordinal) ? "left" : "center",
+                fontSize = Math.Min(.25, menu ? Math.Min(fontSize, area.H * .78) : fontSize), color })!.AsObject();
             var role = isTitle || group ? "title" : "body";
             if (style.AssetPath("fonts", role) is not null) element["fontRole"] = role;
             elements.Add(element);
@@ -125,29 +126,57 @@ internal static class NativeSceneViews
             elements.Add(new { id = "shade", type = "rect", x = 0, y = 0, w = 1, h = 1, color = style.Color("shade", "101928E8") });
             Image("logo", fin.Logo, .015, .02, .14, .105);
         }
-        Text("title", fin.Titre, .165, .02, .67, .07, .055);
-        Text("game", Join(fin.Jeu, fin.Duree, fin.Badge), .03, .095, .94, .045, .03);
+        Text("title", menu ? fin.Titre.ToUpperInvariant() : fin.Titre, .165, .02, .67, .07, .055);
+        Text("game", Join(menu ? fin.Textes.FinDePartie : null, fin.Jeu, fin.Duree, fin.Badge), .03, .095, .94, .045, .03);
         for (var i = 0; i < fin.Joueurs.Count; i++)
         {
             var player = fin.Joueurs[i];
             var width = .9 / fin.Joueurs.Count;
             var x = .05 + i * width;
             var key = "player" + i;
-            if (menu && i > 0)
+            if (player.Coequipiers is { Count: > 2 } || player.Mesures.Count > 6) return null;
+            if (menu)
             {
-                var line = ElementArea(key, x, .16, .001, .56);
-                elements.Add(new { id = key + "grid", type = "rect", x = line.X, y = line.Y, w = line.W, h = line.H,
-                    color = style.Color("grid", "FFFFFF08") });
+                var columns = Math.Min(2, fin.Joueurs.Count);
+                var rows = (fin.Joueurs.Count + columns - 1) / columns;
+                width = .90 / columns;
+                x = .05 + i % columns * width;
+                var height = .56 / rows;
+                var top = .16 + i / columns * height;
+                void Rule(string edge, double left, double y, double w, double h)
+                {
+                    var r = ElementArea(key, left, y, w, h);
+                    elements.Add(new { id = key + edge, type = "rect", x = r.X, y = r.Y, w = r.W, h = r.H,
+                        color = style.Color("grid", "FFFFFF08") });
+                }
+                Rule("top", x, top, width, .001);
+                Rule("left", x, top, .001, height);
+                var card = CarteDeBilan(player, fin.Textes);
+                var labels = card.Lines.Where(t => !string.IsNullOrWhiteSpace(t)).ToList();
+                var pad = width * .035;
+                var left = x + pad;
+                var available = width - 2 * pad;
+                var pics = new[] { card.Portrait }.Concat(card.Team ?? []).Where(p => p != null && Path.IsPathFullyQualified(p) && File.Exists(p)).ToArray();
+                if (pics.Length > 0)
+                {
+                    var thumb = Math.Min(available * .2, (height - 2 * pad) / pics.Length);
+                    for (var k = 0; k < pics.Length; k++) Image(key + "pic" + k, pics[k], left, top + pad + k * thumb, thumb, thumb);
+                    left += thumb + pad;
+                    available -= thumb + pad;
+                }
+                var rowHeight = Math.Min(.063, (height - 2 * pad) / (1 + labels.Count));
+                Text(key + "name", card.Title.ToUpperInvariant(), left, top + pad, available, rowHeight, .018);
+                for (var j = 0; j < labels.Count; j++)
+                    Text(key + "line" + j, labels[j], left, top + pad + (j + 1) * rowHeight, available, rowHeight, .026);
+                continue;
             }
             Image(key + "portrait", player.Portrait, x + width * .35, .16, width * .3, .13);
-            if (player.Coequipiers is { Count: > 2 }) return null;
             if (player.Coequipiers is { } team)
                 for (var k = 0; k < team.Count; k++) Image(key + "team" + k, team[k], x + width * (.64 + .14 * k), .22, width * .13, .068);
             Text(key + "name", Join(player.Pastille, player.Pseudo, player.Personnage), x, .30, width, .055, .036);
             Text(key + "rank", Join(player.Gagnant ? fin.Textes.Vainqueur : "", player.Rang is { } rank ? "#" + rank : "",
                 player.Lettre, string.IsNullOrEmpty(player.Cote) ? "" : player.PrefixeCote + player.Cote,
                 player.Ecart, player.Distinction), x, .36, width, .06, .027);
-            if (player.Mesures.Count > 6) return null;
             for (var j = 0; j < player.Mesures.Count; j++)
             {
                 var measure = player.Mesures[j];

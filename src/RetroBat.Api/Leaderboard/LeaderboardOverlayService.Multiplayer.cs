@@ -17,6 +17,9 @@ namespace RetroBat.Api.Leaderboard;
 /// </summary>
 public sealed partial class LeaderboardOverlayService
 {
+    internal static string TitreMultiplayer(string? logo) =>
+        logo?.Contains("adventure", StringComparison.OrdinalIgnoreCase) == true ? "NELFEPLAY ADVENTURE" : "MULTIPLAYER";
+
     /// <summary>Une ligne de joueur. <c>Barres</c> : 0 a 4 selon la latence, null si elle est inconnue.</summary>
     public sealed record JoueurMultiplayer(
         string Nom,
@@ -44,6 +47,8 @@ public sealed partial class LeaderboardOverlayService
         IReadOnlyList<string?>? Portraits = null,
         int RangCourant = -1)
     {
+        public int? RttMs { get; init; }
+        public string Latence => RttMs is > 0 ? RttMs.Value.ToString(System.Globalization.CultureInfo.CurrentCulture) + " ms" : "";
         internal string NativeKey { get; init; } = "";
     }
 
@@ -372,7 +377,7 @@ public sealed partial class LeaderboardOverlayService
 
             using var encre = new SolidBrush(Teinte(s.TitleColor));
             using var centre = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            var mot = fichier is not null && fichier.Contains("adventure", StringComparison.OrdinalIgnoreCase) ? "NELFEPLAY ADVENTURE" : "MULTIPLAYER";
+            var mot = TitreMultiplayer(fichier);
             g.DrawString(mot, policeTitre, encre, new RectangleF(0, y, Width, hauteurTitre), centre);
             return (Width - g.MeasureString(mot, policeTitre, PointF.Empty, StringFormat.GenericTypographic).Width) / 2f;
         }
@@ -672,6 +677,14 @@ public sealed partial class LeaderboardOverlayService
                 if (j.Barres is not null)
                 {
                     droite = DessinerLaConnexion(g, s, j.Barres, droite, y, hauteur, taille, alpha);
+                    if (j.Latence.Length > 0)
+                    {
+                        var largeur = g.MeasureString(j.Latence, petite, PointF.Empty, StringFormat.GenericTypographic).Width + 2f;
+                        using var encre = new SolidBrush(Teinte(choisie ? s.SelectedTextColor : s.TextColor, alpha));
+                        using var alignement = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+                        g.DrawString(j.Latence, petite, encre, new RectangleF(droite-largeur, y, largeur, hauteur), alignement);
+                        droite -= largeur + taille * 0.45f;
+                    }
                 }
 
                 if (j.Hote)
@@ -965,16 +978,29 @@ public sealed partial class LeaderboardOverlayService
 
             // En haut a droite : la connexion, l'hote dessous (a cote, il mordait sur le portrait).
             var droite = zone.Right - pad;
+            var hautBadge = haut + diametre + taille * 0.25f;
             if (j.Barres is not null)
             {
                 DessinerLaConnexion(g, s, j.Barres, droite, haut, diametre, taille, alpha);
+                if (j.Latence.Length > 0)
+                {
+                    // The column between the portrait and the card edge stays available at every grid size.
+                    var disponible = Math.Max(1f, (zone.Width-cote)/2f - pad - 2f);
+                    var largeurLatence = Math.Max(1f, g.MeasureString(j.Latence, petite, PointF.Empty, StringFormat.GenericTypographic).Width);
+                    using var police = new Font(petite.FontFamily, Math.Max(1f, petite.Size*Math.Min(1f, disponible/largeurLatence)), petite.Style, petite.Unit);
+                    using var encre = new SolidBrush(Teinte(choisie ? s.SelectedTextColor : s.TextColor, alpha));
+                    using var alignement = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+                    var hauteur = police.GetHeight(g) * 1.1f;
+                    g.DrawString(j.Latence, police, encre, new RectangleF(droite-disponible, hautBadge, disponible, hauteur), alignement);
+                    hautBadge += hauteur;
+                }
             }
 
             if (j.Hote)
             {
                 using var policeHote = new Font(petite.FontFamily, petite.Size * 0.85f, FontStyle.Bold, petite.Unit);
                 var largeurHote = g.MeasureString(j.MotHote, policeHote, PointF.Empty, StringFormat.GenericTypographic).Width + taille * 0.6f;
-                var etiquette = new RectangleF(droite - largeurHote, haut + diametre + taille * 0.25f, largeurHote, taille);
+                var etiquette = new RectangleF(droite - largeurHote, hautBadge, largeurHote, taille);
                 using (var chemin = Arrondi(etiquette, taille * 0.22f))
                 using (var trait = new Pen(choisie ? Teinte(s.SelectedTextColor) : Teinte(s.TitleColor, alpha), Math.Max(1.2f, _hauteurEcran / 900f)))
                 {

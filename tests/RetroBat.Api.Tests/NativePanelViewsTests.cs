@@ -167,6 +167,56 @@ public sealed class NativePanelViewsTests
     }
 
     [Fact]
+    public void Optional_rank_decoration_keeps_saved_focus_and_separates_certification_from_clear()
+    {
+        var first = new LeaderboardClient.Ligne(1, "Alice", 1200, "", "FR", "", true, "run", "", true, Poignee: "alice");
+        var other = first with { Rang = 4, Joueur = "Sam", Poignee = "sam", Scelle = false, ReplayId = null, Clear = true, CestMoi = false };
+        var scores = Ranking with { Lignes = [first,other], RangsPrecedents = new Dictionary<string,int> { [LeaderboardRankHistory.Cle(first)] = 3 } };
+        var plain = NativePanelViews.Build(scores,null,null)!;
+        var rich = NativePanelViews.Build(scores,null,null,richRows:true)!;
+        var rows = Current(rich,0)["children"]!;
+        Assert.Equal(plain.FocusId,rich.FocusId);
+        Assert.Null(Current(plain,0)["children"]![0]!["visual"]);
+        Assert.Equal("Podium",(string?)rows[0]!["visual"]!["section"]);
+        Assert.Equal("trophy",(string?)rows[0]!["visual"]!["icon"]);
+        Assert.True((bool)rows[0]!["visual"]!["verified"]!);
+        Assert.Equal(1,(int)rows[0]!["visual"]!["trend"]!);
+        Assert.Equal("Ranking",(string?)rows[1]!["visual"]!["section"]);
+        Assert.Equal("1CC",(string?)rows[1]!["visual"]!["fields"]![0]![1]);
+        Assert.Equal("FFCB05",(string?)rows[1]!["visual"]!["accent"]);
+        Assert.Null(rows[1]!["visual"]!["verified"]);
+        var longSection = NativePanelViews.Build(scores with { SurtitrePodium = new string('é', 90) },null,null,richRows:true)!;
+        Assert.Null(Current(longSection,0)["children"]![0]!["visual"]);
+        Assert.Equal(plain.FocusId,longSection.FocusId);
+    }
+
+    [Fact]
+    public void Structured_identity_uses_the_measured_ping_and_preserves_unknown_latency()
+    {
+        var sam = new JoueurMultiplayer("Sam","CH","ABCDEF",false,false,true,3,"Prêt",Place:2) { RttMs=72 };
+        var model = Multiplayer with { Lignes = [sam,sam with { Place=3, Barres=null, RttMs=null }], LigneCourante = 0 };
+        var rows = Current(NativePanelViews.Multiplayer(model,richRows:true)!,0)["children"]!;
+        Assert.Equal("72 ms",(string?)rows[0]!["visual"]!["value"]);
+        Assert.Equal(3,(int)rows[0]!["visual"]!["signal"]!);
+        Assert.Equal("S",(string?)rows[0]!["visual"]!["monogram"]);
+        Assert.Null(rows[1]!["visual"]!["signal"]);
+        Assert.Null(rows[1]!["visual"]!["value"]);
+    }
+
+    [Fact]
+    public void Metrics_preserve_the_clock_and_picker_retains_the_context_behind_its_choices()
+    {
+        var room = Defis with { MassRun = new("Open",true,"Room","Players","12","Time","01:42","Notes") };
+        var metrics = Current(NativePanelViews.Challenges(room,richRows:true)!,0)["children"]![0]!["visual"]!;
+        Assert.True((bool)metrics["indicator"]!);
+        Assert.Equal("01:42",(string?)metrics["fields"]![1]![1]);
+        var selection = Defis with { Lignes=[new("Trial")], LigneCourante=0, Selecteur=new("Ghosts",[new("Mode","On")],0) };
+        var picker = Current(NativePanelViews.Challenges(selection,richRows:true)!,0);
+        Assert.Equal("Trial",(string?)picker["visual"]!["fields"]![0]![0]);
+        Assert.Equal("Mode",(string?)picker["children"]![0]!["label"]);
+    }
+
+    [Fact]
     public void Unsupported_states_and_unrepresentable_identifiers_are_declined_before_open()
     {
         Assert.Null(NativePanelViews.Multiplayer(Multiplayer with { CaptureDeLAventure = [1,2,3] }));

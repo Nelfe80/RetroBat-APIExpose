@@ -9,7 +9,6 @@ public sealed class EmulationStationNotificationService : IEmulationStationNotif
     private readonly ApiExposeRuntimeOptionsService _runtimeOptions;
     private readonly EsNotifyDeduplicationService _notifyDeduplication;
     private readonly ILogger<EmulationStationNotificationService>? _logger;
-    private readonly NativePresentationMessages? _native;
     private readonly HttpClient _httpClient = new()
     {
         BaseAddress = new Uri("http://127.0.0.1:1234"),
@@ -19,13 +18,11 @@ public sealed class EmulationStationNotificationService : IEmulationStationNotif
     public EmulationStationNotificationService(
         ApiExposeRuntimeOptionsService runtimeOptions,
         EsNotifyDeduplicationService notifyDeduplication,
-        ILogger<EmulationStationNotificationService>? logger = null,
-        NativePresentationMessages? native = null)
+        ILogger<EmulationStationNotificationService>? logger = null)
     {
         _runtimeOptions = runtimeOptions;
         _notifyDeduplication = notifyDeduplication;
         _logger = logger;
-        _native = native;
     }
 
     public async Task NotifyAsync(string message, CancellationToken cancellationToken = default)
@@ -76,9 +73,6 @@ public sealed class EmulationStationNotificationService : IEmulationStationNotif
             {
                 acceptedNotifyMessage = safeMessage;
             }
-
-            if (_native is not null && await _native.TryShowAsync(endpoint == "/messagebox", safeMessage, cancellationToken))
-                return;
 
             using var content = new StringContent(safeMessage, Encoding.UTF8, "text/plain");
             using var response = await _httpClient.PostAsync(endpoint, content, cancellationToken);

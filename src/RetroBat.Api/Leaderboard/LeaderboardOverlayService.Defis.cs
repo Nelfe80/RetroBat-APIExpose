@@ -11,6 +11,8 @@ namespace RetroBat.Api.Leaderboard;
 /// </summary>
 public sealed partial class LeaderboardOverlayService
 {
+    internal const string TitreDefis = "CHALLENGES & SPEEDRUNS";
+
     /// <summary>
     /// Une ligne du panneau. <c>Groupe</c> : un surtitre (Niveaux, Boss), jamais choisi. <c>Marque</c> : « reussi », « tente »
     /// ou vide. Les bandeaux lisent aussi <c>Regle</c>, <c>Mesure</c>, <c>Image</c> (chemin local) et <c>Badge</c>.
@@ -265,7 +267,10 @@ public sealed partial class LeaderboardOverlayService
             var largeur = (Width - 2 * marge - ecart) / 2f;
             var hauteur = Math.Min((bas - haut) * 0.62f, largeur * 0.62f);
             var taille = hauteur * 0.62f;
-            using var grand = new Font(policeTitre.FontFamily, Math.Max(8f, taille), policeTitre.Style, GraphicsUnit.Pixel);
+            using var mesure = new Font(policeTitre.FontFamily, Math.Max(8f, taille), policeTitre.Style, GraphicsUnit.Pixel);
+            var valeurMax = Math.Max(g.MeasureString(salle.ValeurGauche, mesure).Width, g.MeasureString(salle.ValeurDroite, mesure).Width);
+            var facteur = Math.Min(1f, (largeur - taillePetite) / Math.Max(1f, valeurMax));
+            using var grand = new Font(mesure.FontFamily, Math.Max(8f, mesure.Size * facteur), mesure.Style, GraphicsUnit.Pixel);
             for (var i = 0; i < 2; i++)
             {
                 var carte = new RectangleF(marge + i * (largeur + ecart), haut, largeur, hauteur);
@@ -306,7 +311,7 @@ public sealed partial class LeaderboardOverlayService
 
             using var encre = new SolidBrush(Teinte(s.TitleColor));
             using var centre = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            g.DrawString("CHALLENGES & SPEEDRUNS", policeTitre, encre, new RectangleF(0, y, Width, hauteurTitre), centre);
+            g.DrawString(TitreDefis, policeTitre, encre, new RectangleF(0, y, Width, hauteurTitre), centre);
         }
 
         /// <summary>La rangee des types de RECORDS, en pastilles : le type choisi a la couleur de selection, X passe au suivant.</summary>
