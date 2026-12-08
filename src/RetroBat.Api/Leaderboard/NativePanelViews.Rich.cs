@@ -54,7 +54,8 @@ internal static partial class NativePanelViews
     {
         var card = new JsonObject
         {
-            ["kind"] = "identity", ["prefix"] = Join(player.Place?.ToString(CultureInfo.CurrentCulture), player.Pays),
+            ["kind"] = "identity", ["prefix"] = player.Place?.ToString(CultureInfo.CurrentCulture) ?? "",
+            ["section"] = player.Pays, ["indicator"] = player.Present,
             ["caption"] = Join(player.Personnage, player.Etat, player.Hote ? player.MotHote : "")
         };
         var color = player.Couleur.TrimStart('#');
@@ -68,7 +69,7 @@ internal static partial class NativePanelViews
 
     private static JsonObject MetricVisual(SalleMassRun room) => new()
     {
-        ["kind"] = "metrics", ["caption"] = room.Etat, ["indicator"] = room.Direct,
+        ["kind"] = "metrics", ["caption"] = room.Etat, ["indicator"] = room.Direct, ["value"] = room.Pied,
         ["fields"] = new JsonArray(new JsonArray(room.EtiquetteGauche,room.ValeurGauche),
                                    new JsonArray(room.EtiquetteDroite,room.ValeurDroite))
     };

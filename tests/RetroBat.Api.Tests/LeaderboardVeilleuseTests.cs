@@ -9,6 +9,19 @@ namespace RetroBat.Api.Tests;
 /// </summary>
 public class LeaderboardVeilleuseTests
 {
+    [Fact]
+    public void Les_polices_du_menu_retrouvent_la_famille_du_fichier_quand_deux_graisses_la_partagent()
+    {
+        using var catalogue = new System.Drawing.Text.PrivateFontCollection();
+        var dossier = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+        using var premiere = LeaderboardOverlayService.AjouterPoliceDeTheme(catalogue, Path.Combine(dossier, "times.ttf"));
+        using var titre = LeaderboardOverlayService.AjouterPoliceDeTheme(catalogue, Path.Combine(dossier, "arialbd.ttf"));
+        using var texte = LeaderboardOverlayService.AjouterPoliceDeTheme(catalogue, Path.Combine(dossier, "arial.ttf"));
+        Assert.NotEqual(premiere.Name, titre.Name);
+        Assert.Equal("Arial", texte.Name);
+        Assert.Equal(titre.Name, texte.Name);
+    }
+
     [Theory]
     [InlineData(1280, 500, 60, 768)]
     [InlineData(1280, 587, 60, 693)]

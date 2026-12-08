@@ -197,6 +197,8 @@ public sealed class NativePanelViewsTests
         var model = Multiplayer with { Lignes = [sam,sam with { Place=3, Barres=null, RttMs=null }], LigneCourante = 0 };
         var rows = Current(NativePanelViews.Multiplayer(model,richRows:true)!,0)["children"]!;
         Assert.Equal("72 ms",(string?)rows[0]!["visual"]!["value"]);
+        Assert.Equal("CH",(string?)rows[0]!["visual"]!["section"]);
+        Assert.True((bool)rows[0]!["visual"]!["indicator"]!);
         Assert.Equal(3,(int)rows[0]!["visual"]!["signal"]!);
         Assert.Equal("S",(string?)rows[0]!["visual"]!["monogram"]);
         Assert.Null(rows[1]!["visual"]!["signal"]);
@@ -209,6 +211,7 @@ public sealed class NativePanelViewsTests
         var room = Defis with { MassRun = new("Open",true,"Room","Players","12","Time","01:42","Notes") };
         var metrics = Current(NativePanelViews.Challenges(room,richRows:true)!,0)["children"]![0]!["visual"]!;
         Assert.True((bool)metrics["indicator"]!);
+        Assert.Equal("Notes",(string?)metrics["value"]);
         Assert.Equal("01:42",(string?)metrics["fields"]![1]![1]);
         var selection = Defis with { Lignes=[new("Trial")], LigneCourante=0, Selecteur=new("Ghosts",[new("Mode","On")],0) };
         var picker = Current(NativePanelViews.Challenges(selection,richRows:true)!,0);

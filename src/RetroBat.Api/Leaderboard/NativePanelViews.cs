@@ -110,7 +110,7 @@ internal static partial class NativePanelViews
         {
             if (!richRows) info=Join(info,room.Etat,room.Ligne);
             items=[new Item("room",room.Ligne,Values(Join(room.EtiquetteGauche,room.ValeurGauche),
-                Join(room.EtiquetteDroite,room.ValeurDroite)), Join(room.Pied,c.Action?.Mot),
+                Join(room.EtiquetteDroite,room.ValeurDroite)), Join(richRows ? null : room.Pied,c.Action?.Mot),
                 Visual: richRows ? MetricVisual(room) : null)];
             selected=0;
         }

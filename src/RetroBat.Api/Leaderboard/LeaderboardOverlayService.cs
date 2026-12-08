@@ -529,6 +529,18 @@ public sealed partial class LeaderboardOverlayService : IDisposable
     }
 
     /// <summary>Les polices du theme, chargees une fois. Sans elles, la police systeme.</summary>
+    // GDI+ enumerates private font families by name. Adding another face of Cabin does not
+    // add a family, and adding Cabin after FontAwesome need not put Cabin last in the list.
+    internal static FontFamily AjouterPoliceDeTheme(PrivateFontCollection catalogue, string chemin)
+    {
+        using var fichier = new PrivateFontCollection();
+        fichier.AddFontFile(chemin);
+        using var familleDuFichier = fichier.Families[0];
+        var nom = familleDuFichier.Name;
+        catalogue.AddFontFile(chemin);
+        return catalogue.Families.First(famille => string.Equals(famille.Name, nom, StringComparison.OrdinalIgnoreCase));
+    }
+
     private void ChargerLesPolices(EsMenuStyle style)
     {
         // Les pictogrammes de FontAwesome, la police d'icones d'ES elle-meme.
@@ -539,9 +551,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
             {
                 try
                 {
-                    var avant = _polices.Families.Select(f => f.Name).ToHashSet();
-                    _polices.AddFontFile(fa);
-                    _policeSymboles = _polices.Families.FirstOrDefault(f => !avant.Contains(f.Name)) ?? _polices.Families.LastOrDefault();
+                    _policeSymboles = AjouterPoliceDeTheme(_polices, fa);
                 }
                 catch (Exception ex) { _logger.LogDebug(ex, "Classement : FontAwesome illisible."); }
             }
@@ -551,10 +561,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
             if (chemin.Length == 0 || _familles.ContainsKey(chemin)) continue;
             try
             {
-                var avant = _polices.Families.Length;
-                _polices.AddFontFile(chemin);
-                var famille = _polices.Families.Skip(avant).FirstOrDefault() ?? _polices.Families.LastOrDefault();
-                if (famille is not null) _familles[chemin] = famille;
+                _familles[chemin] = AjouterPoliceDeTheme(_polices, chemin);
             }
             catch (Exception ex)
             {
@@ -937,12 +944,15 @@ public sealed partial class LeaderboardOverlayService : IDisposable
             // Il est colle au bord droit sur toute la hauteur ; nous, au bord gauche, mais on
             // s'arrete AU-DESSUS de la barre d'aide d'ES (HelpStyle : 0,9515 x H) pour ne jamais
             // cacher ses consignes.
-            var tailleTexte = (float) Math.Max(9, style.TextFontSize * _hauteurEcran);
+            var tailleTexte = Math.Max(9, (int)(style.TextFontSize * Math.Min(_largeurEcran, _hauteurEcran)));
             float largeurDeS;
             using (var police = Police(style.TextFontPath, tailleTexte, FontStyle.Regular))
             using (var g = CreateGraphics())
             {
-                largeurDeS = g.MeasureString("S", police, PointF.Empty, StringFormat.GenericTypographic).Width;
+                // GuiGameOptions reserves 33 advances of S. GDI+ can include end padding
+                // in an isolated glyph, so use the difference between successive runs.
+                float Avance(string texte) => g.MeasureString(texte, police, PointF.Empty, StringFormat.GenericTypographic).Width;
+                largeurDeS = MathF.Round(Avance("SS") - Avance("S"));
             }
             var largeurMenuEs = Math.Min(_largeurEcran * 0.5f, largeurDeS * 33f);
             largeurMenuEs = Math.Max(largeurMenuEs, _largeurEcran / 3f);
