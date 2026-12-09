@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "doc": "Vecteurs communs C# (HavreEtatPur) et PHP (haven/state/put). Chaque cas : stocke + depose -> attendu (fusion) et dropped.",
+  "cas": [
+    {"nom": "vide + tremain mort", "stocke": {}, "depose": {"tremain": "mort"}, "attendu": {"tremain": "mort"}, "dropped": []},
+    {"nom": "mort definitif", "stocke": {"tremain": "mort"}, "depose": {"tremain": "vivant"}, "attendu": {"tremain": "mort"}, "dropped": []},
+    {"nom": "dites en union triee", "stocke": {"tremain.dites": "5,1"}, "depose": {"tremain.dites": "4,1,7"}, "attendu": {"tremain.dites": "1,4,5,7"}, "dropped": []},
+    {"nom": "dites hors bornes", "stocke": {}, "depose": {"tremain.dites": "1,0,12,x,3"}, "attendu": {"tremain.dites": "1,3"}, "dropped": []},
+    {"nom": "profondeur maximum", "stocke": {"profondeur": "9"}, "depose": {"profondeur": "5"}, "attendu": {"profondeur": "9"}, "dropped": []},
+    {"nom": "profondeur hors bornes", "stocke": {"profondeur": "9"}, "depose": {"profondeur": "17"}, "attendu": {"profondeur": "9"}, "dropped": ["profondeur"]},
+    {"nom": "lazarus definitif", "stocke": {"lazarus": "tue"}, "depose": {"lazarus": "vivant"}, "attendu": {"lazarus": "tue"}, "dropped": []},
+    {"nom": "lightforge", "stocke": {}, "depose": {"lightforge": "donnee"}, "attendu": {"lightforge": "donnee"}, "dropped": []},
+    {"nom": "cathedrale apres tremain colle", "stocke": {"state.cathedral": "apres_tremain"}, "depose": {"state.cathedral": "intacte"}, "attendu": {"state.cathedral": "apres_tremain"}, "dropped": []},
+    {"nom": "state generique dernier ecrit", "stocke": {"state.adria_cellar": "bouleverse"}, "depose": {"state.adria_cellar": "intact"}, "attendu": {"state.adria_cellar": "intact"}, "dropped": []},
+    {"nom": "cle inconnue ignoree", "stocke": {}, "depose": {"autre": "x"}, "attendu": {}, "dropped": []},
+    {"nom": "nom invalide ecarte", "stocke": {}, "depose": {"State.X": "a", "state.ok": "b"}, "attendu": {"state.ok": "b"}, "dropped": ["State.X"]},
+    {"nom": "valeur invalide ecartee", "stocke": {}, "depose": {"state.x": "a b\n"}, "attendu": {}, "dropped": ["state.x"]},
+    {"nom": "idempotence", "stocke": {"tremain": "mort", "profondeur": "9"}, "depose": {"tremain": "mort", "profondeur": "9"}, "attendu": {"tremain": "mort", "profondeur": "9"}, "dropped": []}
+  ]
+}

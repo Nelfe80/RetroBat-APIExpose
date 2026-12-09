@@ -29,6 +29,9 @@ public sealed record HavreChemins(string DossierDeSauvegardes, string Echange)
 
     public string Interaction => Path.Combine(Echange, "interact.json");
 
+    /// <summary>Les faits du havre emis par le coeur (lot 10a, CONTRAT_ETAT_HAVRE.md §4.1) : <c>{"t","keys":{...}}</c>, cumulatif.</summary>
+    public string SortieEtat => Path.Combine(Echange, "state.out.json");
+
     public string EnAttente => Path.Combine(DossierDeSauvegardes, "en_attente");
 
     public string Perdus => Path.Combine(DossierDeSauvegardes, "perdus");
@@ -104,6 +107,10 @@ public sealed class HavreService
 
         public long InteractionTraitee { get; set; }
 
+        public long EtatTraite { get; set; }
+
+        public string? Poignee { get; init; }
+
         public string SeanceId { get; } = Guid.NewGuid().ToString("N");
     }
 
@@ -167,13 +174,15 @@ public sealed class HavreService
                 return recu.Ok ? "bad_hash" : recu.Raison ?? "offline";
             }
 
-            if (!Preparer(chemins, univers, recu.Valeur.Octets, poignee, hero with { Nom = recu.Valeur.RenameTo ?? hero.Nom }))
+            // L'etat du joueur (site puis local) : les cles de quete reecrites dans player.ini que le coeur lit a chaque visite.
+            var lignesDEtat = Etat is null ? string.Empty : await Etat.LignesPourLancerAsync(poignee, univers, ct).ConfigureAwait(false);
+            if (!Preparer(chemins, univers, recu.Valeur.Octets, poignee, hero with { Nom = recu.Valeur.RenameTo ?? hero.Nom }, lignesDEtat))
             {
                 await _site.DeverrouillerAsync(hero.Id, pris.Jeton, CancellationToken.None).ConfigureAwait(false);
                 return "disk";
             }
 
-            var entree = new Entree { Hero = hero, Univers = univers, JeuId = jeu.Game.Id, Chemins = chemins, EmpreinteDEntree = HavrePur.Hex(recu.Valeur.Octets), Verrou = pris };
+            var entree = new Entree { Hero = hero, Univers = univers, JeuId = jeu.Game.Id, Chemins = chemins, EmpreinteDEntree = HavrePur.Hex(recu.Valeur.Octets), Verrou = pris, Poignee = poignee };
             var session = await _lanceur.LancerAsync(new HavreLancement(jeu, univers, chemins), ct).ConfigureAwait(false);
             if (session is null)
             {
@@ -206,6 +215,9 @@ public sealed class HavreService
 
     /// <summary>Les departs du havre en aventure (classe du heros, etage du portail), lus par la preparation de l'aventure qui suit (<see cref="HerosDeSeance"/>).</summary>
     public DepartsDuHavre Departs { get; init; } = new();
+
+    /// <summary>L'etat du havre garde par joueur (lot 10a) : relu a l'entree pour <c>player.ini</c>, nourri par <c>state.out.json</c>. Absent : comme avant.</summary>
+    public HavreEtatService? Etat { get; init; }
 
     /// <summary>
     /// LE HAVRE SE FERME POUR UNE AVENTURE (portail du chef, decompte de la salle, A maintenu) : la classe du heros du havre et l'etage du portail (0 : la ville)
@@ -247,18 +259,18 @@ public sealed class HavreService
         }
     }
 
-    private bool Preparer(HavreChemins chemins, string univers, byte[] octets, string? poignee, HeroDuJoueur hero)
+    private bool Preparer(HavreChemins chemins, string univers, byte[] octets, string? poignee, HeroDuJoueur hero, string lignesDEtat)
     {
         try
         {
             Directory.CreateDirectory(chemins.Echange);
-            foreach (var vieux in new[] { chemins.HeroOut, chemins.HeroMeta, chemins.Moi, chemins.Fantomes, chemins.Portail, chemins.Interaction })
+            foreach (var vieux in new[] { chemins.HeroOut, chemins.HeroMeta, chemins.Moi, chemins.Fantomes, chemins.Portail, chemins.Interaction, chemins.SortieEtat })
             {
                 File.Delete(vieux);
             }
 
             HavrePur.EcrireAtomique(chemins.HeroIn, octets);
-            var ini = HavrePur.PlayerIni(poignee, hero.Nom);
+            var ini = HavrePur.PlayerIni(poignee, hero.Nom) + lignesDEtat;
             HavrePur.EcrireAtomique(chemins.PlayerIni, ini);
             // Le coeur lit l'identite la ou l'aventure la pose (identity_file du catalogue) : le meme fichier y est aussi range.
             HavrePur.EcrireAtomique(Path.Combine(chemins.DossierDeSauvegardes, "devilutionx-nelfeplay", univers, "adventure", "player.ini"), ini);
@@ -371,6 +383,11 @@ public sealed class HavreService
                     QuandOnInteragit?.Invoke(interaction);
                 }
 
+                if (Etat is not null)
+                {
+                    entree.EtatTraite = await Etat.NoterLaSortieDuHavreAsync(entree.Poignee, entree.Univers, Lire(chemins.SortieEtat), entree.EtatTraite, entree.SeanceId, CancellationToken.None).ConfigureAwait(false);
+                }
+
                 if (HavrePur.LirePortail(Lire(chemins.Portail)) is { } portail && portail.T != entree.PortailTraite)
                 {
                     entree.PortailTraite = portail.T;
@@ -441,6 +458,20 @@ public sealed class HavreService
     private async Task FinirAsync(Entree entree)
     {
         var c = entree.Chemins;
+        if (Etat is not null)
+        {
+            // Une derniere lecture des faits du havre, le site attendu (le coeur a pu ecrire juste avant de sortir).
+            try
+            {
+                using var limite = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                entree.EtatTraite = await Etat.NoterLaSortieDuHavreAsync(entree.Poignee, entree.Univers, Lire(c.SortieEtat), entree.EtatTraite, entree.SeanceId, limite.Token, attendreLeSite: true).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException)
+            {
+                _journal?.LogDebug(ex, "HAVRE : etat de la sortie non depose au site");
+            }
+        }
+
         byte[]? octets = null;
         try
         {
@@ -500,7 +531,7 @@ public sealed class HavreService
             await _site.DeverrouillerAsync(verrou.HeroId, verrou.Jeton, CancellationToken.None).ConfigureAwait(false);
         }
 
-        foreach (var f in new[] { c.HeroIn, c.HeroOut, c.HeroMeta, c.Moi, c.Fantomes, c.Portail, c.Interaction })
+        foreach (var f in new[] { c.HeroIn, c.HeroOut, c.HeroMeta, c.Moi, c.Fantomes, c.Portail, c.Interaction, c.SortieEtat })
         {
             try
             {

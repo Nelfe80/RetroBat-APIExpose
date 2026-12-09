@@ -39,6 +39,9 @@
     <!-- Vecteur produit par l'implementation PHP de la plateforme (R9). Il est la pour prouver
          que les deux langages canonicalisent PAREIL : si la signature ne verifie plus ici, c'est
          que les deux cotes ont divergé, et aucune borne ne pourrait plus croire un evenement. -->
+    <None Update="vecteurs_etat.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Update="social-events-vector.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

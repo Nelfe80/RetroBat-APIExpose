@@ -107,6 +107,9 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
     /// <summary>LE HEROS NAIT D'UNE AVENTURE (05/12) : a la fin de la seance d'un jeu a heros, naissance ou version de plus du heros joue. Pose par Program.cs ; absent : rien.</summary>
     public Havre.HerosDeSeance? Heros { get; set; }
 
+    /// <summary>L'ETAT DU HAVRE GARDE PAR JOUEUR (lot 10a) : ses cles dans <c>player.ini</c> au depart, la progression du coeur creditee a la fin. Pose par Program.cs ; absent : rien.</summary>
+    public Havre.HavreEtatService? Etat { get; set; }
+
     private readonly ConcurrentDictionary<string, Seance> _seances = new(StringComparer.Ordinal);
 
     internal sealed class Seance
@@ -1058,13 +1061,26 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
         {
             using var limite = CancellationTokenSource.CreateLinkedTokenSource(ct);
             limite.CancelAfter(TimeSpan.FromSeconds(30));
-            return await heros.PreparerAsync(room.Room, univers, _stockage.DossierDesSauvegardes(id), depart?.Classe, depart?.Niveau ?? 0, limite.Token).ConfigureAwait(false);
+            var lignes = await heros.PreparerAsync(room.Room, univers, _stockage.DossierDesSauvegardes(id), depart?.Classe, depart?.Niveau ?? 0, limite.Token).ConfigureAwait(false);
+            return lignes + await LignesDEtatAsync(room, univers, id, limite.Token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException)
         {
             _journal?.LogDebug(ex, "ADVENTURE : heros personnels non poses");
-            return HerosDAventureLignes(depart);
+            return HerosDAventureLignes(depart) + (Etat?.LignesLocales(room.Players.FirstOrDefault(j => j.You)?.Handle, univers) ?? string.Empty);
         }
+    }
+
+    /// <summary>Les cles d'etat du joueur de cette borne pour <c>player.ini</c> ; la progression d'une seance d'avant est oubliee. Vide : pas d'etat.</summary>
+    private async Task<string> LignesDEtatAsync(MultiplayerRoom room, string univers, string aventure, CancellationToken ct)
+    {
+        if (Etat is not { } etat)
+        {
+            return string.Empty;
+        }
+
+        Havre.HavreEtatService.EffacerLaProgression(Havre.HerosDeSeance.DossierDuCoeur(_stockage.DossierDesSauvegardes(aventure), univers));
+        return await etat.LignesPourLancerAsync(room.Players.FirstOrDefault(j => j.You)?.Handle, univers, ct).ConfigureAwait(false);
     }
 
     private static string HerosDAventureLignes(Havre.DepartDuHavre? depart) => Havre.HerosDAventurePur.Lignes(null, depart?.Niveau ?? 0);
@@ -1085,6 +1101,11 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
             using var limite = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var suite = await heros.FinDeSeanceAsync(room.Room, univers, dossierDesSauvegardes, room.Players.FirstOrDefault(j => j.You)?.Handle, aventure, limite.Token).ConfigureAwait(false);
             _journal?.LogInformation("ADVENTURE : heros de la seance de {Aventure} : {Suite}", aventure, suite);
+            if (Etat is { } etat)
+            {
+                // Profondeur, Lazarus et Fleshdoom vus par le coeur pendant la seance : credites au joueur de cette borne (hote ou invite).
+                await etat.NoterLaProgressionAsync(room.Players.FirstOrDefault(j => j.You)?.Handle, univers, Havre.HerosDeSeance.DossierDuCoeur(dossierDesSauvegardes, univers), aventure, limite.Token).ConfigureAwait(false);
+            }
         }
         catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException)
         {
