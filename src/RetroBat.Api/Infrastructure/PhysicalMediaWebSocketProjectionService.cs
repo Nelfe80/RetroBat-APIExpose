@@ -328,11 +328,12 @@ public sealed class PhysicalMediaWebSocketProjectionService : IHostedService, ID
                 return;
             }
 
-            var marquee = BuildGameMarqueeMedia(frontendSystemId, systemId, roots, fallbackSystemRoots);
-
             // LOT 7 - one merged game asset table for all three surfaces: canonical store, plus a
             // fill from the user gamelist when the flag is on (off by default = the old table).
-            var gameAssets = BuildGameAssets(systemId, frontendSystemId, gameSlug, selected.GamePath, roots);
+            // Calculee AVANT le bloc Media : la meme lecture de la gamelist sert aux deux (09/12).
+            var deRoms = LireLesAssetsDesRoms(systemId, frontendSystemId, gameSlug, selected.GamePath);
+            var gameAssets = BuildGameAssets(systemId, frontendSystemId, gameSlug, selected.GamePath, roots, deRoms);
+            var marquee = BuildGameMarqueeMedia(frontendSystemId, systemId, roots, fallbackSystemRoots, deRoms);
 
             // Built once for the whole batch, and BEFORE the first publish: a marquee
             // prints the game's name, its genre, its description. Computing it after
@@ -533,9 +534,11 @@ public sealed class PhysicalMediaWebSocketProjectionService : IHostedService, ID
         string frontendSystemId,
         string systemId,
         IReadOnlyList<string> gameRoots,
-        IReadOnlyList<string> fallbackSystemRoots)
+        IReadOnlyList<string> fallbackSystemRoots,
+        IReadOnlyDictionary<string, MediaStreamAsset>? assetsDesRoms = null)
     {
-        var game = BuildMarqueeMedia(gameRoots);
+        // Magasin d'abord, puis les medias de roms\ du jeu (gamelist d'ES), puis seulement le systeme.
+        var game = CompleterAvecLesAssetsDesRoms(BuildMarqueeMedia(gameRoots), assetsDesRoms);
         // The system fallback must stay FRONTEND-SCOPED: the collapsed "arcade" systemId holds
         // generated-system-marquee.<frontend>.png (and wheel.<frontend>.png) for mame/fbneo/fba/…,
         // and the plain glob in BuildMarqueeMedia returns the alphabetically-first sibling (fbneo).
@@ -553,6 +556,81 @@ public sealed class PhysicalMediaWebSocketProjectionService : IHostedService, ID
         };
 
         return MergeGameOverSystem(game, system);
+    }
+
+    /// <summary>
+    /// Support du 06/12 (ZeDMD fige sur le logo du systeme) : une case du bloc <c>Media</c> d'un JEU que le magasin n'a pas
+    /// prend le media de roms\ du jeu (table <c>Assets</c> deja calculee, sans nouvelle lecture) AVANT que
+    /// <see cref="MergeGameOverSystem"/> ne retombe sur le systeme. Le magasin gagne toujours ; <c>null</c> (migration
+    /// allumee, ou rien dans la gamelist) = bloc inchange. Fonction pure.
+    /// </summary>
+    internal static MarqueeMediaSnapshot CompleterAvecLesAssetsDesRoms(
+        MarqueeMediaSnapshot game, IReadOnlyDictionary<string, MediaStreamAsset>? assets)
+    {
+        if (assets == null || assets.Count == 0) return game;
+
+        MediaStreamAsset? Prendre(MediaStreamAsset? deja, params string[] cles)
+        {
+            if (deja != null) return deja;
+            foreach (var cle in cles)
+            {
+                if (assets.TryGetValue(cle, out var a)) return a;
+            }
+            return null;
+        }
+
+        var dmd = (DmdMediaSnapshot)game.Dmd;
+        if (!HasDmdMedia(dmd))
+        {
+            dmd = dmd with { Still = Prendre(null, MediaKinds.Dmd), Generated = Prendre(null, MediaKinds.GeneratedDmd) };
+        }
+
+        return game with
+        {
+            Marquee = Prendre(game.Marquee, MediaKinds.Marquee),
+            GeneratedMarquee = Prendre(game.GeneratedMarquee, MediaKinds.GeneratedMarquee),
+            ScreenMarquee = Prendre(game.ScreenMarquee, MediaKinds.ScreenMarquee),
+            ScreenMarqueeSmall = Prendre(game.ScreenMarqueeSmall, MediaKinds.ScreenMarqueeSmall),
+            Dmd = dmd,
+            Topper = Prendre(game.Topper, MediaKinds.Topper),
+            Fanart = Prendre(game.Fanart, MediaKinds.Fanart),
+            Logo = Prendre(game.Logo, MediaKinds.Wheel, MediaKinds.Logo),
+        };
+    }
+
+    /// <summary>
+    /// Sources du DMD d'un jeu : fanart et logo du magasin, sinon ceux de roms\ (table <c>Assets</c>). Pure : la
+    /// resolution d'un chemin relatif a la racine RetroBat est passee en parametre.
+    /// </summary>
+    internal static (string? Fanart, string? Logo) ChoisirSourcesDmd(
+        string? fanartMagasin,
+        string? logoMagasin,
+        IReadOnlyDictionary<string, MediaStreamAsset>? assetsDesRoms,
+        Func<MediaStreamAsset, string?> cheminPhysique)
+    {
+        string? DeLaTable(params string[] cles)
+        {
+            if (assetsDesRoms == null) return null;
+            foreach (var cle in cles)
+            {
+                if (assetsDesRoms.TryGetValue(cle, out var a) && cheminPhysique(a) is { Length: > 0 } chemin) return chemin;
+            }
+            return null;
+        }
+
+        return (
+            string.IsNullOrWhiteSpace(fanartMagasin) ? DeLaTable(MediaKinds.Fanart) : fanartMagasin,
+            string.IsNullOrWhiteSpace(logoMagasin) ? DeLaTable(MediaKinds.Wheel, MediaKinds.Logo) : logoMagasin);
+    }
+
+    /// <summary>Chemin disque d'un media de la table : relatif a la racine RetroBat pour <c>PathRoot</c> "retrobat".</summary>
+    internal static string? CheminPhysiqueDuMedia(MediaStreamAsset asset)
+    {
+        if (string.IsNullOrWhiteSpace(asset.Path)) return null;
+        if (Path.IsPathRooted(asset.Path)) return asset.Path;
+        return string.Equals(asset.PathRoot, "retrobat", StringComparison.OrdinalIgnoreCase)
+            ? Path.GetFullPath(Path.Combine(RetroBatPaths.RetroBatRoot, asset.Path))
+            : null;
     }
 
     /// <summary>
@@ -1079,7 +1157,9 @@ public sealed class PhysicalMediaWebSocketProjectionService : IHostedService, ID
 
             var roots = ResolveGameRoots(systemId, gameSlug).ToList();
             var fallbackSystemRoots = ResolveSystemRoots(systemId).ToList();
-            await EnsureGameDmdGeneratedAsync(systemId, gameSlug, roots);
+            // Une seule lecture de la gamelist pour la passe : le DMD, le bloc Media et la table Assets la partagent.
+            var deRoms = LireLesAssetsDesRoms(systemId, frontendSystemId, gameSlug, selected.GamePath);
+            await EnsureGameDmdGeneratedAsync(systemId, gameSlug, roots, deRoms);
 
             // La generation d'une premiere passe ne republie pas le texte sans details par-dessus la seconde.
             if (IsStaleSelectionSequence(selectionSequence) || _passes.Depassee(selectionSequence, passe))
@@ -1094,8 +1174,8 @@ public sealed class PhysicalMediaWebSocketProjectionService : IHostedService, ID
             }
 
             var selection = BuildGameSelection(selectionSequence, frontendSystemId, systemId, gameSlug, selected, state);
-            var marquee = BuildGameMarqueeMedia(frontendSystemId, systemId, roots, fallbackSystemRoots);
-            var gameAssets = BuildGameAssets(systemId, frontendSystemId, gameSlug, selected.GamePath, roots); // LOT 7
+            var marquee = BuildGameMarqueeMedia(frontendSystemId, systemId, roots, fallbackSystemRoots, deRoms);
+            var gameAssets = BuildGameAssets(systemId, frontendSystemId, gameSlug, selected.GamePath, roots, deRoms); // LOT 7
             var text = await BuildTextBlockAsync(systemId, gameSlug, selected.Details, roots);
 
             await _eventBus.PublishAsync(new EventEnvelope
@@ -1436,6 +1516,7 @@ public sealed class PhysicalMediaWebSocketProjectionService : IHostedService, ID
         string systemId,
         string gameSlug,
         IReadOnlyList<string> roots,
+        IReadOnlyDictionary<string, MediaStreamAsset>? assetsDesRoms = null,
         CancellationToken cancellationToken = default)
     {
         var profile = ResolveDmdProfile(_runtimeOptions.GetMarqueeManagerDmdAutogenProfile());
@@ -1454,8 +1535,12 @@ public sealed class PhysicalMediaWebSocketProjectionService : IHostedService, ID
             return;
         }
 
-        var fanartPath = FindFirstPhysicalPath(roots, GameFanartSearches);
-        var logoPath = FindFirstPhysicalPath(roots, GameLogoSearches);
+        // Magasin d'abord, puis roms\ (gamelist d'ES) quand la migration est coupee (09/12).
+        var (fanartPath, logoPath) = ChoisirSourcesDmd(
+            FindFirstPhysicalPath(roots, GameFanartSearches),
+            FindFirstPhysicalPath(roots, GameLogoSearches),
+            assetsDesRoms,
+            CheminPhysiqueDuMedia);
         if (string.IsNullOrWhiteSpace(fanartPath) ||
             string.IsNullOrWhiteSpace(logoPath) ||
             !File.Exists(fanartPath) ||
@@ -2250,16 +2335,41 @@ public sealed class PhysicalMediaWebSocketProjectionService : IHostedService, ID
     /// it against the RetroBat root (HP5).
     /// </summary>
     private IReadOnlyDictionary<string, MediaStreamAsset> BuildGameAssets(
-        string systemId, string frontendSystemId, string gameSlug, string? gamePath, IReadOnlyList<string> roots)
+        string systemId, string frontendSystemId, string gameSlug, string? gamePath, IReadOnlyList<string> roots,
+        IReadOnlyDictionary<string, MediaStreamAsset>? deRoms = null)
     {
         var canonical = BuildAssetTable(roots, DisplayableMediaKinds);
+        deRoms ??= LireLesAssetsDesRoms(systemId, frontendSystemId, gameSlug, gamePath);
+        return FusionnerMagasinEtRoms(canonical, deRoms);
+    }
+
+    /// <summary>Fusion pure : le magasin gagne toujours, roms\ ne comble que les genres absents.</summary>
+    internal static IReadOnlyDictionary<string, MediaStreamAsset> FusionnerMagasinEtRoms(
+        IReadOnlyDictionary<string, MediaStreamAsset> canonical, IReadOnlyDictionary<string, MediaStreamAsset>? deRoms)
+    {
+        if (deRoms == null || deRoms.Count == 0) return canonical;
+        var merged = new Dictionary<string, MediaStreamAsset>(canonical, StringComparer.OrdinalIgnoreCase);
+        foreach (var (kind, asset) in deRoms)
+        {
+            merged.TryAdd(kind, asset); // fill gaps only: a canonical asset always wins
+        }
+        return merged;
+    }
+
+    /// <summary>
+    /// Les medias de roms\ du jeu cites par sa gamelist, par genre (null quand la lecture est coupee ou que la gamelist
+    /// n'a rien). UNE lecture par passe : le resultat sert la table <c>Assets</c>, le bloc <c>Media</c> et le DMD.
+    /// </summary>
+    private IReadOnlyDictionary<string, MediaStreamAsset>? LireLesAssetsDesRoms(
+        string systemId, string frontendSystemId, string gameSlug, string? gamePath)
+    {
         if (!LireLesMediasDesRoms() || string.IsNullOrWhiteSpace(gamePath))
         {
-            return canonical;
+            return null;
         }
 
         // Le dossier des roms ou vit la gamelist du jeu (support kexian7740, 17/11) : un jeu de roms\mame est « arcade »
-        // pour l'API, et sa gamelist n'est pas dans roms\arcade. Le dossier du chemin d'abord, puis le systeme d'ES (une
+        // pour l'API, et sa gamelist n'est pas dans romsrcade. Le dossier du chemin d'abord, puis le systeme d'ES (une
         // collection n'est pas un dossier, d'ou le chemin en premier), puis le systeme canonique.
         GamelistGameMedia? gamelist = null;
         foreach (var dossier in DossiersDeLaGamelist(gamePath, frontendSystemId, systemId))
@@ -2279,23 +2389,21 @@ public sealed class PhysicalMediaWebSocketProjectionService : IHostedService, ID
 
         if (gamelist == null || gamelist.Candidates.Count == 0)
         {
-            return canonical;
+            return null;
         }
 
-        var merged = new Dictionary<string, MediaStreamAsset>(canonical, StringComparer.OrdinalIgnoreCase);
+        var table = new Dictionary<string, MediaStreamAsset>(StringComparer.OrdinalIgnoreCase);
         var catalog = new GameMediaCatalog(gamelist.Bindings, gamelist.Candidates);
         foreach (var kind in DisplayableMediaKinds)
         {
-            if (merged.ContainsKey(kind)) continue; // fill gaps only: a canonical asset always wins
-
             var result = _mediaResolver.Resolve(catalog, new MediaResolveRequest(systemId, gameSlug, kind));
             if (result.State != MediaResolveState.Missing && result.Asset is { } asset)
             {
-                merged[kind] = ToStreamAsset(kind, asset);
+                table[kind] = ToStreamAsset(kind, asset);
             }
         }
 
-        return merged;
+        return table;
     }
 
     /// <summary>
