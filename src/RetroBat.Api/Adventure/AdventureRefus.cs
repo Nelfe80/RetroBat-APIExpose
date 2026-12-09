@@ -60,7 +60,9 @@ public static class AdventureRefus
 
     /// <summary>
     /// L'aventure doit-elle devenir active ? Seulement quand la partie part avec DEUX joueurs au moins (lancee seul : un brouillon reste un brouillon) et
-    /// qu'elle ne l'est pas deja (<paramref name="etat"/> : l'etat connu du site, null = inconnu).
+    /// qu'elle ne l'est pas deja (<paramref name="etat"/> : l'etat connu du site, null = inconnu). UNE EXPEDITION SOLO DU HAVRE (<paramref name="expeditionSolo"/>,
+    /// <see cref="Havre.ExpeditionSoloPur"/>) devient active a un joueur : ce n'est pas un brouillon a archiver.
     /// </summary>
-    public static bool DoitEtreActivee(int joueurs, string? etat) => joueurs >= 2 && !string.Equals(etat, "active", StringComparison.OrdinalIgnoreCase);
+    public static bool DoitEtreActivee(int joueurs, string? etat, bool expeditionSolo = false)
+        => (joueurs >= 2 || expeditionSolo && joueurs == 1) && !string.Equals(etat, "active", StringComparison.OrdinalIgnoreCase);
 }

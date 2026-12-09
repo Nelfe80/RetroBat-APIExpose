@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using ExpeditionSoloPur = RetroBat.Api.Adventure.Havre.ExpeditionSoloPur;
 using RetroBat.Api.Infrastructure;
 using RetroBat.Api.Netplay;
 using ProgressionDuLancement = RetroBat.Api.Leaderboard.ProgressionDuLancement;
@@ -493,7 +494,7 @@ public sealed class MultiplayerLaunchService : IHostedService
             if (reponse?.Ok == true)
             {
                 _ = Task.Run(() => FermerQuandLesInvitesSontPartisAsync(room, liens));
-                _ = Task.Run(() => AnnoncerLeVraiDepartAsync(room, liens));
+                _ = Task.Run(() => AnnoncerLeVraiDepartAsync(room, jeu.Game, liens));
             }
 
             // Une rencontre classee (fin lue + type versus, 23/10), quel que soit le niveau : l'hote guette sa fin. Une fin a
@@ -519,7 +520,7 @@ public sealed class MultiplayerLaunchService : IHostedService
     /// avant, ou juste apres, n'est pas un abandon. Sans cette annonce (un invite jamais arrive), elle compte a partir du
     /// lancement.
     /// </summary>
-    private async Task AnnoncerLeVraiDepartAsync(MultiplayerRoom room, Func<int?> liens)
+    private async Task AnnoncerLeVraiDepartAsync(MultiplayerRoom room, MultiplayerGame jeu, Func<int?> liens)
     {
         CancellationToken jeton;
         lock (_verrou)
@@ -531,7 +532,7 @@ public sealed class MultiplayerLaunchService : IHostedService
 
         try
         {
-            var attendus = Math.Max(1, room.Players.Count(joueur => joueur.Seat is not null) - 1);
+            var attendus = ExpeditionSoloPur.InvitesAttendus(room.Players.Count(joueur => joueur.Seat is not null), AUnHavre(room, jeu));
             var vus = await _attente.AttendreLesInvitesAsync(MultiplayerAttenteDesInvites.CheminDuJournal, attendus, PatienceDeLArrivee, liens, jeton)
                 .ConfigureAwait(false);
             if (vus >= attendus)
@@ -614,7 +615,7 @@ public sealed class MultiplayerLaunchService : IHostedService
 
         try
         {
-            var attendus = Math.Max(1, room.Players.Count(joueur => joueur.Seat is not null) - 1);
+            var attendus = ExpeditionSoloPur.InvitesAttendus(room.Players.Count(joueur => joueur.Seat is not null), AUnHavre(room, jeu));
             var debut = DateTime.UtcNow;
             var vus = await _attente.AttendreLesInvitesAsync(MultiplayerAttenteDesInvites.CheminDuJournal, attendus, PatienceDesInvites, liens, jeton)
                 .ConfigureAwait(false);
@@ -909,6 +910,12 @@ public sealed class MultiplayerLaunchService : IHostedService
         => room.Players.Where(joueur => joueur.Seat is not null).Select(joueur => joueur.Seat!.Value).Distinct().ToList();
 
     /// <summary>Le nombre de joueurs de la partie, celui des options du coeur (Lancer) : l'etat a autant de consoles que lui.</summary>
+    /// <summary>
+    /// LA SALLE D'UNE AVENTURE D'UN JEU A HAVRE (Diablo) : seule a pouvoir partir a un joueur, l'EXPEDITION SOLO du havre (<see cref="ExpeditionSoloPur"/>) ; une
+    /// salle MULTIPLAYER, ou le jeu d'une aventure sans heros, garde son minimum de deux.
+    /// </summary>
+    internal static bool AUnHavre(MultiplayerRoom room, MultiplayerGame jeu) => room.AdventureId is not null && jeu.Heroes?.Universe is { Length: > 0 };
+
     private static int JoueursDeLaRoom(MultiplayerRoom room) => Math.Max(2, room.Launch?.Players ?? 0);
 
     /// <summary>Le depart pret de cette partie (niveau NelfePlay, nombre de joueurs, contenu), ou null : partie classique.</summary>
@@ -1013,7 +1020,7 @@ public sealed class MultiplayerLaunchService : IHostedService
             // LE DEPART N'EST DONNE QUE QUAND L'INVITE A VRAIMENT REJOINT (06/12) : la fin de la boucle (premier signe, lien au relais, ou
             // 90 s) n'est pas son arrivee. Le journal de RetroArch dit « a rejoint ... joueur N » ; jusque-la l'ecran de lancement reste
             // (« On attend <pseudo>... »), 150 s au plus depuis le jeu. Sans invite alors, la rencontre est annulee, jamais jouee seul.
-            var attendus = Math.Max(1, room.Players.Count(joueur => joueur.Seat is not null) - 1);
+            var attendus = ExpeditionSoloPur.InvitesAttendus(room.Players.Count(joueur => joueur.Seat is not null), AUnHavre(room, jeu));
             var reste = TimeSpan.FromTicks(Math.Min((PatienceDeLArrivee - (DateTime.UtcNow - debut)).Ticks, _panneau.TempsAvantLAnnulation().Ticks));
             var vus = await _attente.AttendreLesInvitesAsync(MultiplayerAttenteDesInvites.CheminDuJournal, attendus,
                 reste > TimeSpan.Zero ? reste : TimeSpan.Zero, null, jeton, depuisLaLigne).ConfigureAwait(false);
@@ -1420,7 +1427,7 @@ public sealed class MultiplayerLaunchService : IHostedService
             : lancement.Role == "guest";
         _panneau.AnnoncerLeLancement(room, jeu, tenir);
 
-        var imposees = new Dictionary<string, string>(MultiplayerLaunchPlan.OptionsDuCoeur(jeu.Core, Math.Max(2, lancement.Players), lancement.Seat), StringComparer.Ordinal);
+        var imposees = new Dictionary<string, string>(MultiplayerLaunchPlan.OptionsDuCoeur(jeu.Core, ExpeditionSoloPur.Joueurs(lancement.Players, AUnHavre(room, jeu.Game)), lancement.Seat), StringComparer.Ordinal);
         // LES REGLES RETENUES (01/12) : l'option declaree par le catalogue (`remember`) prend la valeur gardee, ou son defaut,
         // chez l'hote comme chez l'invite ; le spectateur cache copie ces options. Toujours posee : le fichier est global.
         foreach (var (cle, valeur) in MultiplayerReglesRetenues.OptionsAPoser(jeu.Game, _optionsRetenues))

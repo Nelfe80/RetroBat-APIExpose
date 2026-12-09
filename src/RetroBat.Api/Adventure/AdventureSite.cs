@@ -211,6 +211,12 @@ public sealed class AdventureSiteClient : IAdventureSite
         }
     }
 
+    /// <summary>
+    /// Le corps d'une demande qui porte un nombre de joueurs. A UN joueur (expedition solo du havre, 09/12), la demande le dit (<c>haven</c> : vrai) pour que
+    /// le site n'admette l'exception que pour un jeu a havre ; a deux ou plus, le corps ne change pas. Pur.
+    /// </summary>
+    internal static object CorpsDUnNombre(int joueurs) => joueurs == 1 ? new { players = 1, haven = true } : new { players = joueurs };
+
     private static bool Reussi((int Statut, JsonObject Corps)? r) => r is { Statut: >= 200 and < 300 } rep && rep.Corps["ok"]?.GetValue<bool>() != false;
 
     private static string? Raison((int Statut, JsonObject Corps)? r) => r?.Corps["reason"]?.ToString() ?? r?.Corps["error"]?.ToString();
@@ -330,7 +336,7 @@ public sealed class AdventureSiteClient : IAdventureSite
 
     public async Task<(bool Ok, string? Raison)> ActiverAsync(string aventure, int joueurs, CancellationToken ct)
     {
-        var r = await AppelerAsync(HttpMethod.Post, aventure + "/activate", new { players = joueurs }, ct).ConfigureAwait(false);
+        var r = await AppelerAsync(HttpMethod.Post, aventure + "/activate", CorpsDUnNombre(joueurs), ct).ConfigureAwait(false);
         return (Reussi(r), r is null ? "offline" : Raison(r) ?? (Reussi(r) ? null : "other"));
     }
 
@@ -642,7 +648,7 @@ public sealed class AdventureSiteClient : IAdventureSite
 
     public async Task<(bool Ok, string? Raison)> ReglerLaSeanceAsync(string aventure, int joueurs, CancellationToken ct)
     {
-        var r = await AppelerAsync(HttpMethod.Post, aventure + "/session/size", new { players = joueurs }, ct).ConfigureAwait(false);
+        var r = await AppelerAsync(HttpMethod.Post, aventure + "/session/size", CorpsDUnNombre(joueurs), ct).ConfigureAwait(false);
         return (Reussi(r), r is null ? "offline" : Reussi(r) ? null : Raison(r) ?? "other");
     }
 

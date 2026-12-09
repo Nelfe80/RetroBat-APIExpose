@@ -207,7 +207,8 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
             return false;
         }
 
-        var joueurs = Math.Max(2, room.Launch?.Players ?? 0);
+        // Un jeu a havre (Diablo) peut partir a UN joueur : l'expedition solo du havre (ExpeditionSoloPur).
+        var joueurs = Havre.ExpeditionSoloPur.Joueurs(room.Launch?.Players ?? 0, UniversDesHeros(room) is not null);
         var aventure = await _site.DetailAsync(id, ct).ConfigureAwait(false);
         // STOCKAGE 2 (v2.1) : le site a calcule le plan quand la salle s'est completee ; l'API l'applique (branche, version retenue).
         var local = AdventurePreparation.EstEnStockage2(room.Adventure?.Storage);
@@ -722,7 +723,8 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
         // ACTIVATION (27/11) : une aventure n'existe pour le joueur qu'une fois lancee avec les autres (deux joueurs au moins) ; le site la rend
         // alors active et lui donne son nom. Lancee seul, le brouillon reste un brouillon.
         var joueurs = room.Launch?.Players is > 0 and var n ? n : room.Players.Count(j => j.Seat is not null);
-        if (AdventureRefus.DoitEtreActivee(joueurs, seance.Aventure.State))
+        // Une expedition solo du havre (un joueur, jeu a havre) devient une aventure active comme les autres : jamais un brouillon a archiver.
+        if (AdventureRefus.DoitEtreActivee(joueurs, seance.Aventure.State, Havre.ExpeditionSoloPur.EstSolo(joueurs, UniversDesHeros(room) is not null)))
         {
             _ = Task.Run(() => ActiverAsync(seance.Aventure.Id, joueurs));
         }

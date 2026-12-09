@@ -277,7 +277,7 @@ public sealed partial class MultiplayerPanelService
 
     /// <summary>
     /// UN PORTAIL FRANCHI DANS LE HAVRE (<c>portal.json</c>) : le chef du groupe forme par les invitations part avec tout son groupe (comme A maintenu sur NEW ADVENTURE),
-    /// les havres se ferment, les heros sont deposes. Seul, un message. La decision est <see cref="HavrePur.DecisionDuPortail"/>.
+    /// les havres se ferment, les heros sont deposes. Seul, il part en solo (<see cref="PartirSeulAsync"/>). La decision est <see cref="HavrePur.DecisionDuPortail"/>.
     /// </summary>
     private void SurLePortail(PortailFranchi portail)
     {
@@ -299,9 +299,13 @@ public sealed partial class MultiplayerPanelService
         _journal?.LogInformation("HAVRE : portail {Portail} (etage {Niveau}) franchi, decision {Suite}, {Presents} presents", portail.Portail, portail.Niveau, suite, presents);
         switch (suite)
         {
-            case SuiteDuPortail.Seul:
-                lock (_verrou) _refus = "haven:portal_alone";
-                Rafraichir();
+            case SuiteDuPortail.PartirSeul:
+                // EXPEDITION SOLO (09/12) : le chef part seul, l'hote RetroArch sans invite (la salle part a une place).
+                _ = Task.Run(async () =>
+                {
+                    lock (_verrou) _niveauDeDepart = portail.Niveau;
+                    await PartirSeulAsync(jeu).ConfigureAwait(false);
+                });
                 break;
             case SuiteDuPortail.Partir:
                 _ = Task.Run(async () =>

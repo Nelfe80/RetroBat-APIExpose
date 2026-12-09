@@ -234,9 +234,9 @@ public sealed class HavreTests : IDisposable
         // le chef avec son groupe : tout le groupe part
         Assert.Equal(SuiteDuPortail.Partir, HavrePur.DecisionDuPortail(p, 0, true, true, 2));
         Assert.Equal(SuiteDuPortail.Partir, HavrePur.DecisionDuPortail(p, 0, true, true, 4));
-        // le chef seul dans sa salle, ou sans groupe : un message
-        Assert.Equal(SuiteDuPortail.Seul, HavrePur.DecisionDuPortail(p, 0, true, true, 1));
-        Assert.Equal(SuiteDuPortail.Seul, HavrePur.DecisionDuPortail(p, 0, true, false, 0));
+        // le chef seul dans sa salle, ou sans groupe : il part en solo (09/12)
+        Assert.Equal(SuiteDuPortail.PartirSeul, HavrePur.DecisionDuPortail(p, 0, true, true, 1));
+        Assert.Equal(SuiteDuPortail.PartirSeul, HavrePur.DecisionDuPortail(p, 0, true, false, 0));
         // un membre n'ouvre rien
         Assert.Equal(SuiteDuPortail.Attendre, HavrePur.DecisionDuPortail(p, 0, false, true, 3));
         // sans groupe et sans etre chef : rien
@@ -812,7 +812,7 @@ public sealed class HavreTests : IDisposable
         // l'invitant a invite, l'autre a accepte : la salle compte 2 presents, l'invitant en est l'ouvreur : le groupe part
         Assert.Equal(SuiteDuPortail.Partir, HavrePur.DecisionDuPortail(p, 0, estChef: true, dansUnGroupe: true, presents: 2));
         // l'invitation n'est pas encore acceptee : seul dans la salle
-        Assert.Equal(SuiteDuPortail.Seul, HavrePur.DecisionDuPortail(p, 0, estChef: true, dansUnGroupe: true, presents: 1));
+        Assert.Equal(SuiteDuPortail.PartirSeul, HavrePur.DecisionDuPortail(p, 0, estChef: true, dansUnGroupe: true, presents: 1));
         // l'invite qui marche sur le portail attend son chef
         Assert.Equal(SuiteDuPortail.Attendre, HavrePur.DecisionDuPortail(p, 0, estChef: false, dansUnGroupe: true, presents: 2));
     }

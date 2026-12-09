@@ -47,8 +47,8 @@ public enum SuiteDuPortail
     Rien,
     /// <summary>Le chef et son groupe (deux presents au moins) : tout le groupe part en aventure.</summary>
     Partir,
-    /// <summary>Le chef est seul : un message (une aventure se joue a deux au moins).</summary>
-    Seul,
+    /// <summary>Le chef est seul (aucun autre present) : l'expedition part en SOLO, un joueur (decision du user du 09/12 soir, <see cref="ExpeditionSoloPur"/>).</summary>
+    PartirSeul,
     /// <summary>Un membre qui n'est pas le chef : le coeur dit deja « Waiting for your group... ».</summary>
     Attendre,
 }
@@ -273,7 +273,7 @@ public static class HavrePur
 
     /// <summary>
     /// LA DECISION D'UN PORTAIL (ajout du user, Guild Wars) : le chef d'un groupe forme dans le havre franchit un portail, tout le groupe part en aventure
-    /// (A maintenu sur NEW ADVENTURE). Seul, le chef recoit un message ; un membre attend (le coeur le dit deja). Un portail deja traite (meme <c>t</c>)
+    /// (A maintenu sur NEW ADVENTURE). Seul, le chef part en solo (un joueur) ; un membre attend (le coeur le dit deja). Un portail deja traite (meme <c>t</c>)
     /// ne repart pas. Pur.
     /// </summary>
     public static SuiteDuPortail DecisionDuPortail(PortailFranchi? portail, long dernierPortailTraite, bool estChef, bool dansUnGroupe, int presents)
@@ -285,7 +285,7 @@ public static class HavrePur
 
         if (!dansUnGroupe)
         {
-            return estChef || presents <= 1 ? SuiteDuPortail.Seul : SuiteDuPortail.Rien;
+            return estChef || presents <= 1 ? SuiteDuPortail.PartirSeul : SuiteDuPortail.Rien;
         }
 
         if (!estChef)
@@ -293,7 +293,7 @@ public static class HavrePur
             return SuiteDuPortail.Attendre;
         }
 
-        return presents >= 2 ? SuiteDuPortail.Partir : SuiteDuPortail.Seul;
+        return presents >= 2 ? SuiteDuPortail.Partir : SuiteDuPortail.PartirSeul;
     }
 
     /// <summary>Ecrit un fichier d'echange d'un coup : fichier temporaire puis renommage (le coeur ne lit jamais un fichier a moitie ecrit). Pur de tout autre effet.</summary>

@@ -804,6 +804,78 @@ public sealed partial class MultiplayerPanelService
         Rafraichir();
     }
 
+    /// <summary>
+    /// UNE EXPEDITION DU HAVRE EN SOLO (09/12, decision du user) : le chef seul franchit un portail du havre, l'aventure part avec UN joueur (l'hote
+    /// RetroArch sans invite, <see cref="Adventure.Havre.ExpeditionSoloPur"/>). Sans salle, celle d'une aventure neuve s'ouvre ; puis la seance est reglee
+    /// a un joueur (le site le permet pour un jeu a havre seulement, <c>haven</c> dans la demande). Le havre ne se ferme QU'APRES l'accord du site :
+    /// un refus (site d'avant, salle d'un autre ouvreur) laisse le joueur dans son havre avec le message, et la note du depart est oubliee.
+    /// </summary>
+    private async Task PartirSeulAsync(MultiplayerInstalledGame jeu)
+    {
+        var havre = Havre is { EnCours: true } ouvert ? ouvert : null;
+        int etage;
+        lock (_verrou)
+        {
+            etage = _niveauDeDepart;
+            _niveauDeDepart = 0;
+        }
+
+        // La preparation de l'aventure prend la note au lancement : posee avant que la salle puisse partir.
+        havre?.NoterLeDepartEnAventure(etage);
+        var refus = await OuvrirEtReglerSeulAsync(jeu).ConfigureAwait(false);
+        _journal.LogInformation("ADVENTURE : expedition du havre en solo de {Jeu} ({Statut})", jeu.Game.Id, refus ?? "ok");
+        if (refus is not null)
+        {
+            havre?.Departs.Oublier(jeu.Game.Id);
+            lock (_verrou)
+            {
+                _refus = refus;
+            }
+
+            Rafraichir();
+            return;
+        }
+
+        if (havre is not null)
+        {
+            await havre.QuitterAsync().ConfigureAwait(false);
+        }
+
+        Rafraichir();
+    }
+
+    /// <summary>Ouvre la salle d'une aventure neuve si besoin, puis regle la seance a un joueur. Rend la raison d'un refus, ou null.</summary>
+    private async Task<string?> OuvrirEtReglerSeulAsync(MultiplayerInstalledGame jeu)
+    {
+        var room = RoomDuJeu();
+        if (room is null)
+        {
+            var refusOuverture = await _session.NouvelleAventureAsync(jeu, CancellationToken.None).ConfigureAwait(false);
+            if (refusOuverture is not null)
+            {
+                return refusOuverture;
+            }
+
+            room = RoomDuJeu();
+            if (room is null)
+            {
+                return "adventure_unavailable";
+            }
+        }
+
+        if (room.State is not ("waiting" or "countdown"))
+        {
+            return "session_running";
+        }
+
+        if (!room.Owner)
+        {
+            return "not_owner";
+        }
+
+        return await _session.ReglerAsync(room.Room, Math.Max(1, room.Players.Count(j => j.Present))).ConfigureAwait(false);
+    }
+
     private async Task NouvelleAventureAsync(MultiplayerInstalledGame jeu)
     {
         var refus = await _session.NouvelleAventureAsync(jeu, CancellationToken.None).ConfigureAwait(false);

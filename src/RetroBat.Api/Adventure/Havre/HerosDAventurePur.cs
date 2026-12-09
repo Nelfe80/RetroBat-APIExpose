@@ -44,6 +44,18 @@ public sealed class DepartsDuHavre
         }
     }
 
+    /// <summary>Oublie la note de ce jeu (un depart qui n'a pas pu se faire : la note ne doit pas coller a une aventure lancee plus tard).</summary>
+    public void Oublier(string jeu)
+    {
+        lock (_verrou)
+        {
+            if (_dernier?.Jeu == jeu)
+            {
+                _dernier = null;
+            }
+        }
+    }
+
     /// <summary>Le depart note pour ce jeu, une seule fois, s'il n'est pas perime.</summary>
     public DepartDuHavre? Prendre(string jeu, DateTime maintenant)
     {
