@@ -180,8 +180,9 @@ public sealed class HavreEtatService
                 // Ce que le site connaissait en plus (une autre borne) revient ici ; rien n'est redepose.
                 NoterLocalement(poignee, univers, fusionne.Cles, "site", seance);
             }
-            else if (!reponse.Ok && reponse.Raison != "offline")
+            else if (!reponse.Ok && reponse.Raison is not ("offline" or "unauthorized" or "unavailable"))
             {
+                // 400 (bad_universe, bad_request) et 413 (too_large) : un defaut a voir. 401 et 503 : site muet, l'etat local fait foi.
                 _journal?.LogWarning("HAVRE : depot de l'etat refuse par le site ({Raison})", reponse.Raison);
             }
         }

@@ -117,11 +117,11 @@ public static class HavreEtatPur
 
                     break;
                 case Profondeur:
-                    if (!int.TryParse(valeur, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n > ProfondeurMax)
+                    if (!ProfondeurValide(valeur, out var n))
                     {
                         ecartees.Add(cle);
                     }
-                    else if (!int.TryParse(avant, NumberStyles.None, CultureInfo.InvariantCulture, out var ancien) || n > ancien)
+                    else if (!ProfondeurValide(avant, out var ancien) || n > ancien)
                     {
                         resultat[cle] = n.ToString(CultureInfo.InvariantCulture);
                     }
@@ -143,6 +143,13 @@ public static class HavreEtatPur
         return new FusionDeLEtat(resultat, ecartees, Encoding.UTF8.GetByteCount(Serialiser(resultat)) > TailleMax);
     }
 
+    /// <summary>Une profondeur : 1 ou 2 chiffres (jamais « 016 »), 16 au plus (comme le site : <c>^[0-9]{1,2}$</c>). Pur.</summary>
+    internal static bool ProfondeurValide(string? texte, out int n)
+    {
+        n = 0;
+        return texte is { Length: 1 or 2 } && texte.All(char.IsAsciiDigit) && int.TryParse(texte, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n <= ProfondeurMax;
+    }
+
     /// <summary>Les deux ensembles sont-ils les memes ? Pur.</summary>
     public static bool Egaux(IReadOnlyDictionary<string, string> a, IReadOnlyDictionary<string, string> b)
         => a.Count == b.Count && a.All(p => b.TryGetValue(p.Key, out var v) && v == p.Value);
@@ -159,23 +166,37 @@ public static class HavreEtatPur
         return o.ToJsonString();
     }
 
-    /// <summary>Un objet JSON plat de textes (nombres et booleens lus comme textes) ; vide si illisible. Pur.</summary>
-    public static Dictionary<string, string> LireCles(JsonNode? noeud)
+    /// <summary>
+    /// Un objet JSON plat (comme le site : un texte est gardé, un ENTIER est rendu en texte, <c>12</c> -> <c>"12"</c> ; un tableau, un objet, <c>null</c>,
+    /// un booleen ou un nombre non entier sont ECARTES et leur cle rendue dans <paramref name="ecartees"/>). Vide si illisible. Pur.
+    /// </summary>
+    public static Dictionary<string, string> LireClesEtEcartees(JsonNode? noeud, List<string> ecartees)
     {
         var cles = new Dictionary<string, string>(StringComparer.Ordinal);
         if (noeud is JsonObject o)
         {
             foreach (var (cle, valeur) in o)
             {
-                if (valeur is JsonValue v)
+                if (valeur is JsonValue v && v.TryGetValue<string>(out var s))
                 {
-                    cles[cle] = v.TryGetValue<string>(out var s) ? s : v.TryGetValue<long>(out var l) ? l.ToString(CultureInfo.InvariantCulture) : v.ToString();
+                    cles[cle] = s;
+                }
+                else if (valeur is JsonValue n && n.GetValueKind() == JsonValueKind.Number && n.TryGetValue<long>(out var l))
+                {
+                    cles[cle] = l.ToString(CultureInfo.InvariantCulture);
+                }
+                else
+                {
+                    ecartees.Add(cle);
                 }
             }
         }
 
         return cles;
     }
+
+    /// <summary>Un objet JSON plat de textes (voir <see cref="LireClesEtEcartees"/>), sans les cles ecartees. Pur.</summary>
+    public static Dictionary<string, string> LireCles(JsonNode? noeud) => LireClesEtEcartees(noeud, []);
 
     /// <summary>Le fichier d'etat enregistre sur disque (<c>{"v":1,...,"cles":{}}</c>) ; vide s'il est illisible. Pur.</summary>
     public static Dictionary<string, string> LireLeFichier(string? json)

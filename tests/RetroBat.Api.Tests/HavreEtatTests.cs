@@ -33,9 +33,12 @@ public sealed class HavreEtatTests : IDisposable
         foreach (var cas in vecteurs)
         {
             var nom = cas!["nom"]!.ToString();
-            var fusion = HavreEtatPur.Fusionner(HavreEtatPur.LireCles(cas["stocke"]), HavreEtatPur.LireCles(cas["depose"]));
+            var types = new List<string>();
+            var fusion = HavreEtatPur.Fusionner(HavreEtatPur.LireCles(cas["stocke"]), HavreEtatPur.LireClesEtEcartees(cas["depose"], types));
             Assert.True(HavreEtatPur.Egaux(HavreEtatPur.LireCles(cas["attendu"]), fusion.Cles), nom + " : " + HavreEtatPur.Serialiser(fusion.Cles));
-            Assert.Equal(cas["dropped"]!.AsArray().Select(n => n!.ToString()).OrderBy(x => x), fusion.Ecartees.OrderBy(x => x));
+            Assert.Equal(cas["dropped"]!.AsArray().Select(n => n!.ToString()).OrderBy(x => x), fusion.Ecartees.Concat(types).Distinct().OrderBy(x => x));
+            // Idempotence : redeposer le resultat ne change rien (meme regle que le test du site).
+            Assert.True(HavreEtatPur.Egaux(fusion.Cles, HavreEtatPur.Fusionner(fusion.Cles, fusion.Cles).Cles), nom + " : idempotence");
         }
     }
 
