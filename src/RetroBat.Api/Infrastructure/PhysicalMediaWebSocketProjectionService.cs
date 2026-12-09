@@ -2369,7 +2369,7 @@ public sealed class PhysicalMediaWebSocketProjectionService : IHostedService, ID
         }
 
         // Le dossier des roms ou vit la gamelist du jeu (support kexian7740, 17/11) : un jeu de roms\mame est « arcade »
-        // pour l'API, et sa gamelist n'est pas dans romsrcade. Le dossier du chemin d'abord, puis le systeme d'ES (une
+        // pour l'API, et sa gamelist n'est pas dans roms\arcade. Le dossier du chemin d'abord, puis le systeme d'ES (une
         // collection n'est pas un dossier, d'ou le chemin en premier), puis le systeme canonique.
         GamelistGameMedia? gamelist = null;
         foreach (var dossier in DossiersDeLaGamelist(gamePath, frontendSystemId, systemId))
