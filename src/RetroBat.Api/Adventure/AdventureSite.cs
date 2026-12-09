@@ -399,7 +399,12 @@ public sealed class AdventureSiteClient : IAdventureSite
     public async Task<AdventureSeance?> OuvrirSeanceAsync(string aventure, int joueurs, CancellationToken ct)
     {
         // Le site exige de 2 a « places » joueurs (une salle d'amis ne part jamais a moins de deux, CONTRAT.md §8).
-        var corpsDemande = new JsonObject { ["players"] = Math.Max(2, joueurs), ["rtt_ms"] = null, ["panel"] = false };
+        // Un seul joueur n'arrive que pour un jeu a havre (expedition solo) : le site l'admet avec haven:true.
+        var corpsDemande = new JsonObject { ["players"] = Math.Max(1, joueurs), ["rtt_ms"] = null, ["panel"] = false };
+        if (joueurs == 1)
+        {
+            corpsDemande["haven"] = true;
+        }
         var r = await AppelerAsync(HttpMethod.Post, aventure + "/session/open", corpsDemande, ct).ConfigureAwait(false);
         if (r is null)
         {

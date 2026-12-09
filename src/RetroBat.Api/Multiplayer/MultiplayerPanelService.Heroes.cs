@@ -104,7 +104,6 @@ public sealed partial class MultiplayerPanelService
         "offline" => "The haven is unreachable (offline).",
         "launch_failed" => "The haven could not start.",
         "no_handle" => "This hero cannot be invited yet.",
-        "portal_alone" => "Gather a group first: an adventure needs two players.",
         "bad_hash" => "The hero could not be checked: try again.",
         "disk" => "The haven folder cannot be written.",
         _ => "The haven is not available.",

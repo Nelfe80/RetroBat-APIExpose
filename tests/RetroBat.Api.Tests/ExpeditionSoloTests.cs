@@ -86,4 +86,15 @@ public sealed class ExpeditionSoloTests
         Assert.False(MultiplayerLaunchService.AUnHavre(aventure, kirby));
         Assert.False(MultiplayerLaunchService.AUnHavre(multi, diablo));   // une salle MULTIPLAYER garde ses deux joueurs
     }
+
+    [Fact]
+    public void La_reprise_d_une_aventure_solo_ne_vaut_que_pour_un_jeu_a_havre()
+    {
+        var solo = new AdventureInfo { Seats = 4, Latest = new AdventureVersion { Players = 1 } };
+        Assert.Equal(1, AdventureChoix.Joueurs(solo, 4, jeuAHavre: true));
+        Assert.Equal(4, AdventureChoix.Joueurs(solo, 4));   // autre jeu : le minimum de deux, toutes les places
+        var duo = new AdventureInfo { Seats = 4, Latest = new AdventureVersion { Players = 2 } };
+        Assert.Equal(2, AdventureChoix.Joueurs(duo, 4, true));
+        Assert.Equal(2, AdventureChoix.Joueurs(duo, 4));
+    }
 }

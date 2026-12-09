@@ -23,10 +23,12 @@ public static class AdventureChoix
             .FirstOrDefault());
 
     /// <summary>Le nombre de joueurs a demander : celui de la derniere version, sinon toutes les places ; de 2 a ses places.</summary>
-    public static int Joueurs(AdventureInfo aventure, int placesDuJeu)
+    public static int Joueurs(AdventureInfo aventure, int placesDuJeu, bool jeuAHavre = false)
     {
+        // Un jeu a havre (Diablo) reprend une aventure solo a UN joueur (expedition du havre) ; tout autre jeu garde son minimum de deux.
+        var minimum = jeuAHavre ? 1 : 2;
         var places = Math.Max(2, aventure.Seats > 0 ? aventure.Seats : placesDuJeu);
-        return Math.Clamp(aventure.Latest?.Players is { } n and >= 2 ? n : places, 2, places);
+        return Math.Clamp(aventure.Latest?.Players is { } n && n >= minimum ? n : places, minimum, places);
     }
 }
 
@@ -337,7 +339,7 @@ public sealed class AdventureLancement
 
     private async Task<string?> OuvrirAsync(AdventureInfo aventure, MultiplayerInstalledGame jeu, CancellationToken ct, int? joueurs = null)
     {
-        var seance = await _site.OuvrirSeanceAsync(aventure.Id, joueurs ?? AdventureChoix.Joueurs(aventure, jeu.Game.Players), ct).ConfigureAwait(false);
+        var seance = await _site.OuvrirSeanceAsync(aventure.Id, joueurs ?? AdventureChoix.Joueurs(aventure, jeu.Game.Players, jeu.Game.Heroes?.Universe is { Length: > 0 }), ct).ConfigureAwait(false);
         if (seance is null)
         {
             return "offline";

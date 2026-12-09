@@ -1744,14 +1744,19 @@ public class AdventureTests : IDisposable
     }
 
     [Fact]
-    public async Task L_ouverture_de_seance_demande_au_moins_deux_joueurs()
+    public async Task L_ouverture_de_seance_a_un_joueur_dit_haven_et_les_autres_non()
     {
         string? corps = null;
         var bouteille = new SiteEnBouteille(r => { corps = r.Content!.ReadAsStringAsync().Result; return (200, """{"ok":true,"room":"r1","session":{"id":"s"}}"""); });
         var client = new AdventureSiteClient(() => new HttpClient(bouteille) { BaseAddress = new Uri("https://nelfeplay.test") });
         await client.OuvrirSeanceAsync("av-1", 1, CancellationToken.None);
         using var doc = System.Text.Json.JsonDocument.Parse(corps!);
-        Assert.Equal(2, doc.RootElement.GetProperty("players").GetInt32());
+        Assert.Equal(1, doc.RootElement.GetProperty("players").GetInt32());
+        Assert.True(doc.RootElement.GetProperty("haven").GetBoolean());
+        await client.OuvrirSeanceAsync("av-1", 3, CancellationToken.None);
+        using var doc3 = System.Text.Json.JsonDocument.Parse(corps!);
+        Assert.Equal(3, doc3.RootElement.GetProperty("players").GetInt32());
+        Assert.False(doc3.RootElement.TryGetProperty("haven", out _));
     }
 
     [Fact]
