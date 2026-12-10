@@ -26,6 +26,9 @@ public static class HavreEtatPur
     private const string Tremain = "tremain";
     private const string Dites = "tremain.dites";
     private const string Profondeur = "profondeur";
+    private const string Etape = "gillian.etape";
+    private const string Approche = "gillian.approche";
+    private const string Capitaines = "gillian.capitaines";
     private const string Cathedrale = "state.cathedral";
     private const string ApresTremain = "apres_tremain";
 
@@ -36,7 +39,7 @@ public static class HavreEtatPur
     public static bool ValeurValide(string? valeur) => valeur is { Length: <= 64 } && valeur.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_' or ',' or '.');
 
     /// <summary>Une cle que l'API sait traiter : une de la liste ou un <c>state.*</c>. Les autres sont ignorees sans bruit. Pur.</summary>
-    public static bool Connue(string nom) => nom is Tremain or Dites or "fleshdoom" or "lazarus" or Profondeur or "lightforge" || nom.StartsWith("state.", StringComparison.Ordinal) && nom.Length > 6;
+    public static bool Connue(string nom) => nom is Tremain or Dites or "fleshdoom" or "lazarus" or Profondeur or "lightforge" or Etape or Approche or Capitaines or "shadowfang" || nom.StartsWith("state.", StringComparison.Ordinal) && nom.Length > 6;
 
     /// <summary>Les entiers 1 a 9 d'une liste « 1,5,4 » (les autres morceaux sont ecartes), sans doublon. Pur.</summary>
     internal static SortedSet<int> Repliques(string? liste)
@@ -107,6 +110,38 @@ public static class HavreEtatPur
                     }
 
                     break;
+                case "shadowfang":
+                    // Fait acquis : l'epee est portee par le heros ; toute autre valeur est sans effet (comme les drapeaux).
+                    if (valeur == "porte")
+                    {
+                        resultat[cle] = "porte";
+                    }
+
+                    break;
+                case Approche:
+                    // Choix de Gillian (quiet ou answer) : le premier garde ; une autre valeur est ecartee.
+                    if (valeur is not ("quiet" or "answer"))
+                    {
+                        ecartees.Add(cle);
+                    }
+                    else if (string.IsNullOrEmpty(avant))
+                    {
+                        resultat[cle] = valeur;
+                    }
+
+                    break;
+                case Etape or Capitaines:
+                    // Etape de l'histoire de Gillian (au plus 10) et capitaines de la galerie (0 a 10) : jamais en arriere, comme la profondeur.
+                    if (!CompteurValide(valeur, 10, out var compte))
+                    {
+                        ecartees.Add(cle);
+                    }
+                    else if (!CompteurValide(avant, 10, out var ancienCompte) || compte > ancienCompte)
+                    {
+                        resultat[cle] = compte.ToString(CultureInfo.InvariantCulture);
+                    }
+
+                    break;
                 case Dites:
                     var union = Repliques(avant);
                     union.UnionWith(Repliques(valeur));
@@ -148,6 +183,13 @@ public static class HavreEtatPur
     {
         n = 0;
         return texte is { Length: 1 or 2 } && texte.All(char.IsAsciiDigit) && int.TryParse(texte, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n <= ProfondeurMax;
+    }
+
+    /// <summary>Un compteur : 1 ou 2 chiffres (jamais « 05 »), au plus <paramref name="max"/>. Pur.</summary>
+    internal static bool CompteurValide(string? texte, int max, out int n)
+    {
+        n = 0;
+        return texte is { Length: 1 or 2 } && texte.All(char.IsAsciiDigit) && (texte.Length == 1 || texte[0] != '0') && int.TryParse(texte, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n <= max;
     }
 
     /// <summary>Les deux ensembles sont-ils les memes ? Pur.</summary>

@@ -22,6 +22,12 @@
     {"nom": "tableau null booleen ecartes", "stocke": {}, "depose": {"state.a": true, "state.b": [1], "state.c": null, "state.d": "ok"}, "attendu": {"state.d": "ok"}, "dropped": ["state.a", "state.b", "state.c"]},
     {"nom": "profondeur avec zero initial ecartee", "stocke": {}, "depose": {"profondeur": "016"}, "attendu": {}, "dropped": ["profondeur"]},
     {"nom": "profondeur trois chiffres ecartee", "stocke": {"profondeur": "9"}, "depose": {"profondeur": "100"}, "attendu": {"profondeur": "9"}, "dropped": ["profondeur"]},
-    {"nom": "dites sans replique valide ne cree pas de cle", "stocke": {}, "depose": {"tremain.dites": "0,x,10"}, "attendu": {}, "dropped": []}
-  ]
-}
+    {"nom": "dites sans replique valide ne cree pas de cle", "stocke": {}, "depose": {"tremain.dites": "0,x,10"}, "attendu": {}, "dropped": []},
+    {"nom": "gillian etape au maximum", "stocke": {"gillian.etape": "5"}, "depose": {"gillian.etape": "3"}, "attendu": {"gillian.etape": "5"}, "dropped": []},
+    {"nom": "gillian capitaines monte", "stocke": {"gillian.capitaines": "3"}, "depose": {"gillian.capitaines": "7"}, "attendu": {"gillian.capitaines": "7"}, "dropped": []},
+    {"nom": "gillian capitaines au dela de 10 ecarte", "stocke": {"gillian.capitaines": "3"}, "depose": {"gillian.capitaines": "11"}, "attendu": {"gillian.capitaines": "3"}, "dropped": ["gillian.capitaines"]},
+    {"nom": "gillian approche premier choix garde", "stocke": {"gillian.approche": "quiet"}, "depose": {"gillian.approche": "answer"}, "attendu": {"gillian.approche": "quiet"}, "dropped": []},
+    {"nom": "gillian approche inconnue ecartee", "stocke": {}, "depose": {"gillian.approche": "peut_etre"}, "attendu": {}, "dropped": ["gillian.approche"]},
+    {"nom": "shadowfang porte definitif", "stocke": {"shadowfang": "porte"}, "depose": {"shadowfang": "perdu"}, "attendu": {"shadowfang": "porte"}, "dropped": []},
+    {"nom": "shadowfang pose", "stocke": {}, "depose": {"shadowfang": "porte"}, "attendu": {"shadowfang": "porte"}, "dropped": []}
+  ]}
