@@ -66,7 +66,7 @@ public sealed class HavreGroupeSessionTests : IDisposable
                 }
                 else if (chemin == "haven/party/put" && corps["op"]?.GetValue<string>() == "choose")
                 {
-                    Expedition = new JsonObject { ["state"] = "choosing", ["door"] = corps["door"]?.GetValue<string>(), ["answers"] = new JsonObject() };
+                    Expedition = new JsonObject { ["state"] = "proposed", ["door"] = corps["door"]?.GetValue<string>(), ["answers"] = new JsonObject() };
                 }
                 else if (chemin == "haven/party/put" && corps["op"]?.GetValue<string>() == "vote_open")
                 {
@@ -293,7 +293,7 @@ public sealed class HavreGroupeSessionTests : IDisposable
     {
         _groupe = Groupe(2);
         var session = Session();
-        Commande("vote_cmd.json", "open", "\"id\":\"v1\",\"quest\":\"gillian\",\"options\":[{\"key\":\"a\"},{\"key\":\"b\"}]");
+        Commande("vote_cmd.json", "open", "\"id\":\"v1\",\"quest\":\"gillian\",\"options\":[\"a\",\"b\"]");
         await session.TournerAsync(DateTime.UtcNow, Presents, CancellationToken.None);
 
         var put = _site.Appels.Single(a => a.Chemin == "haven/party/put").Corps;
