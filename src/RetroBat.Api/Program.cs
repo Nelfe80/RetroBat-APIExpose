@@ -535,12 +535,18 @@ builder.Services.AddSingleton<RetroBat.Api.Adventure.Havre.HavreEtatService>(sp 
     sp.GetRequiredService<RetroBat.Api.Adventure.Havre.IHavreSite>(), RetroBat.Domain.Paths.RetroBatPaths.PluginRoot, sp.GetService<ILogger<RetroBat.Api.Adventure.Havre.HavreEtatService>>()));
 // Les departs du havre en aventure (heros du havre, etage du portail) : notes par le havre, pris par la preparation des heros de l'aventure.
 builder.Services.AddSingleton<RetroBat.Api.Adventure.Havre.DepartsDuHavre>();
-builder.Services.AddSingleton<RetroBat.Api.Adventure.Havre.HavreService>(sp => new RetroBat.Api.Adventure.Havre.HavreService(
-    sp.GetRequiredService<RetroBat.Api.Adventure.Havre.IHavreSite>(), sp.GetRequiredService<RetroBat.Api.Adventure.Havre.IHavreLanceur>(),
-    RetroBat.Domain.Paths.RetroBatPaths.PluginRoot, sp.GetService<ILogger<RetroBat.Api.Adventure.Havre.HavreService>>())
+builder.Services.AddSingleton<RetroBat.Api.Adventure.Havre.HavreService>(sp =>
 {
-    Departs = sp.GetRequiredService<RetroBat.Api.Adventure.Havre.DepartsDuHavre>(),
-    Etat = sp.GetRequiredService<RetroBat.Api.Adventure.Havre.HavreEtatService>(),
+    var havre = new RetroBat.Api.Adventure.Havre.HavreService(
+        sp.GetRequiredService<RetroBat.Api.Adventure.Havre.IHavreSite>(), sp.GetRequiredService<RetroBat.Api.Adventure.Havre.IHavreLanceur>(),
+        RetroBat.Domain.Paths.RetroBatPaths.PluginRoot, sp.GetService<ILogger<RetroBat.Api.Adventure.Havre.HavreService>>())
+    {
+        Departs = sp.GetRequiredService<RetroBat.Api.Adventure.Havre.DepartsDuHavre>(),
+        Etat = sp.GetRequiredService<RetroBat.Api.Adventure.Havre.HavreEtatService>(),
+    };
+    // Rattrapage au demarrage (10/12) : un hero.out d'une seance non deposee est range dans « perdus » avant toute nouvelle entree.
+    _ = Task.Run(() => { try { havre.RattraperLesSeancesPerdues(); } catch (Exception) { /* rattrape a l'entree suivante */ } });
+    return havre;
 });
 // Le STOCKAGE LOCAL ET PARTAGE (v2.1, lot C) : inventaire des copies, relais, barriere de preparation, rotation, demandes d'envoi a l'absent.
 builder.Services.AddSingleton<RetroBat.Api.Adventure.AdventureStockageService>(sp => new RetroBat.Api.Adventure.AdventureStockageService(

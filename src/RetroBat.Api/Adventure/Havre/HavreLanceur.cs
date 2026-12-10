@@ -125,16 +125,44 @@ public sealed class HavreLanceur : IHavreLanceur
             {
                 try
                 {
-                    await processus.WaitForExitAsync().ConfigureAwait(false);
+                    // Trois attentes concurrentes sur le meme Process (notifications, fiche -gameinfo, ici) : l'evenement Exited a pu se perdre (10/12,
+                    // la sortie du havre ne se terminait jamais). On relit donc HasExited chaque seconde, l'attente asynchrone n'est qu'un reveil.
+                    var attente = processus.WaitForExitAsync();
+                    while (!attente.IsCompleted && !processus.HasExited)
+                    {
+                        await Task.WhenAny(attente, Task.Delay(1000)).ConfigureAwait(false);
+                    }
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
                 {
                 }
                 finally
                 {
-                    aLaSortie();
+                    try
+                    {
+                        aLaSortie();
+                    }
+                    catch (Exception)
+                    {
+                        // rendre les reglages ne doit jamais empecher le havre de finir
+                    }
                 }
             });
+        }
+
+        public bool ProcessusTermine
+        {
+            get
+            {
+                try
+                {
+                    return _processus.HasExited;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    return true;
+                }
+            }
         }
 
         public Task Sortie { get; }

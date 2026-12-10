@@ -45,6 +45,9 @@ public interface IHavreSession
 {
     Task Sortie { get; }
 
+    /// <summary>Le processus du lanceur est-il termine (<c>HasExited</c>, relu a chaque tour) ? Par defaut non (sessions sans processus).</summary>
+    bool ProcessusTermine => false;
+
     void DemanderLaFermeture();
 }
 
@@ -67,12 +70,14 @@ public sealed class HavreService
     private readonly Func<DateTime> _maintenant;
     private readonly Func<TimeSpan, CancellationToken, Task> _attendre;
     private readonly string _racine;
+    private readonly Func<bool> _retroArchTourne;
     private readonly object _verrou = new();
     private Entree? _entree;
 
     public HavreService(IHavreSite site, IHavreLanceur lanceur, string racine, ILogger? journal = null, Func<DateTime>? maintenant = null,
-        Func<TimeSpan, CancellationToken, Task>? attendre = null)
+        Func<TimeSpan, CancellationToken, Task>? attendre = null, Func<bool>? retroArchTourne = null)
     {
+        _retroArchTourne = retroArchTourne ?? RetroArchTourneVraiment;
         _site = site;
         _lanceur = lanceur;
         _racine = racine;
@@ -81,8 +86,29 @@ public sealed class HavreService
         _attendre = attendre ?? ((duree, ct) => Task.Delay(duree, ct));
     }
 
+    private static bool RetroArchTourneVraiment()
+    {
+        var tous = RetroBat.Api.Infrastructure.RetroArchProcessus.Tous();
+        var oui = tous.Length > 0;
+        foreach (var p in tous)
+        {
+            p.Dispose();
+        }
+
+        return oui;
+    }
+
     private sealed class Entree
     {
+        /// <summary>L'instant de l'entree (horloge du service) : <c>status.json</c> doit etre plus recent.</summary>
+        public DateTime Debut { get; init; }
+
+        public DateTime? SansRetroArchDepuis { get; set; }
+
+        public string? PositionVue { get; set; }
+
+        public DateTime FigeeDepuis { get; set; }
+
         public required HeroDuJoueur Hero { get; init; }
 
         public required string Univers { get; init; }
@@ -184,7 +210,7 @@ public sealed class HavreService
                 return "disk";
             }
 
-            var entree = new Entree { Hero = hero, Univers = univers, JeuId = jeu.Game.Id, Chemins = chemins, EmpreinteDEntree = HavrePur.Hex(recu.Valeur.Octets), Verrou = pris, Poignee = poignee };
+            var entree = new Entree { Hero = hero, Univers = univers, JeuId = jeu.Game.Id, Chemins = chemins, EmpreinteDEntree = HavrePur.Hex(recu.Valeur.Octets), Verrou = pris, Poignee = poignee, Debut = _maintenant(), FigeeDepuis = _maintenant() };
             if (Groupe is { } contexte)
             {
                 entree.Groupe = new HavreGroupeSession(_site, chemins, univers, hero, poignee, contexte, _racine, _journal);
@@ -274,8 +300,10 @@ public sealed class HavreService
         try
         {
             Directory.CreateDirectory(chemins.Echange);
+            // Un hero.out reste d'une seance jamais deposee (API relancee, sortie en panne) : range AVANT d'etre efface, jamais perdu.
+            RangerLeRestant(chemins);
             foreach (var vieux in new[] { chemins.HeroOut, chemins.HeroMeta, chemins.Moi, chemins.Fantomes, chemins.Portail, chemins.Interaction, chemins.SortieEtat }
-                .Concat(new[] { "party.json", "party_cmd.json", "vote.json", "vote_cmd.json", "chat_in.json", "chat_out.json", "inspect.json" }.Select(n => Path.Combine(chemins.Echange, n))))
+                .Concat(new[] { "status.json", "party.json", "party_cmd.json", "vote.json", "vote_cmd.json", "chat_in.json", "chat_out.json", "inspect.json" }.Select(n => Path.Combine(chemins.Echange, n))))
             {
                 File.Delete(vieux);
             }
@@ -307,9 +335,16 @@ public sealed class HavreService
         var fin = entree.Session!.Sortie;
         try
         {
-            while (!fin.IsCompleted)
+            while (true)
             {
                 var maintenant = _maintenant();
+                var cause = ConstaterLaFin(entree, fin, maintenant);
+                if (cause != CauseDeFinDuHavre.Aucune)
+                {
+                    _journal?.LogInformation("HAVRE : fin constatee par {Cause} ({Heros})", NomDeLaCause(cause), entree.Hero.Nom);
+                    break;
+                }
+
                 var position = HavrePur.LirePosition(Lire(chemins.Moi));
                 auRepos = position is not null && precedente is not null && position.X == precedente.X && position.Y == precedente.Y && !position.Marche;
                 precedente = position ?? precedente;
@@ -437,7 +472,12 @@ public sealed class HavreService
 
         try
         {
-            await FinirAsync(entree).ConfigureAwait(false);
+            // La sortie est bornee : un site qui ne repond pas ne garde pas le havre « en cours » (le hero.out restant est range a l'entree suivante).
+            await FinirAsync(entree).WaitAsync(DelaiMaxDeLaSortie).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            _journal?.LogWarning("HAVRE : sortie du havre trop longue (> {Delai} s), le hero.out restant sera range a la prochaine entree", (int) DelaiMaxDeLaSortie.TotalSeconds);
         }
         catch (Exception ex)
         {
@@ -452,6 +492,61 @@ public sealed class HavreService
 
             Change?.Invoke();
         }
+    }
+
+    /// <summary>La duree maximale de la sortie (depot, deverrouillage) une fois la fin constatee.</summary>
+    internal TimeSpan DelaiMaxDeLaSortie { get; init; } = TimeSpan.FromSeconds(120);
+
+    private static string NomDeLaCause(CauseDeFinDuHavre c) => c switch
+    {
+        CauseDeFinDuHavre.Sortie => "la sortie du lanceur",
+        CauseDeFinDuHavre.ProcessusTermine => "HasExited du processus",
+        CauseDeFinDuHavre.StatutExited => "status.json (exited) et plus aucun RetroArch",
+        CauseDeFinDuHavre.PositionFigee => "position figee et plus aucun RetroArch depuis 60 s",
+        _ => "?",
+    };
+
+    /// <summary>Releve a chaque tour : la sortie du lanceur, HasExited, status.json du coeur, puis le filet (me.json fige, plus de RetroArch).</summary>
+    private CauseDeFinDuHavre ConstaterLaFin(Entree entree, Task fin, DateTime maintenant)
+    {
+        var c = entree.Chemins;
+        var sortie = fin.IsCompleted;
+        bool termine;
+        try
+        {
+            termine = entree.Session!.ProcessusTermine;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            termine = false;
+        }
+
+        if (sortie || termine)
+        {
+            return HavreFinPure.Constater(sortie, termine, false, null, null);
+        }
+
+        bool tourne;
+        try
+        {
+            tourne = _retroArchTourne();
+        }
+        catch (Exception)
+        {
+            tourne = true;
+        }
+
+        entree.SansRetroArchDepuis = tourne ? null : entree.SansRetroArchDepuis ?? maintenant;
+        var moi = Lire(c.Moi);
+        if (!string.Equals(moi, entree.PositionVue, StringComparison.Ordinal))
+        {
+            entree.PositionVue = moi;
+            entree.FigeeDepuis = maintenant;
+        }
+
+        var sans = entree.SansRetroArchDepuis is { } depuis ? maintenant - depuis : (TimeSpan?) null;
+        var statut = sans is not null && HavreFinPure.StatutExited(Lire(Path.Combine(c.Echange, "status.json")), Ms(entree.Debut));
+        return HavreFinPure.Constater(false, false, statut, sans, moi is null ? null : maintenant - entree.FigeeDepuis);
     }
 
     /// <summary>Une ecriture de la boucle : un fichier que le coeur est en train de lire (partage refuse) se reessaie au tour suivant, jamais la fin du havre.</summary>
@@ -568,6 +663,85 @@ public sealed class HavreService
             {
             }
         }
+    }
+
+    /// <summary>
+    /// Rattrapage (10/12) : un <c>hero.out</c> reste dans le dossier d'echange (seance non finie : API arretee, sortie trop longue) et different de
+    /// <c>hero.in</c> est RANGE dans <c>perdus</c> (copie, jamais efface sans copie). Le verrou et le jeton d'alors sont perdus : pas de depot automatique,
+    /// le fichier se rejoue a la main. Rend vrai si une copie a ete rangee.
+    /// </summary>
+    internal bool RangerLeRestant(HavreChemins c)
+    {
+        try
+        {
+            if (!File.Exists(c.HeroOut))
+            {
+                return false;
+            }
+
+            var octets = File.ReadAllBytes(c.HeroOut);
+            if (octets.Length == 0)
+            {
+                return false;
+            }
+
+            var empreinte = HavrePur.Hex(octets);
+            if (File.Exists(c.HeroIn) && string.Equals(HavrePur.Hex(File.ReadAllBytes(c.HeroIn)), empreinte, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var meta = HavrePur.LireHeroJson(Lire(c.HeroMeta));
+            var coherent = meta is null || string.Equals(meta.Sha256, empreinte, StringComparison.OrdinalIgnoreCase);
+            Ranger(c.Perdus, "restant", octets, null);
+            _journal?.LogWarning("HAVRE : hero.out d'une seance non deposee range dans {Dossier} (empreinte {Empreinte}, {Etat})", c.Perdus, empreinte[..12], coherent ? "coherent" : "hero.json different");
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _journal?.LogWarning(ex, "HAVRE : hero.out restant non range");
+            return false;
+        }
+    }
+
+    /// <summary>Au demarrage de l'API : le rattrapage de <see cref="RangerLeRestant"/> pour chaque havre du disque, hors havre en cours.</summary>
+    public int RattraperLesSeancesPerdues()
+    {
+        var dossier = Path.Combine(_racine, "state", "nelfeplay", "haven");
+        if (!Directory.Exists(dossier))
+        {
+            return 0;
+        }
+
+        var rangees = 0;
+        foreach (var univers in Directory.EnumerateDirectories(dossier))
+        {
+            lock (_verrou)
+            {
+                if (_entree is not null)
+                {
+                    return rangees;
+                }
+            }
+
+            var chemins = HavreChemins.Pour(_racine, Path.GetFileName(univers));
+            if (RangerLeRestant(chemins))
+            {
+                // Rangee : le fichier restant n'est plus a rattraper (un hero.out efface laisse hero.json orphelin : on l'enleve aussi).
+                try
+                {
+                    File.Delete(chemins.HeroOut);
+                    File.Delete(chemins.HeroMeta);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+
+                rangees++;
+            }
+        }
+
+        return rangees;
     }
 
     private void Ranger(string dossier, string heroId, byte[] octets, JsonObject? meta)

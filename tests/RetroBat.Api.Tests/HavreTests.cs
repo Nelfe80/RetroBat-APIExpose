@@ -327,6 +327,7 @@ public sealed class HavreTests : IDisposable
         public HavreLancement? Recu { get; private set; }
         public bool Refuse { get; set; }
         public bool Ferme { get; private set; }
+        public volatile bool ProcessusTermine;
 
         public Task<IHavreSession?> LancerAsync(HavreLancement lancement, CancellationToken ct)
         {
@@ -344,6 +345,8 @@ public sealed class HavreTests : IDisposable
         {
             public Task Sortie => parent.Sortie.Task;
 
+            public bool ProcessusTermine => parent.ProcessusTermine;
+
             public void DemanderLaFermeture()
             {
                 parent.Ferme = true;
@@ -355,12 +358,12 @@ public sealed class HavreTests : IDisposable
     private static MultiplayerInstalledGame Diablo()
         => new(new MultiplayerGame { Id = "devilutionx/diablo", System = "devilutionx", Name = "Diablo" }, "diablo.game", new MultiplayerCore { Core = "devilutionx_nelfeplay" }, "c");
 
-    private (HavreService Service, FauxSite Site, FauxLanceur Lanceur, HavreChemins Chemins) Monter(Func<DateTime>? horloge = null)
+    private (HavreService Service, FauxSite Site, FauxLanceur Lanceur, HavreChemins Chemins) Monter(Func<DateTime>? horloge = null, Func<bool>? retroArchTourne = null)
     {
         var site = new FauxSite();
         var lanceur = new FauxLanceur();
         // Les attentes sont courtes : la boucle tourne vite, le temps du test est celui de l'horloge injectee.
-        var service = new HavreService(site, lanceur, _racine, null, horloge, (duree, ct) => Task.Delay(5, ct));
+        var service = new HavreService(site, lanceur, _racine, null, horloge, (duree, ct) => Task.Delay(5, ct), retroArchTourne ?? (() => true));
         return (service, site, lanceur, HavreChemins.Pour(_racine, "diablo"));
     }
 
@@ -384,6 +387,83 @@ public sealed class HavreTests : IDisposable
         }
 
         Assert.True(condition(), "condition non atteinte");
+    }
+
+    // ── la fin de la session constatee sans la tache de sortie (borne du 10/12) ──────────────────────
+
+    [Fact]
+    public async Task Fin_constatee_par_HasExited_meme_si_la_tache_de_sortie_ne_rend_jamais_la_main()
+    {
+        var (service, site, lanceur, _) = Monter();
+        Assert.Null(await service.EntrerAsync(Diablo(), "diablo", site.Heros[0], null, CancellationToken.None));
+        Assert.True(service.EnCours);
+        lanceur.ProcessusTermine = true;
+        await Attendre(() => !service.EnCours);
+        Assert.False(lanceur.Sortie.Task.IsCompleted);
+        lock (site.Appels) Assert.Contains("unlock", site.Appels);
+    }
+
+    [Fact]
+    public async Task Fin_constatee_par_status_json_exited_recent_et_plus_aucun_RetroArch()
+    {
+        var depart = new DateTime(2026, 12, 10, 14, 0, 0, DateTimeKind.Utc);
+        long decalage = 0;
+        var horloge = () => depart.AddTicks(Interlocked.Read(ref decalage));
+        var tourne = true;
+        var (service, site, _, chemins) = Monter(horloge, () => Volatile.Read(ref tourne));
+        Assert.Null(await service.EntrerAsync(Diablo(), "diablo", site.Heros[0], null, CancellationToken.None));
+        var apres = new DateTimeOffset(depart.AddSeconds(30)).ToUnixTimeMilliseconds();
+        File.WriteAllText(Path.Combine(chemins.Echange, "status.json"), "{\"t\":" + apres + ",\"state\":\"exited\"}");
+        await Task.Delay(100);
+        Assert.True(service.EnCours); // RetroArch tourne encore : pas de fin
+        Volatile.Write(ref tourne, false);
+        await Task.Delay(100);
+        Assert.True(service.EnCours); // pas encore 5 s sans RetroArch
+        Interlocked.Add(ref decalage, TimeSpan.FromSeconds(10).Ticks);
+        await Attendre(() => !service.EnCours);
+    }
+
+    [Fact]
+    public void Status_json_exited_plus_ancien_que_l_entree_ne_compte_pas()
+    {
+        Assert.False(HavreFinPure.StatutExited("{\"t\":100,\"state\":\"exited\"}", 200));
+        Assert.True(HavreFinPure.StatutExited("{\"t\":300,\"state\":\"exited\"}", 200));
+        Assert.False(HavreFinPure.StatutExited("{\"t\":300,\"state\":\"running\"}", 200));
+        Assert.False(HavreFinPure.StatutExited("pas du json", 200));
+        Assert.Equal(CauseDeFinDuHavre.PositionFigee, HavreFinPure.Constater(false, false, false, TimeSpan.FromSeconds(61), TimeSpan.FromSeconds(61)));
+        Assert.Equal(CauseDeFinDuHavre.Aucune, HavreFinPure.Constater(false, false, false, TimeSpan.FromSeconds(61), TimeSpan.FromSeconds(10)));
+        Assert.Equal(CauseDeFinDuHavre.Aucune, HavreFinPure.Constater(false, false, false, null, TimeSpan.FromSeconds(100)));
+    }
+
+    [Fact]
+    public async Task Un_hero_out_restant_d_une_seance_non_deposee_est_range_avant_d_etre_efface_a_l_entree_suivante()
+    {
+        var (service, site, lanceur, chemins) = Monter();
+        Directory.CreateDirectory(chemins.Echange);
+        File.WriteAllBytes(chemins.HeroIn, [1, 2, 3]);
+        var progres = new byte[] { 9, 8, 7, 6 };
+        File.WriteAllBytes(chemins.HeroOut, progres);
+        Assert.Null(await service.EntrerAsync(Diablo(), "diablo", site.Heros[0], null, CancellationToken.None));
+        var perdus = Directory.GetFiles(chemins.Perdus, "*.hero");
+        Assert.Single(perdus);
+        Assert.Equal(progres, File.ReadAllBytes(perdus[0]));
+        Assert.False(File.Exists(chemins.HeroOut));
+        lanceur.Sortie.SetResult();
+        await Attendre(() => !service.EnCours);
+    }
+
+    [Fact]
+    public void Un_hero_out_identique_a_hero_in_n_est_pas_range_et_le_rattrapage_du_demarrage_range_le_reste()
+    {
+        var (service, _, _, chemins) = Monter();
+        Directory.CreateDirectory(chemins.Echange);
+        File.WriteAllBytes(chemins.HeroIn, [1, 2, 3]);
+        File.WriteAllBytes(chemins.HeroOut, [1, 2, 3]);
+        Assert.False(service.RangerLeRestant(chemins));
+        File.WriteAllBytes(chemins.HeroOut, [4, 5, 6]);
+        Assert.Equal(1, service.RattraperLesSeancesPerdues());
+        Assert.Single(Directory.GetFiles(chemins.Perdus, "*.hero"));
+        Assert.Equal(0, service.RattraperLesSeancesPerdues());
     }
 
     [Fact]
@@ -442,7 +522,7 @@ public sealed class HavreTests : IDisposable
         lanceur.Sortie.SetResult();
         await Attendre(() => !service.EnCours);
         Assert.Empty(site.Depots);
-        Assert.Contains("unlock", site.Appels);
+        lock (site.Appels) Assert.Contains("unlock", site.Appels);
         Assert.DoesNotContain("release", site.Appels);
     }
 
