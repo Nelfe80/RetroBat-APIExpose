@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "doc": "Vecteurs communs C# (HavreEtatPur) et PHP (haven/state/put). Chaque cas : stocke + depose -> attendu (fusion) et dropped.",
+  "cas": [
+    {"nom": "vide + tremain mort", "stocke": {}, "depose": {"tremain": "mort"}, "attendu": {"tremain": "mort"}, "dropped": []},
+    {"nom": "mort definitif", "stocke": {"tremain": "mort"}, "depose": {"tremain": "vivant"}, "attendu": {"tremain": "mort"}, "dropped": []},
+    {"nom": "dites en union triee", "stocke": {"tremain.dites": "5,1"}, "depose": {"tremain.dites": "4,1,7"}, "attendu": {"tremain.dites": "1,4,5,7"}, "dropped": []},
+    {"nom": "dites hors bornes", "stocke": {}, "depose": {"tremain.dites": "1,0,12,x,3"}, "attendu": {"tremain.dites": "1,3"}, "dropped": []},
+    {"nom": "profondeur maximum", "stocke": {"profondeur": "9"}, "depose": {"profondeur": "5"}, "attendu": {"profondeur": "9"}, "dropped": []},
+    {"nom": "profondeur hors bornes", "stocke": {"profondeur": "9"}, "depose": {"profondeur": "17"}, "attendu": {"profondeur": "9"}, "dropped": ["profondeur"]},
+    {"nom": "lazarus definitif", "stocke": {"lazarus": "tue"}, "depose": {"lazarus": "vivant"}, "attendu": {"lazarus": "tue"}, "dropped": []},
+    {"nom": "lightforge", "stocke": {}, "depose": {"lightforge": "donnee"}, "attendu": {"lightforge": "donnee"}, "dropped": []},
+    {"nom": "cathedrale apres tremain colle", "stocke": {"state.cathedral": "apres_tremain"}, "depose": {"state.cathedral": "intacte"}, "attendu": {"state.cathedral": "apres_tremain"}, "dropped": []},
+    {"nom": "state generique dernier ecrit", "stocke": {"state.adria_cellar": "bouleverse"}, "depose": {"state.adria_cellar": "intact"}, "attendu": {"state.adria_cellar": "intact"}, "dropped": []},
+    {"nom": "cle inconnue ignoree", "stocke": {}, "depose": {"autre": "x"}, "attendu": {}, "dropped": []},
+    {"nom": "nom invalide ecarte", "stocke": {}, "depose": {"State.X": "a", "state.ok": "b"}, "attendu": {"state.ok": "b"}, "dropped": ["State.X"]},
+    {"nom": "valeur invalide ecartee", "stocke": {}, "depose": {"state.x": "a b\n"}, "attendu": {}, "dropped": ["state.x"]},
+    {"nom": "idempotence", "stocke": {"tremain": "mort", "profondeur": "9"}, "depose": {"tremain": "mort", "profondeur": "9"}, "attendu": {"tremain": "mort", "profondeur": "9"}, "dropped": []},
+    {"nom": "valeur non gagnante d'un drapeau jamais stockee", "stocke": {}, "depose": {"tremain": "vivant", "lazarus": "vivant", "fleshdoom": "x", "lightforge": "non"}, "attendu": {}, "dropped": []},
+    {"nom": "tremain vivant sur etat mort reste mort", "stocke": {"tremain": "mort"}, "depose": {"tremain": "vivant"}, "attendu": {"tremain": "mort"}, "dropped": []},
+    {"nom": "entier accepte et rendu en texte", "stocke": {}, "depose": {"profondeur": 12}, "attendu": {"profondeur": "12"}, "dropped": []},
+    {"nom": "tableau null booleen ecartes", "stocke": {}, "depose": {"state.a": true, "state.b": [1], "state.c": null, "state.d": "ok"}, "attendu": {"state.d": "ok"}, "dropped": ["state.a", "state.b", "state.c"]},
+    {"nom": "profondeur avec zero initial ecartee", "stocke": {}, "depose": {"profondeur": "016"}, "attendu": {}, "dropped": ["profondeur"]},
+    {"nom": "profondeur trois chiffres ecartee", "stocke": {"profondeur": "9"}, "depose": {"profondeur": "100"}, "attendu": {"profondeur": "9"}, "dropped": ["profondeur"]},
+    {"nom": "dites sans replique valide ne cree pas de cle", "stocke": {}, "depose": {"tremain.dites": "0,x,10"}, "attendu": {}, "dropped": []}
+  ]
+}

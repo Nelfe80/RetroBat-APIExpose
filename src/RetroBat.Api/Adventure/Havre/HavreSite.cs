@@ -37,6 +37,13 @@ public interface IHavreSite
     Task<ReponseHavre<HeroNe>> NaitreAsync(string univers, string classe, int niveau, byte[] octets, string? seance, CancellationToken ct);
 
     Task<ReponseHavre<IReadOnlyList<HeroPresent>>> SonderAsync(string univers, string heroId, string jeton, MaPosition position, CancellationToken ct);
+
+    /// <summary>L'ETAT DU HAVRE DU JOUEUR (lot 10a, CONTRAT_ETAT_HAVRE.md §8) : <c>haven/state/get</c>. Par defaut (site d'avant, simulateurs) : injoignable.</summary>
+    Task<ReponseHavre<EtatDuHavre>> LireEtatAsync(string univers, CancellationToken ct) => Task.FromResult(ReponseHavre<EtatDuHavre>.Hors());
+
+    /// <summary><c>haven/state/put</c> : le site fusionne (monotone) et rend l'ensemble fusionne. Par defaut : injoignable.</summary>
+    Task<ReponseHavre<EtatDuHavre>> DeposerEtatAsync(string univers, IReadOnlyDictionary<string, string> cles, string? seance, CancellationToken ct)
+        => Task.FromResult(ReponseHavre<EtatDuHavre>.Hors());
 }
 
 /// <summary>Le client du site pour les heros : <c>/api/v1/agent/heroes/...</c> et <c>/api/v1/agent/haven/poll</c>, avec l'identifiant de la borne.</summary>
@@ -192,4 +199,13 @@ public sealed class HavreSiteClient : IHavreSite
         {
             universe = univers, hero_id = heroId, token = jeton, x = position.X, y = position.Y, dir = position.Dir, moving = position.Marche, gfx = position.Gfx,
         }, c => (c["others"] as JsonArray)?.Select(LirePresent).OfType<HeroPresent>().ToList() ?? [], ct);
+
+    public Task<ReponseHavre<EtatDuHavre>> LireEtatAsync(string univers, CancellationToken ct)
+        => AppelerAsync("haven/state/get", new { universe = univers }, LireEtat, ct);
+
+    public Task<ReponseHavre<EtatDuHavre>> DeposerEtatAsync(string univers, IReadOnlyDictionary<string, string> cles, string? seance, CancellationToken ct)
+        => AppelerAsync("haven/state/put", new { universe = univers, keys = cles, session_id = seance }, LireEtat, ct);
+
+    internal static EtatDuHavre? LireEtat(JsonObject c)
+        => c["keys"] is JsonObject ? new EtatDuHavre(Entier(c["rev"]), HavreEtatPur.LireCles(c["keys"])) : null;
 }
