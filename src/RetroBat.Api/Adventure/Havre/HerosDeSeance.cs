@@ -46,6 +46,7 @@ public sealed class HerosDeSeance
         public required List<HeroPret> Prets { get; init; }
         public required CancellationTokenSource Arret { get; init; }
         public HeroInstalle? Installe { get; set; }
+        public string? HeroEtat { get; set; }
         public readonly object Verrou = new();
     }
 
@@ -62,6 +63,11 @@ public sealed class HerosDeSeance
     public static bool MeritUneVersion(int niveauDeLAventure, int niveauDuSite) => niveauDeLAventure > niveauDuSite;
 
     /// <summary>Le heros installe par le coeur pour cette seance, s'il l'a deja dit (journal, tests).</summary>
+    /// <summary>LE HEROS DONT L'ETAT DE QUETES S'APPLIQUE a cette seance (10/12, par heros) : celui de la classe du havre, a defaut l'unique heros pose, puis celui que le coeur dit jouer. Null : inconnu (aucun etat n'est pose).</summary>
+    public string? HeroDEtatDe(string cle) => _preparations.TryGetValue(cle, out var p) ? p.HeroEtat : _herosDeFin.TryGetValue(cle, out var fin) ? fin : null;
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> _herosDeFin = new(StringComparer.Ordinal);
+
     internal HeroInstalle? InstalleDe(string cle) => _preparations.TryGetValue(cle, out var p) ? p.Installe : null;
 
     /// <summary>Les heros encore verrouilles par cette borne pour cette seance (tests).</summary>
@@ -133,6 +139,7 @@ public sealed class HerosDeSeance
 
         var classe = HavrePur.ClasseConnue(classeVoulue) is { } voulue && prets.Any(p => string.Equals(p.Hero.Classe, voulue, StringComparison.OrdinalIgnoreCase)) ? voulue : null;
         var preparation = new Preparation { DossierDuCoeur = coeur, Prets = prets, Arret = new CancellationTokenSource() };
+        preparation.HeroEtat = classe is not null ? prets.FirstOrDefault(p => string.Equals(p.Hero.Classe, classe, StringComparison.OrdinalIgnoreCase))?.Hero.Id : prets.Count == 1 ? prets[0].Hero.Id : null;
         _preparations[cle] = preparation;
         if (prets.Count > 0)
         {
@@ -194,6 +201,7 @@ public sealed class HerosDeSeance
                     List<HeroPret> rendus;
                     lock (p.Verrou)
                     {
+                        p.HeroEtat = p.Prets.FirstOrDefault(h => HerosDAventurePur.AGarder(installe, h.Sha256))?.Hero.Id ?? p.HeroEtat;
                         rendus = p.Prets.Where(h => !HerosDAventurePur.AGarder(installe, h.Sha256)).ToList();
                         p.Prets.RemoveAll(rendus.Contains);
                     }
@@ -287,6 +295,7 @@ public sealed class HerosDeSeance
             }
 
             joue = tenus.FirstOrDefault(h => HerosDAventurePur.AGarder(installe, h.Sha256));
+            _herosDeFin[cle] = joue?.Hero.Id ?? preparation.HeroEtat;
         }
 
         // Les heros qui n'ont pas joue se rendent d'abord (la regle d'avant relit la liste et ne doit pas les voir tenus).

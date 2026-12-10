@@ -1069,7 +1069,7 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
         catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException)
         {
             _journal?.LogDebug(ex, "ADVENTURE : heros personnels non poses");
-            return HerosDAventureLignes(depart) + (Etat?.LignesLocales(room.Players.FirstOrDefault(j => j.You)?.Handle, univers) ?? string.Empty);
+            return HerosDAventureLignes(depart) + (Etat?.LignesLocales(room.Players.FirstOrDefault(j => j.You)?.Handle, Heros?.HeroDEtatDe(room.Room), univers) ?? string.Empty);
         }
     }
 
@@ -1082,7 +1082,7 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
         }
 
         Havre.HavreEtatService.EffacerLaProgression(Havre.HerosDeSeance.DossierDuCoeur(_stockage.DossierDesSauvegardes(aventure), univers));
-        return await etat.LignesPourLancerAsync(room.Players.FirstOrDefault(j => j.You)?.Handle, univers, ct).ConfigureAwait(false);
+        return await etat.LignesPourLancerAsync(room.Players.FirstOrDefault(j => j.You)?.Handle, Heros?.HeroDEtatDe(room.Room), univers, ct).ConfigureAwait(false);
     }
 
     private static string HerosDAventureLignes(Havre.DepartDuHavre? depart) => Havre.HerosDAventurePur.Lignes(null, depart?.Niveau ?? 0);
@@ -1106,7 +1106,7 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
             if (Etat is { } etat)
             {
                 // Profondeur, Lazarus et Fleshdoom vus par le coeur pendant la seance : credites au joueur de cette borne (hote ou invite).
-                await etat.NoterLaProgressionAsync(room.Players.FirstOrDefault(j => j.You)?.Handle, univers, Havre.HerosDeSeance.DossierDuCoeur(dossierDesSauvegardes, univers), aventure, limite.Token).ConfigureAwait(false);
+                await etat.NoterLaProgressionAsync(room.Players.FirstOrDefault(j => j.You)?.Handle, heros.HeroDEtatDe(room.Room), univers, Havre.HerosDeSeance.DossierDuCoeur(dossierDesSauvegardes, univers), aventure, limite.Token).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException)

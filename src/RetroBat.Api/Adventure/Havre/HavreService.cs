@@ -175,7 +175,7 @@ public sealed class HavreService
             }
 
             // L'etat du joueur (site puis local) : les cles de quete reecrites dans player.ini que le coeur lit a chaque visite.
-            var lignesDEtat = Etat is null ? string.Empty : await Etat.LignesPourLancerAsync(poignee, univers, ct).ConfigureAwait(false);
+            var lignesDEtat = Etat is null ? string.Empty : await Etat.LignesPourLancerAsync(poignee, hero.Id, univers, ct).ConfigureAwait(false);
             if (!Preparer(chemins, univers, recu.Valeur.Octets, poignee, hero with { Nom = recu.Valeur.RenameTo ?? hero.Nom }, lignesDEtat))
             {
                 await _site.DeverrouillerAsync(hero.Id, pris.Jeton, CancellationToken.None).ConfigureAwait(false);
@@ -385,7 +385,7 @@ public sealed class HavreService
 
                 if (Etat is not null)
                 {
-                    entree.EtatTraite = await Etat.NoterLaSortieDuHavreAsync(entree.Poignee, entree.Univers, Lire(chemins.SortieEtat), entree.EtatTraite, entree.SeanceId, CancellationToken.None).ConfigureAwait(false);
+                    entree.EtatTraite = await Etat.NoterLaSortieDuHavreAsync(entree.Poignee, entree.Hero.Id, entree.Univers, Lire(chemins.SortieEtat), entree.EtatTraite, entree.SeanceId, CancellationToken.None).ConfigureAwait(false);
                 }
 
                 if (HavrePur.LirePortail(Lire(chemins.Portail)) is { } portail && portail.T != entree.PortailTraite)
@@ -464,7 +464,7 @@ public sealed class HavreService
             try
             {
                 using var limite = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-                entree.EtatTraite = await Etat.NoterLaSortieDuHavreAsync(entree.Poignee, entree.Univers, Lire(c.SortieEtat), entree.EtatTraite, entree.SeanceId, limite.Token, attendreLeSite: true).ConfigureAwait(false);
+                entree.EtatTraite = await Etat.NoterLaSortieDuHavreAsync(entree.Poignee, entree.Hero.Id, entree.Univers, Lire(c.SortieEtat), entree.EtatTraite, entree.SeanceId, limite.Token, attendreLeSite: true).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException)
             {

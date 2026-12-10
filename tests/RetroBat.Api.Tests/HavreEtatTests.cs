@@ -85,17 +85,27 @@ public sealed class HavreEtatTests : IDisposable
         Assert.Null(HavreEtatPur.LireLaSortieDuHavre("{\"keys\":{}}"));
     }
 
+    private const string H1 = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+    private const string H2 = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
+
     private sealed class SiteDEtat : IHavreSite
     {
-        public Dictionary<string, string> Cles { get; set; } = [];
+        // Un etat par heros (le site garde (compte, univers, heros)) ; `Cles` = celui du heros H1.
+        public Dictionary<string, Dictionary<string, string>> ParHeros { get; } = [];
+        public Dictionary<string, string> Cles
+        {
+            get => ParHeros.TryGetValue(H1, out var c) ? c : (ParHeros[H1] = []);
+            set => ParHeros[H1] = value;
+        }
+
         public bool Hors { get; set; }
         public int Depots { get; private set; }
         public int Rev { get; private set; }
 
-        public Task<ReponseHavre<EtatDuHavre>> LireEtatAsync(string univers, CancellationToken ct)
-            => Task.FromResult(Hors ? ReponseHavre<EtatDuHavre>.Hors() : new ReponseHavre<EtatDuHavre>(true, null, new EtatDuHavre(Rev, Cles)));
+        public Task<ReponseHavre<EtatDuHavre>> LireEtatAsync(string univers, string heroId, CancellationToken ct)
+            => Task.FromResult(Hors ? ReponseHavre<EtatDuHavre>.Hors() : new ReponseHavre<EtatDuHavre>(true, null, new EtatDuHavre(Rev, ParHeros.TryGetValue(heroId, out var c) ? c : [])));
 
-        public Task<ReponseHavre<EtatDuHavre>> DeposerEtatAsync(string univers, IReadOnlyDictionary<string, string> cles, string? seance, CancellationToken ct)
+        public Task<ReponseHavre<EtatDuHavre>> DeposerEtatAsync(string univers, string heroId, IReadOnlyDictionary<string, string> cles, string? seance, CancellationToken ct)
         {
             if (Hors)
             {
@@ -103,14 +113,15 @@ public sealed class HavreEtatTests : IDisposable
             }
 
             Depots++;
-            var fusion = HavreEtatPur.Fusionner(Cles, cles).Cles;
-            if (!HavreEtatPur.Egaux(fusion, Cles))
+            var avant = ParHeros.TryGetValue(heroId, out var c) ? c : [];
+            var fusion = HavreEtatPur.Fusionner(avant, cles).Cles;
+            if (!HavreEtatPur.Egaux(fusion, avant))
             {
                 Rev++;
             }
 
-            Cles = new Dictionary<string, string>(fusion);
-            return Task.FromResult(new ReponseHavre<EtatDuHavre>(true, null, new EtatDuHavre(Rev, Cles)));
+            ParHeros[heroId] = new Dictionary<string, string>(fusion);
+            return Task.FromResult(new ReponseHavre<EtatDuHavre>(true, null, new EtatDuHavre(Rev, ParHeros[heroId])));
         }
 
         public Task<ReponseHavre<IReadOnlyList<HeroDuJoueur>>> ListerAsync(string univers, CancellationToken ct) => throw new NotSupportedException();
@@ -129,20 +140,20 @@ public sealed class HavreEtatTests : IDisposable
         var site = new SiteDEtat();
         var service = new HavreEtatService(site, _racine);
         var sortie = "{\"t\":10,\"keys\":{\"tremain\":\"mort\",\"tremain.dites\":\"1,5,7\",\"state.cathedral\":\"apres_tremain\"}}";
-        var t = await service.NoterLaSortieDuHavreAsync("Hero1", "diablo", sortie, 0, "s1", CancellationToken.None, attendreLeSite: true);
+        var t = await service.NoterLaSortieDuHavreAsync("Hero1", H1, "diablo", sortie, 0, "s1", CancellationToken.None, attendreLeSite: true);
         Assert.Equal(10, t);
         Assert.Equal("mort", site.Cles["tremain"]);
-        var fichier = HavreEtatService.FichierDe(_racine, "diablo", "Hero1")!;
+        var fichier = HavreEtatService.FichierDe(_racine, "diablo", "Hero1", H1)!;
         Assert.True(File.Exists(fichier));
         Assert.Equal(3, File.ReadAllLines(Path.ChangeExtension(fichier, ".historique.jsonl")).Length);
         // Le meme t n'est pas retraite.
-        Assert.Equal(10, await service.NoterLaSortieDuHavreAsync("Hero1", "diablo", sortie, 10, "s1", CancellationToken.None, attendreLeSite: true));
+        Assert.Equal(10, await service.NoterLaSortieDuHavreAsync("Hero1", H1, "diablo", sortie, 10, "s1", CancellationToken.None, attendreLeSite: true));
         Assert.Equal(1, site.Depots);
-        var lignes = await service.LignesPourLancerAsync("hero1", "diablo", CancellationToken.None);
+        var lignes = await service.LignesPourLancerAsync("hero1", H1, "diablo", CancellationToken.None);
         Assert.Equal("state.cathedral=apres_tremain\ntremain=mort\ntremain.dites=1,5,7\n", lignes);
         // Un autre joueur et un autre univers n'en savent rien.
-        Assert.Empty(service.EtatLocal("autre", "diablo"));
-        Assert.Empty(service.EtatLocal("hero1", "hellfire"));
+        Assert.Empty(service.EtatLocal("autre", H1, "diablo"));
+        Assert.Empty(service.EtatLocal("hero1", H1, "hellfire"));
     }
 
     [Fact]
@@ -150,8 +161,8 @@ public sealed class HavreEtatTests : IDisposable
     {
         var site = new SiteDEtat { Cles = Cles(("lazarus", "tue"), ("profondeur", "9")) };
         var service = new HavreEtatService(site, _racine);
-        await service.NoterAsync("j", "diablo", Cles(("tremain", "mort")), "haven", null, CancellationToken.None, deposerAuSite: false);
-        var lignes = await service.LignesPourLancerAsync("j", "diablo", CancellationToken.None);
+        await service.NoterAsync("j", H1, "diablo", Cles(("tremain", "mort")), "haven", null, CancellationToken.None, deposerAuSite: false);
+        var lignes = await service.LignesPourLancerAsync("j", H1, "diablo", CancellationToken.None);
         Assert.Equal("lazarus=tue\nprofondeur=9\ntremain=mort\n", lignes);
         Assert.Equal("mort", site.Cles["tremain"]);
         Assert.Equal("tue", site.Cles["lazarus"]);
@@ -162,10 +173,10 @@ public sealed class HavreEtatTests : IDisposable
     {
         var site = new SiteDEtat { Hors = true };
         var service = new HavreEtatService(site, _racine);
-        Assert.True(await service.NoterAsync("j", "diablo", Cles(("tremain", "mort")), "haven", null, CancellationToken.None));
-        Assert.Equal("tremain=mort\n", await service.LignesPourLancerAsync("j", "diablo", CancellationToken.None));
+        Assert.True(await service.NoterAsync("j", H1, "diablo", Cles(("tremain", "mort")), "haven", null, CancellationToken.None));
+        Assert.Equal("tremain=mort\n", await service.LignesPourLancerAsync("j", H1, "diablo", CancellationToken.None));
         site.Hors = false;
-        await service.LignesPourLancerAsync("j", "diablo", CancellationToken.None);
+        await service.LignesPourLancerAsync("j", H1, "diablo", CancellationToken.None);
         Assert.Equal("mort", site.Cles["tremain"]);
     }
 
@@ -173,11 +184,11 @@ public sealed class HavreEtatTests : IDisposable
     public async Task Sans_poignee_il_n_y_a_pas_d_etat_et_un_fait_ne_se_defait_pas()
     {
         var service = new HavreEtatService(new SiteDEtat(), _racine);
-        Assert.False(await service.NoterAsync(null, "diablo", Cles(("tremain", "mort")), "haven", null, CancellationToken.None));
-        Assert.Equal(string.Empty, await service.LignesPourLancerAsync("  ", "diablo", CancellationToken.None));
-        await service.NoterAsync("j", "diablo", Cles(("tremain", "mort"), ("profondeur", "9")), "haven", null, CancellationToken.None);
-        Assert.False(await service.NoterAsync("j", "diablo", Cles(("tremain", "vivant"), ("profondeur", "3")), "haven", null, CancellationToken.None));
-        Assert.Equal("mort", service.EtatLocal("j", "diablo")["tremain"]);
+        Assert.False(await service.NoterAsync(null, H1, "diablo", Cles(("tremain", "mort")), "haven", null, CancellationToken.None));
+        Assert.Equal(string.Empty, await service.LignesPourLancerAsync("  ", H1, "diablo", CancellationToken.None));
+        await service.NoterAsync("j", H1, "diablo", Cles(("tremain", "mort"), ("profondeur", "9")), "haven", null, CancellationToken.None);
+        Assert.False(await service.NoterAsync("j", H1, "diablo", Cles(("tremain", "vivant"), ("profondeur", "3")), "haven", null, CancellationToken.None));
+        Assert.Equal("mort", service.EtatLocal("j", H1, "diablo")["tremain"]);
     }
 
     [Fact]
@@ -187,10 +198,34 @@ public sealed class HavreEtatTests : IDisposable
         var coeur = Path.Combine(_racine, "coeur");
         Directory.CreateDirectory(coeur);
         File.WriteAllText(Path.Combine(coeur, "progress.json"), "{\"t\":1,\"depth\":12,\"lazarus\":\"tue\"}");
-        Assert.True(await service.NoterLaProgressionAsync("j", "diablo", coeur, "s", CancellationToken.None));
-        Assert.Equal("12", service.EtatLocal("j", "diablo")["profondeur"]);
+        Assert.True(await service.NoterLaProgressionAsync("j", H1, "diablo", coeur, "s", CancellationToken.None));
+        Assert.Equal("12", service.EtatLocal("j", H1, "diablo")["profondeur"]);
         HavreEtatService.EffacerLaProgression(coeur);
         Assert.False(File.Exists(Path.Combine(coeur, "progress.json")));
-        Assert.False(await service.NoterLaProgressionAsync("j", "diablo", coeur, "s2", CancellationToken.None));
+        Assert.False(await service.NoterLaProgressionAsync("j", H1, "diablo", coeur, "s2", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Deux_heros_du_meme_joueur_ont_des_etats_independants_en_local_et_au_site()
+    {
+        var site = new SiteDEtat();
+        var service = new HavreEtatService(site, _racine);
+        await service.NoterAsync("j", H1, "diablo", Cles(("tremain", "mort"), ("profondeur", "9")), "haven", null, CancellationToken.None);
+        // Le second heros (une autre classe) n'a rien : Tremain est vivant pour lui.
+        Assert.Empty(service.EtatLocal("j", H2, "diablo"));
+        Assert.Equal(string.Empty, await service.LignesPourLancerAsync("j", H2, "diablo", CancellationToken.None));
+        await service.NoterAsync("j", H2, "diablo", Cles(("tremain.dites", "1"), ("lightforge", "donnee")), "haven", null, CancellationToken.None);
+        Assert.Equal("mort", service.EtatLocal("j", H1, "diablo")["tremain"]);
+        Assert.False(service.EtatLocal("j", H1, "diablo").ContainsKey("lightforge"));
+        Assert.False(service.EtatLocal("j", H2, "diablo").ContainsKey("tremain"));
+        Assert.Equal("lightforge=donnee\ntremain.dites=1\n", await service.LignesPourLancerAsync("j", H2, "diablo", CancellationToken.None));
+        // Le site garde deux etats ; deux fichiers locaux distincts.
+        Assert.Equal("mort", site.ParHeros[H1]["tremain"]);
+        Assert.False(site.ParHeros[H2].ContainsKey("tremain"));
+        Assert.NotEqual(HavreEtatService.FichierDe(_racine, "diablo", "j", H1), HavreEtatService.FichierDe(_racine, "diablo", "j", H2));
+        // Sans heros, pas d'etat.
+        Assert.Null(HavreEtatService.FichierDe(_racine, "diablo", "j", null));
+        Assert.False(await service.NoterAsync("j", null, "diablo", Cles(("tremain", "mort")), "haven", null, CancellationToken.None));
+        Assert.Equal(string.Empty, await service.LignesPourLancerAsync("j", " ", "diablo", CancellationToken.None));
     }
 }
