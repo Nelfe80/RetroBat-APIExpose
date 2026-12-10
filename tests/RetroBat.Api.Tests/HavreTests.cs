@@ -972,6 +972,7 @@ public sealed class HavreTests : IDisposable
         public List<(string Id, byte[] Octets, int Niveau)> Depots => _base.Depots;
         public List<HeroDuJoueur> Heros => _base.Heros;
         public HashSet<string> Deverrouilles { get; } = [];
+        public string? RefusDeLaPrise { get => _base.RefusDeLaPrise; set => _base.RefusDeLaPrise = value; }
 
         public Task<ReponseHavre<IReadOnlyList<HeroDuJoueur>>> ListerAsync(string univers, CancellationToken ct) => _base.ListerAsync(univers, ct);
         public Task<ReponseHavre<VerrouPris>> VerrouillerAsync(string heroId, CancellationToken ct) => _base.VerrouillerAsync(heroId, ct);
@@ -1080,6 +1081,96 @@ public sealed class HavreTests : IDisposable
         Assert.Empty(site.Depots);
         Assert.Contains("hw", site.Deverrouilles);
         Assert.Contains("hr", site.Deverrouilles);
+    }
+
+    private static string EcrireInstalle(string coeur, SiteAuxHeros site)
+    {
+        var chemin = Path.Combine(coeur, "heroes", "installed.json");
+        File.WriteAllText(chemin, $$"""{"source":"personal","class":"warrior","name":"Aldric","level":10,"sha256_in":"{{HavrePur.Hex(site.Octets["hw"])}}","exact":false,"start_level":1}""");
+        return chemin;
+    }
+
+    [Fact]
+    public async Task Une_expedition_solo_sans_hero_out_depose_la_sauvegarde_du_heros_ecrite_pendant_la_seance_une_seule_fois()
+    {
+        var site = DeuxHeros();
+        var sauvegardes = Path.Combine(_racine, "expedition");
+        var coeur = HerosDeSeance.DossierDuCoeur(sauvegardes, "diablo");
+        var seance = new HerosDeSeance(site, null, null, TimeSpan.FromMilliseconds(10));
+        await seance.PreparerAsync("salle", "diablo", sauvegardes, "warrior", 1, CancellationToken.None);
+        Assert.True(File.Exists(Path.Combine(coeur, ExpeditionDepotPur.NomDeLaMarque)));
+        EcrireInstalle(coeur, site);
+        await AttendreQue(() => seance.InstalleDe("salle") is not null);
+        var apres = Encoding.ASCII.GetBytes("WARRIOR-SV-NIVEAU-12");
+        File.WriteAllBytes(Path.Combine(sauvegardes, "devilutionx-nelfeplay", "diablo", "multi_0.sv"), apres);
+        Assert.Equal("personal", await seance.FinDeSeanceAsync("salle", "diablo", sauvegardes, "alice", "av1", CancellationToken.None));
+        var depot = Assert.Single(site.Depots);
+        Assert.Equal(("hw", 10), (depot.Id, depot.Niveau));   // jamais moins que le niveau du depart
+        Assert.Equal(apres, depot.Octets);
+        Assert.False(File.Exists(Path.Combine(coeur, ExpeditionDepotPur.NomDeLaMarque)));
+        // Un second rattrapage ne depose rien (marque retiree).
+        Assert.Equal(0, await seance.RattraperAsync(Path.Combine(sauvegardes, ".."), _ => Path.Combine(_racine, "perdus"), CancellationToken.None));
+        Assert.Single(site.Depots);
+    }
+
+    [Fact]
+    public async Task Le_rattrapage_depose_la_seance_dont_l_api_s_est_arretee_et_range_dans_perdus_quand_le_verrou_ne_se_reprend_pas()
+    {
+        var site = DeuxHeros();
+        var racine = Path.Combine(_racine, "saves");
+        var sauvegardes = Path.Combine(racine, "av1");
+        var coeur = HerosDeSeance.DossierDuCoeur(sauvegardes, "diablo");
+        var seance = new HerosDeSeance(site, null, null, TimeSpan.FromMilliseconds(10));
+        await seance.PreparerAsync("salle", "diablo", sauvegardes, "warrior", 1, CancellationToken.None);
+        EcrireInstalle(coeur, site);
+        var apres = Encoding.ASCII.GetBytes("WARRIOR-APRES-ARRET");
+        File.WriteAllBytes(Path.Combine(sauvegardes, "devilutionx-nelfeplay", "diablo", "multi_0.sv"), apres);
+        // L'API redemarre : une autre instance, aucune preparation en memoire.
+        var apresArret = new HerosDeSeance(site, null, null, TimeSpan.FromMilliseconds(10));
+        Assert.Equal(1, await apresArret.RattraperAsync(racine, _ => Path.Combine(_racine, "perdus"), CancellationToken.None));
+        Assert.Equal(apres, Assert.Single(site.Depots).Octets);
+        Assert.False(File.Exists(Path.Combine(coeur, ExpeditionDepotPur.NomDeLaMarque)));
+        Assert.Equal(0, await apresArret.RattraperAsync(racine, _ => Path.Combine(_racine, "perdus"), CancellationToken.None));
+        Assert.Single(site.Depots);
+
+        // Verrou tenu ailleurs : l'archive est rangee, jamais deposee ni effacee.
+        var site2 = DeuxHeros();
+        var sauvegardes2 = Path.Combine(racine, "av2");
+        var coeur2 = HerosDeSeance.DossierDuCoeur(sauvegardes2, "diablo");
+        var prepare = new HerosDeSeance(site2, null, null, TimeSpan.FromMilliseconds(10));
+        await prepare.PreparerAsync("salle2", "diablo", sauvegardes2, "warrior", 1, CancellationToken.None);
+        EcrireInstalle(coeur2, site2);
+        File.WriteAllBytes(Path.Combine(sauvegardes2, "devilutionx-nelfeplay", "diablo", "multi_0.sv"), apres);
+        site2.Heros.Clear();
+        site2.Heros.Add(new HeroDuJoueur("hw", "warrior", "Aldric", 10, 2, true));
+        site2.RefusDeLaPrise = "locked";
+        var autre = new HerosDeSeance(site2, null, null, TimeSpan.FromMilliseconds(10));
+        Assert.Equal(1, await autre.RattraperAsync(racine, _ => Path.Combine(_racine, "perdus"), CancellationToken.None));
+        Assert.Empty(site2.Depots);
+        Assert.NotEmpty(Directory.GetFiles(Path.Combine(_racine, "perdus"), "*.hero"));
+    }
+
+    [Fact]
+    public void Le_choix_de_la_sauvegarde_du_heros_et_son_niveau_sont_purs()
+    {
+        var t0 = new DateTime(2026, 12, 10, 17, 15, 0, DateTimeKind.Utc);
+        Assert.True(ExpeditionDepotPur.EstUneSauvegardeDeHeros("multi_0.sv"));
+        Assert.True(ExpeditionDepotPur.EstUneSauvegardeDeHeros("multi_12.sv"));
+        Assert.False(ExpeditionDepotPur.EstUneSauvegardeDeHeros("multi_.sv"));
+        Assert.False(ExpeditionDepotPur.EstUneSauvegardeDeHeros("single_0.sv"));
+        Assert.Equal("b", ExpeditionDepotPur.ChoisirLaSauvegarde([("a", t0.AddMinutes(1)), ("b", t0.AddMinutes(20)), ("vieux", t0.AddHours(-3))], t0));
+        Assert.Null(ExpeditionDepotPur.ChoisirLaSauvegarde([("vieux", t0.AddHours(-3))], t0));
+        Assert.Equal(10, ExpeditionDepotPur.NiveauDuDepot(10, null));
+        Assert.Equal(12, ExpeditionDepotPur.NiveauDuDepot(10, 12));
+        Assert.Equal(10, ExpeditionDepotPur.NiveauDuDepot(10, 3));
+        Assert.True(ExpeditionDepotPur.LaSauvegardeEmporte(null, t0));
+        Assert.False(ExpeditionDepotPur.LaSauvegardeEmporte(t0, t0.AddSeconds(3)));
+        Assert.True(ExpeditionDepotPur.LaSauvegardeEmporte(t0, t0.AddSeconds(30)));
+        var marque = new MarqueDeDepart("s", "diablo", t0, [new HerosMarque("h1", "warrior", "Aldric", "ab", 7)]);
+        var relue = ExpeditionDepotPur.LireLaMarque(ExpeditionDepotPur.EcrireLaMarque(marque));
+        Assert.Equal("s", relue!.Seance);
+        Assert.Equal(("h1", 7), (relue.Heros[0].HeroId, relue.Heros[0].Niveau));
+        Assert.Null(ExpeditionDepotPur.LireLaMarque("{pas json"));
     }
 
     [Fact]

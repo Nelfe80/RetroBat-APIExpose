@@ -45,6 +45,9 @@ public sealed class HerosDeSeance
         public required string DossierDuCoeur { get; init; }
         public required List<HeroPret> Prets { get; init; }
         public required CancellationTokenSource Arret { get; init; }
+        public required string Seance { get; init; }
+        public required string Univers { get; init; }
+        public required DateTime DebutUtc { get; init; }
         public HeroInstalle? Installe { get; set; }
         public string? HeroEtat { get; set; }
         public readonly object Verrou = new();
@@ -138,11 +141,12 @@ public sealed class HerosDeSeance
         }
 
         var classe = HavrePur.ClasseConnue(classeVoulue) is { } voulue && prets.Any(p => string.Equals(p.Hero.Classe, voulue, StringComparison.OrdinalIgnoreCase)) ? voulue : null;
-        var preparation = new Preparation { DossierDuCoeur = coeur, Prets = prets, Arret = new CancellationTokenSource() };
+        var preparation = new Preparation { DossierDuCoeur = coeur, Prets = prets, Arret = new CancellationTokenSource(), Seance = cle, Univers = univers, DebutUtc = _maintenant() };
         preparation.HeroEtat = classe is not null ? prets.FirstOrDefault(p => string.Equals(p.Hero.Classe, classe, StringComparison.OrdinalIgnoreCase))?.Hero.Id : prets.Count == 1 ? prets[0].Hero.Id : null;
         _preparations[cle] = preparation;
         if (prets.Count > 0)
         {
+            PoserLaMarque(preparation);
             _ = Task.Run(() => SuivreAsync(preparation, preparation.Arret.Token));
         }
 
@@ -283,9 +287,13 @@ public sealed class HerosDeSeance
     {
         HeroPret? joue = null;
         HeroInstalle? installe = null;
+        var debut = DateTime.MinValue;
+        string? marque = null;
         var tenus = new List<HeroPret>();
         if (_preparations.TryRemove(cle, out var preparation))
         {
+            debut = preparation.DebutUtc;
+            marque = Path.Combine(preparation.DossierDuCoeur, ExpeditionDepotPur.NomDeLaMarque);
             preparation.Arret.Cancel();
             installe = preparation.Installe ?? LireInstalle(preparation.DossierDuCoeur);
             lock (preparation.Verrou)
@@ -304,45 +312,240 @@ public sealed class HerosDeSeance
             await _site.DeverrouillerAsync(h.Hero.Id, h.Jeton, CancellationToken.None).ConfigureAwait(false);
         }
 
+        string suite;
         if (joue is not null)
         {
-            return await DeposerLePersonnelAsync(joue, installe!, DossierDuCoeur(dossierDeSauvegardes, univers), seance, ct).ConfigureAwait(false);
+            suite = await DeposerLePersonnelAsync(joue, installe!, dossierDeSauvegardes, univers, debut, seance, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            suite = await DeposerLeHerosDuGroupeAsync(univers, dossierDeSauvegardes, poignee, seance, ct).ConfigureAwait(false);
         }
 
-        return await DeposerLeHerosDuGroupeAsync(univers, dossierDeSauvegardes, poignee, seance, ct).ConfigureAwait(false);
+        // La marque reste tant que le depot n'a pas pu se faire (site injoignable) : le rattrapage le reprend.
+        if (marque is not null && suite != "offline")
+        {
+            Retirer(marque);
+        }
+
+        return suite;
+    }
+
+    private void PoserLaMarque(Preparation p)
+    {
+        try
+        {
+            var marque = new MarqueDeDepart(p.Seance, p.Univers, p.DebutUtc, p.Prets.Select(h => new HerosMarque(h.Hero.Id, h.Hero.Classe, h.Hero.Nom, h.Sha256, h.Hero.Niveau)).ToList());
+            HavrePur.EcrireAtomique(Path.Combine(p.DossierDuCoeur, ExpeditionDepotPur.NomDeLaMarque), ExpeditionDepotPur.EcrireLaMarque(marque));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _journal?.LogWarning(ex, "HEROS : marque de depart non ecrite, le rattrapage d'un arret de l'API ne sera pas possible");
+        }
+    }
+
+    private static void Retirer(string chemin)
+    {
+        try
+        {
+            File.Delete(chemin);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Le heros joue tel que la fin de seance le retrouve : le <c>hero.out</c> du dernier enregistrement de groupe (<c>hero.json</c> concordant, meme classe), ou la
+    /// sauvegarde <c>multi_N.sv</c> du heros local ecrite depuis le depart de la seance si elle est plus recente (une expedition solo n'enregistre aucun groupe :
+    /// le coeur n'ecrit alors que cette sauvegarde, a la sortie). Null : rien de lisible.
+    /// </summary>
+    internal static HerosRetrouve? RetrouverLeHeros(string dossierDeSauvegardes, string univers, string classe, int niveauDeDepart, DateTime debutUtc)
+    {
+        byte[]? octetsOut = null;
+        HeroJson? meta = null;
+        DateTime? ecritOut = null;
+        string? sauvegarde = null;
+        try
+        {
+            var coeur = DossierDuCoeur(dossierDeSauvegardes, univers);
+            var cheminMeta = Path.Combine(coeur, "hero.json");
+            var cheminOut = Path.Combine(coeur, "hero.out");
+            if (File.Exists(cheminMeta) && File.Exists(cheminOut))
+            {
+                meta = HavrePur.LireHeroJson(File.ReadAllText(cheminMeta));
+                octetsOut = File.ReadAllBytes(cheminOut);
+                ecritOut = File.GetLastWriteTimeUtc(cheminOut);
+            }
+
+            var dossierDuJeu = Path.Combine(dossierDeSauvegardes, "devilutionx-nelfeplay", univers);
+            if (Directory.Exists(dossierDuJeu))
+            {
+                sauvegarde = ExpeditionDepotPur.ChoisirLaSauvegarde(Directory.EnumerateFiles(dossierDuJeu).Where(f => ExpeditionDepotPur.EstUneSauvegardeDeHeros(Path.GetFileName(f)))
+                    .Select(f => (f, File.GetLastWriteTimeUtc(f))), debutUtc);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+
+        var outValide = octetsOut is not null && meta is not null && string.Equals(meta.Sha256, HavrePur.Hex(octetsOut), StringComparison.OrdinalIgnoreCase)
+            && string.Equals(meta.Classe, classe, StringComparison.OrdinalIgnoreCase);
+        if (sauvegarde is not null && ExpeditionDepotPur.LaSauvegardeEmporte(outValide ? ecritOut : null, File.GetLastWriteTimeUtc(sauvegarde)))
+        {
+            try
+            {
+                var octets = File.ReadAllBytes(sauvegarde);
+                if (octets.Length > 0)
+                {
+                    return new HerosRetrouve(octets, ExpeditionDepotPur.NiveauDuDepot(niveauDeDepart, outValide ? meta!.Niveau : null), "sauvegarde " + Path.GetFileName(sauvegarde));
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        return outValide ? new HerosRetrouve(octetsOut!, ExpeditionDepotPur.NiveauDuDepot(niveauDeDepart, meta!.Niveau), "hero.out") : null;
+    }
+
+    /// <summary>
+    /// RATTRAPAGE (10/12) : une seance avec heros dont la marque de depart est restee (API arretee pendant la seance, site injoignable a la fin, ancienne version
+    /// qui ne savait pas lire la sauvegarde) : le heros joue est retrouve, le verrou repris et la version deposee ; si le verrou ne se reprend pas, l'archive est
+    /// rangee dans <paramref name="perdus"/> (jamais effacee). <paramref name="racineDesSauvegardes"/> = <c>...\adventure\saves</c>. Rend le nombre de marques traitees.
+    /// </summary>
+    public async Task<int> RattraperAsync(string racineDesSauvegardes, Func<string, string> perdus, CancellationToken ct)
+    {
+        if (!Directory.Exists(racineDesSauvegardes))
+        {
+            return 0;
+        }
+
+        var traitees = 0;
+        foreach (var marquePath in Directory.EnumerateFiles(racineDesSauvegardes, ExpeditionDepotPur.NomDeLaMarque, SearchOption.AllDirectories).ToList())
+        {
+            string? texte;
+            try
+            {
+                texte = File.ReadAllText(marquePath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            if (ExpeditionDepotPur.LireLaMarque(texte) is not { } marque || _preparations.ContainsKey(marque.Seance))
+            {
+                continue;
+            }
+
+            // marquePath = <sauvegardes>\devilutionx-nelfeplay\<univers>\adventure\depot_attendu.json
+            var dossierDeSauvegardes = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(marquePath)!, "..", "..", ".."));
+            var coeur = Path.GetDirectoryName(marquePath)!;
+            var installe = LireInstalle(coeur);
+            var joue = marque.Heros.FirstOrDefault(h => HerosDAventurePur.AGarder(installe, h.Sha256In));
+            if (installe is null || joue is null)
+            {
+                _journal?.LogInformation("HEROS : marque de depart de {Seance} sans heros joue lisible, retiree", marque.Seance);
+                Retirer(marquePath);
+                continue;
+            }
+
+            var retrouve = RetrouverLeHeros(dossierDeSauvegardes, marque.Univers, joue.Classe, joue.Niveau, marque.DebutUtc);
+            if (retrouve is null || string.Equals(HavrePur.Hex(retrouve.Octets), joue.Sha256In, StringComparison.OrdinalIgnoreCase))
+            {
+                _journal?.LogInformation("HEROS : rattrapage de {Seance} : {Heros} sans sauvegarde nouvelle, rien a deposer", marque.Seance, joue.Nom);
+                Retirer(marquePath);
+                continue;
+            }
+
+            if (joue.HeroId.Length == 0)
+            {
+                // Marque posee a la main (seance d'avant la marque) : le heros est retrouve par son nom et sa classe.
+                var liste = await _site.ListerAsync(marque.Univers, ct).ConfigureAwait(false);
+                if (!liste.Ok || liste.Valeur is null)
+                {
+                    return traitees;
+                }
+
+                var trouve = liste.Valeur.FirstOrDefault(h => string.Equals(h.Nom, joue.Nom, StringComparison.Ordinal) && string.Equals(h.Classe, joue.Classe, StringComparison.OrdinalIgnoreCase));
+                if (trouve is null)
+                {
+                    _journal?.LogWarning("HEROS : rattrapage de {Seance} : heros {Heros} introuvable sur le site", marque.Seance, joue.Nom);
+                    RangerDansPerdus(perdus(marque.Univers), "inconnu", retrouve.Octets);
+                    Retirer(marquePath);
+                    traitees++;
+                    continue;
+                }
+
+                joue = joue with { HeroId = trouve.Id };
+            }
+
+            var verrou = await _site.VerrouillerAsync(joue.HeroId, ct).ConfigureAwait(false);
+            if (!verrou.Ok || verrou.Valeur is null)
+            {
+                if (verrou.Raison == "offline")
+                {
+                    return traitees;
+                }
+
+                RangerDansPerdus(perdus(marque.Univers), joue.HeroId, retrouve.Octets);
+                _journal?.LogWarning("HEROS : rattrapage de {Seance} : verrou de {Heros} non repris ({Raison}), archive rangee dans perdus", marque.Seance, joue.Nom, verrou.Raison);
+                Retirer(marquePath);
+                traitees++;
+                continue;
+            }
+
+            var depot = await _site.DeposerAsync(joue.HeroId, verrou.Valeur.Jeton, verrou.Valeur.Generation, retrouve.Octets, retrouve.Niveau, marque.Seance, ct).ConfigureAwait(false);
+            if (!depot.Ok)
+            {
+                await _site.DeverrouillerAsync(joue.HeroId, verrou.Valeur.Jeton, CancellationToken.None).ConfigureAwait(false);
+                if (depot.Raison == "offline")
+                {
+                    return traitees;
+                }
+
+                RangerDansPerdus(perdus(marque.Univers), joue.HeroId, retrouve.Octets);
+            }
+
+            _journal?.LogInformation("HEROS : rattrapage de {Seance} : version {Seq} de {Heros} ({Source}, niveau {Niveau}) ({Statut})", marque.Seance, depot.Valeur, joue.Nom, retrouve.Source, retrouve.Niveau, depot.Ok ? "ok" : depot.Raison + ", rangee dans perdus");
+            Retirer(marquePath);
+            traitees++;
+        }
+
+        return traitees;
+    }
+
+    private void RangerDansPerdus(string dossier, string heroId, byte[] octets)
+    {
+        try
+        {
+            Directory.CreateDirectory(dossier);
+            HavrePur.EcrireAtomique(Path.Combine(dossier, heroId + "-" + _maintenant().ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".hero"), octets);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _journal?.LogWarning(ex, "HEROS : archive non rangee dans perdus");
+        }
     }
 
     /// <summary>
     /// Le heros personnel a joue : sa version suivante est le <c>hero.out</c> de la derniere sauvegarde de groupe de la seance (<c>hero.json</c> concordant, meme
     /// classe). Sans sauvegarde dans la seance : aucune version, le verrou est rendu.
     /// </summary>
-    private async Task<string> DeposerLePersonnelAsync(HeroPret joue, HeroInstalle installe, string dossierDuCoeur, string? seance, CancellationToken ct)
+    private async Task<string> DeposerLePersonnelAsync(HeroPret joue, HeroInstalle installe, string dossierDeSauvegardes, string univers, DateTime debutUtc, string? seance, CancellationToken ct)
     {
-        byte[]? octets = null;
-        HeroJson? meta = null;
-        try
-        {
-            var cheminMeta = Path.Combine(dossierDuCoeur, "hero.json");
-            var cheminOut = Path.Combine(dossierDuCoeur, "hero.out");
-            if (File.Exists(cheminMeta) && File.Exists(cheminOut))
-            {
-                meta = HavrePur.LireHeroJson(File.ReadAllText(cheminMeta));
-                octets = File.ReadAllBytes(cheminOut);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            octets = null;
-        }
-
-        if (octets is null || meta is null || !string.Equals(meta.Sha256, HavrePur.Hex(octets), StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(meta.Classe, joue.Hero.Classe, StringComparison.OrdinalIgnoreCase))
+        var retrouve = RetrouverLeHeros(dossierDeSauvegardes, univers, joue.Hero.Classe, Math.Max(joue.Hero.Niveau, installe.Niveau), debutUtc);
+        if (retrouve is null)
         {
             await _site.DeverrouillerAsync(joue.Hero.Id, joue.Jeton, CancellationToken.None).ConfigureAwait(false);
-            _journal?.LogInformation("HEROS : {Heros} a joue l'aventure sans sauvegarde de groupe lisible, aucune version (verrou rendu)", joue.Hero.Nom);
+            _journal?.LogInformation("HEROS : {Heros} a joue l'aventure sans sauvegarde lisible (ni hero.out de groupe, ni multi_N.sv de la seance), aucune version (verrou rendu)", joue.Hero.Nom);
             return "no_save";
         }
 
+        var octets = retrouve.Octets;
+        var meta = new HeroJson(joue.Hero.Nom, joue.Hero.Classe, retrouve.Niveau, HavrePur.Hex(octets), null);
         if (string.Equals(HavrePur.Hex(octets), joue.Sha256, StringComparison.OrdinalIgnoreCase))
         {
             await _site.DeverrouillerAsync(joue.Hero.Id, joue.Jeton, CancellationToken.None).ConfigureAwait(false);
@@ -356,7 +559,7 @@ public sealed class HerosDeSeance
         }
 
         _journal?.LogInformation("HEROS : version {Seq} du heros personnel {Heros} apres l'aventure ({Source}, niveau {Niveau}) ({Statut})", depot.Valeur, joue.Hero.Nom,
-            installe.Source, meta.Niveau, depot.Ok ? "ok" : depot.Raison);
+            installe.Source + ", " + retrouve.Source, meta.Niveau, depot.Ok ? "ok" : depot.Raison);
         return depot.Ok ? "personal" : depot.Raison ?? "other";
     }
 

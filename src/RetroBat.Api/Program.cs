@@ -545,7 +545,17 @@ builder.Services.AddSingleton<RetroBat.Api.Adventure.Havre.HavreService>(sp =>
         Etat = sp.GetRequiredService<RetroBat.Api.Adventure.Havre.HavreEtatService>(),
     };
     // Rattrapage au demarrage (10/12) : un hero.out d'une seance non deposee est range dans « perdus » avant toute nouvelle entree.
-    _ = Task.Run(() => { try { havre.RattraperLesSeancesPerdues(); } catch (Exception) { /* rattrape a l'entree suivante */ } });
+    // Rattrapage des expeditions (10/12) : le heros joue d'une seance dont le depot n'a pas eu lieu est depose (ou range dans perdus), avant chaque entree aussi.
+    havre.RattrapageDesExpeditions = async ct =>
+    {
+        var seances = sp.GetRequiredService<RetroBat.Api.Adventure.AdventureSeanceService>();
+        if (seances.Heros is { } heros)
+        {
+            await heros.RattraperAsync(Path.Combine(sp.GetRequiredService<RetroBat.Api.Adventure.AdventureStockage>().Racine, "saves"),
+                univers => RetroBat.Api.Adventure.Havre.HavreChemins.Pour(RetroBat.Domain.Paths.RetroBatPaths.PluginRoot, univers).Perdus, ct).ConfigureAwait(false);
+        }
+    };
+    _ = Task.Run(async () => { try { havre.RattraperLesSeancesPerdues(); await havre.RattraperLesExpeditionsAsync(CancellationToken.None); } catch (Exception) { /* rattrape a l'entree suivante */ } });
     return havre;
 });
 // Le STOCKAGE LOCAL ET PARTAGE (v2.1, lot C) : inventaire des copies, relais, barriere de preparation, rotation, demandes d'envoi a l'absent.

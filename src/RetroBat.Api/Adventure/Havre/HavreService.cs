@@ -185,6 +185,7 @@ public sealed class HavreService
         try
         {
             await RetenterLesDepotsAsync(ct).ConfigureAwait(false);
+            await RattraperLesExpeditionsAsync(ct).ConfigureAwait(false);
             var verrou = await _site.VerrouillerAsync(hero.Id, ct).ConfigureAwait(false);
             if (!verrou.Ok || verrou.Valeur is null)
             {
@@ -742,6 +743,26 @@ public sealed class HavreService
         }
 
         return rangees;
+    }
+
+    /// <summary>Le rattrapage des expeditions dont le heros n'a pas ete depose (<see cref="HerosDeSeance.RattraperAsync"/>), branche par Program ; avant chaque entree et au demarrage.</summary>
+    public Func<CancellationToken, Task>? RattrapageDesExpeditions { get; set; }
+
+    internal async Task RattraperLesExpeditionsAsync(CancellationToken ct)
+    {
+        if (RattrapageDesExpeditions is not { } rattrapage)
+        {
+            return;
+        }
+
+        try
+        {
+            await rattrapage(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or IOException)
+        {
+            _journal?.LogWarning(ex, "HAVRE : rattrapage des expeditions interrompu");
+        }
     }
 
     private void Ranger(string dossier, string heroId, byte[] octets, JsonObject? meta)
