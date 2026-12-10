@@ -36,7 +36,7 @@ public enum DepotDuHeros
 }
 
 /// <summary>Les metadonnees du dernier <c>hero.out</c> (<c>hero.json</c> du coeur) : nom, classe, niveau et empreinte du fichier.</summary>
-public sealed record HeroJson(string Nom, string Classe, int Niveau, string? Sha256, string? Raison);
+public sealed record HeroJson(string Nom, string Classe, int Niveau, string? Sha256, string? Raison, int? Experience = null, int? Or = null);
 
 /// <summary>Un portail franchi par le chef du groupe (<c>portal.json</c>).</summary>
 public sealed record PortailFranchi(long T, string Portail, int Niveau);
@@ -205,7 +205,7 @@ public static class HavrePur
             }
 
             string? Texte(string cle) => o[cle] is JsonValue v && v.TryGetValue<string>(out var t) ? t : null;
-            return new HeroJson(Texte("name") ?? string.Empty, classe, niveau, Texte("sha256"), Texte("reason"));
+            return new HeroJson(Texte("name") ?? string.Empty, classe, niveau, Texte("sha256"), Texte("reason"), Entier(o["experience"]), Entier(o["gold"]));
         }
         catch (JsonException)
         {

@@ -756,6 +756,7 @@ public sealed partial class MultiplayerPanelService
         // Le havre se ferme avant l'aventure (le heros est depose et libere) : le groupe part de la ville de l'aventure.
         if (Havre is { EnCours: true } havreOuvert)
         {
+            TenirLeRideau("depart du groupe");
             // L'aventure part avec le heros du havre, a l'etage du portail franchi (0 : A maintenu, la ville).
             int etage;
             lock (_verrou)
@@ -785,6 +786,7 @@ public sealed partial class MultiplayerPanelService
             }
 
             _journal.LogInformation("ADVENTURE : A maintenu, depart impossible (etat {Etat}, ouvreur {Ouvreur}, presents {Presents})", room.State, room.Owner, presents);
+            AbandonnerLeRideau();
             Rafraichir();
             return;
         }
@@ -820,6 +822,11 @@ public sealed partial class MultiplayerPanelService
             _niveauDeDepart = 0;
         }
 
+        if (havre is not null)
+        {
+            TenirLeRideau("expedition en solo");
+        }
+
         // La preparation de l'aventure prend la note au lancement : posee avant que la salle puisse partir.
         havre?.NoterLeDepartEnAventure(etage);
         var refus = await OuvrirEtReglerSeulAsync(jeu).ConfigureAwait(false);
@@ -827,6 +834,7 @@ public sealed partial class MultiplayerPanelService
         if (refus is not null)
         {
             havre?.Departs.Oublier(jeu.Game.Id);
+            AbandonnerLeRideau();
             lock (_verrou)
             {
                 _refus = refus;

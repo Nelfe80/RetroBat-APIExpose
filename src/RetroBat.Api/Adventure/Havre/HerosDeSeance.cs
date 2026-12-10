@@ -46,6 +46,7 @@ public sealed class HerosDeSeance
         public required List<HeroPret> Prets { get; init; }
         public required CancellationTokenSource Arret { get; init; }
         public required string Seance { get; init; }
+        public bool DepuisLeHavre { get; init; }
         public required string Univers { get; init; }
         public required DateTime DebutUtc { get; init; }
         public HeroInstalle? Installe { get; set; }
@@ -71,6 +72,14 @@ public sealed class HerosDeSeance
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> _herosDeFin = new(StringComparer.Ordinal);
 
+    /// <summary>La seance part-elle d'une expedition du havre (le havre a note son depart) ? Vrai tant que sa preparation existe.</summary>
+    public bool DepartDuHavre(string cle) => _preparations.TryGetValue(cle, out var p) && p.DepuisLeHavre;
+
+    private readonly ConcurrentDictionary<string, ExpeditionFinie> _expeditions = new(StringComparer.Ordinal);
+
+    /// <summary>Ce que la fin de la seance a decide (une fois <see cref="FinDeSeanceAsync"/> passee) : de quoi ecrire le recapitulatif et revenir au havre.</summary>
+    public ExpeditionFinie? ExpeditionDe(string cle) => _expeditions.TryGetValue(cle, out var e) ? e : null;
+
     internal HeroInstalle? InstalleDe(string cle) => _preparations.TryGetValue(cle, out var p) ? p.Installe : null;
 
     /// <summary>Les heros encore verrouilles par cette borne pour cette seance (tests).</summary>
@@ -91,7 +100,7 @@ public sealed class HerosDeSeance
     /// Pose les heros personnels du joueur pour le coeur et rend les lignes a ajouter a <c>player.ini</c> (<c>hero_class=</c>, <c>start_level=</c>). Site muet :
     /// aucun heros pose, le coeur joue comme avant. <paramref name="cle"/> = la salle (une preparation par seance).
     /// </summary>
-    public async Task<string> PreparerAsync(string cle, string univers, string dossierDeSauvegardes, string? classeVoulue, int etage, CancellationToken ct)
+    public async Task<string> PreparerAsync(string cle, string univers, string dossierDeSauvegardes, string? classeVoulue, int etage, CancellationToken ct, bool depuisLeHavre = false)
     {
         await AbandonnerAsync(cle).ConfigureAwait(false);
         var coeur = DossierDuCoeur(dossierDeSauvegardes, univers);
@@ -141,7 +150,7 @@ public sealed class HerosDeSeance
         }
 
         var classe = HavrePur.ClasseConnue(classeVoulue) is { } voulue && prets.Any(p => string.Equals(p.Hero.Classe, voulue, StringComparison.OrdinalIgnoreCase)) ? voulue : null;
-        var preparation = new Preparation { DossierDuCoeur = coeur, Prets = prets, Arret = new CancellationTokenSource(), Seance = cle, Univers = univers, DebutUtc = _maintenant() };
+        var preparation = new Preparation { DossierDuCoeur = coeur, Prets = prets, Arret = new CancellationTokenSource(), Seance = cle, Univers = univers, DebutUtc = _maintenant(), DepuisLeHavre = depuisLeHavre };
         preparation.HeroEtat = classe is not null ? prets.FirstOrDefault(p => string.Equals(p.Hero.Classe, classe, StringComparison.OrdinalIgnoreCase))?.Hero.Id : prets.Count == 1 ? prets[0].Hero.Id : null;
         _preparations[cle] = preparation;
         if (prets.Count > 0)
@@ -288,11 +297,13 @@ public sealed class HerosDeSeance
         HeroPret? joue = null;
         HeroInstalle? installe = null;
         var debut = DateTime.MinValue;
+        var depuisLeHavre = false;
         string? marque = null;
         var tenus = new List<HeroPret>();
         if (_preparations.TryRemove(cle, out var preparation))
         {
             debut = preparation.DebutUtc;
+            depuisLeHavre = preparation.DepuisLeHavre;
             marque = Path.Combine(preparation.DossierDuCoeur, ExpeditionDepotPur.NomDeLaMarque);
             preparation.Arret.Cancel();
             installe = preparation.Installe ?? LireInstalle(preparation.DossierDuCoeur);
@@ -313,14 +324,18 @@ public sealed class HerosDeSeance
         }
 
         string suite;
+        HerosRetrouve? vu = null;
         if (joue is not null)
         {
-            suite = await DeposerLePersonnelAsync(joue, installe!, dossierDeSauvegardes, univers, debut, seance, ct).ConfigureAwait(false);
+            suite = await DeposerLePersonnelAsync(joue, installe!, dossierDeSauvegardes, univers, debut, seance, ct, r => vu = r).ConfigureAwait(false);
         }
         else
         {
             suite = await DeposerLeHerosDuGroupeAsync(univers, dossierDeSauvegardes, poignee, seance, ct).ConfigureAwait(false);
         }
+
+        _expeditions[cle] = new ExpeditionFinie(cle, univers, joue?.Hero.Id ?? (preparation is { } pr ? pr.HeroEtat : null), joue?.Hero.Nom, joue?.Hero.Classe, depuisLeHavre, debut, _maintenant(), suite,
+            vu?.Niveau, vu?.Experience, vu?.Or, DossierDuCoeur(dossierDeSauvegardes, univers));
 
         // La marque reste tant que le depot n'a pas pu se faire (site injoignable) : le rattrapage le reprend.
         if (marque is not null && suite != "offline")
@@ -399,7 +414,7 @@ public sealed class HerosDeSeance
                 var octets = File.ReadAllBytes(sauvegarde);
                 if (octets.Length > 0)
                 {
-                    return new HerosRetrouve(octets, ExpeditionDepotPur.NiveauDuDepot(niveauDeDepart, outValide ? meta!.Niveau : null), "sauvegarde " + Path.GetFileName(sauvegarde));
+                    return new HerosRetrouve(octets, ExpeditionDepotPur.NiveauDuDepot(niveauDeDepart, outValide ? meta!.Niveau : null), "sauvegarde " + Path.GetFileName(sauvegarde));   // experience et or : inconnus (archive opaque)
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -407,7 +422,7 @@ public sealed class HerosDeSeance
             }
         }
 
-        return outValide ? new HerosRetrouve(octetsOut!, ExpeditionDepotPur.NiveauDuDepot(niveauDeDepart, meta!.Niveau), "hero.out") : null;
+        return outValide ? new HerosRetrouve(octetsOut!, ExpeditionDepotPur.NiveauDuDepot(niveauDeDepart, meta!.Niveau), "hero.out", meta.Experience, meta.Or) : null;
     }
 
     /// <summary>
@@ -534,7 +549,7 @@ public sealed class HerosDeSeance
     /// Le heros personnel a joue : sa version suivante est le <c>hero.out</c> de la derniere sauvegarde de groupe de la seance (<c>hero.json</c> concordant, meme
     /// classe). Sans sauvegarde dans la seance : aucune version, le verrou est rendu.
     /// </summary>
-    private async Task<string> DeposerLePersonnelAsync(HeroPret joue, HeroInstalle installe, string dossierDeSauvegardes, string univers, DateTime debutUtc, string? seance, CancellationToken ct)
+    private async Task<string> DeposerLePersonnelAsync(HeroPret joue, HeroInstalle installe, string dossierDeSauvegardes, string univers, DateTime debutUtc, string? seance, CancellationToken ct, Action<HerosRetrouve>? vu = null)
     {
         var retrouve = RetrouverLeHeros(dossierDeSauvegardes, univers, joue.Hero.Classe, Math.Max(joue.Hero.Niveau, installe.Niveau), debutUtc);
         if (retrouve is null)
@@ -544,6 +559,7 @@ public sealed class HerosDeSeance
             return "no_save";
         }
 
+        vu?.Invoke(retrouve);
         var octets = retrouve.Octets;
         var meta = new HeroJson(joue.Hero.Nom, joue.Hero.Classe, retrouve.Niveau, HavrePur.Hex(octets), null);
         if (string.Equals(HavrePur.Hex(octets), joue.Sha256, StringComparison.OrdinalIgnoreCase))

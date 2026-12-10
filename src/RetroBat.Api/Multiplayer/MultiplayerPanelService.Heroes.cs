@@ -42,6 +42,11 @@ public sealed partial class MultiplayerPanelService
                 _havre.InvitantsDuMoment = HandlesDesInvitants;
                 _havre.GroupeDuMoment = HandlesDuGroupe;
                 _havre.Groupe = ContexteDuGroupe();
+                if (_services?.GetService(typeof(RetroBat.Api.Adventure.AdventureSeanceService)) is RetroBat.Api.Adventure.AdventureSeanceService seances)
+                {
+                    seances.ExpeditionQuittee += SurLaSortieDeLExpedition;
+                    seances.ExpeditionDeposee += SurLeDepotDeLExpedition;
+                }
             }
 
             return _havre;
@@ -195,6 +200,8 @@ public sealed partial class MultiplayerPanelService
             return;
         }
 
+        lock (_verrou) _derniereEntreeDuHavre = (jeu, univers);
+
         // Le jeu est lance : le panneau se ferme (comme apres le depart d'une aventure), ES rend la main au jeu.
         Fermer();
     }
@@ -329,6 +336,7 @@ public sealed partial class MultiplayerPanelService
         {
             _journal?.LogInformation("HAVRE : l'aventure du groupe part, le havre se ferme");
             // Le membre part avec le heros de son havre (l'etage du portail est celui du chef : son coeur le donne a l'hote).
+            TenirLeRideau("l'aventure du groupe part");
             havre.NoterLeDepartEnAventure(0);
             _ = Task.Run(havre.QuitterAsync);
         }

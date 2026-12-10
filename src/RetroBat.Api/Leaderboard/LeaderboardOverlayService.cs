@@ -56,6 +56,15 @@ public sealed partial class LeaderboardOverlayService : IDisposable
     /// <summary>Le voile noir de fin de partie est a l'ecran, sans rien d'autre (voir FonduAuNoir).</summary>
     private bool _noir;
 
+    /// <summary>LE RIDEAU (10/12) : le voile noir porte ce texte au centre (« Le groupe descend... ») ; vide, le voile de fin de partie reste muet.</summary>
+    private string _texteDuRideau = string.Empty;
+
+    /// <summary>Le rideau du depart d'expedition est-il a l'ecran (voile noir avec son texte) ?</summary>
+    public bool RideauAffiche
+    {
+        get { lock (_gate) return Affiche && _noir && _texteDuRideau.Length > 0; }
+    }
+
     public LeaderboardOverlayService(ILogger<LeaderboardOverlayService> logger)
     {
         _logger = logger;
@@ -231,6 +240,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
             _multiplayer = multiplayer;
             _defis = defis;
             _noir = false;
+            _texteDuRideau = string.Empty;
             _dernierGeste = DateTime.UtcNow;
             if (_glyphes is null)
             {
@@ -302,6 +312,53 @@ public sealed partial class LeaderboardOverlayService : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// LE RIDEAU D'UN DEPART D'EXPEDITION (10/12, retour du user) : le meme voile noir plein ecran que la fin de partie (<see cref="FonduAuNoir"/>), avec un texte au
+    /// centre, au-dessus de tout, SANS prendre le premier plan (le RetroArch qui arrive le prend). Il couvre la fermeture du havre, la relance de l'aventure : ES ne
+    /// parait jamais. Une autre page l'efface (<c>OuvrirAvec</c>) ; <see cref="FermerPourLeJeu"/> le retire sans rendre la main a ES. Faux si la fenetre n'a pas pu naitre.
+    /// </summary>
+    public bool MontrerLeRideau(EsMenuStyle style, string texte)
+    {
+        bool premiereFois;
+        lock (_gate)
+        {
+            premiereFois = _forme is null;
+        }
+
+        if (premiereFois)
+        {
+            // La fenetre n'a jamais servi sur ce lancement : le fil qui la cree demarre, on attend qu'elle existe.
+            OuvrirAvec(style, _contenu, null);
+            for (var i = 0; i < 100 && _forme is null; i++)
+            {
+                Thread.Sleep(20);
+            }
+        }
+
+        Panneau? forme;
+        lock (_gate)
+        {
+            forme = _forme;
+            if (forme is null)
+            {
+                return false;
+            }
+
+            _style = style;
+            _noir = true;
+            _texteDuRideau = texte;
+            _multiplayer = null;
+            _defis = null;
+            _contenu = _contenu with { Attente = "", AttenteTitre = "", AttenteDetail = "" };
+            _progressionDAttente = null;
+            _dernierGeste = DateTime.UtcNow;
+            Affiche = true;
+        }
+
+        forme.FonduAuNoir(TimeSpan.FromMilliseconds(300));
+        return true;
+    }
+
     public void Montrer(Contenu contenu)
     {
         lock (_gate)
@@ -329,6 +386,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
             _multiplayer = null;
             _defis = null;
             _noir = false;
+            _texteDuRideau = string.Empty;
         }
     }
 
@@ -347,6 +405,7 @@ public sealed partial class LeaderboardOverlayService : IDisposable
             _multiplayer = null;
             _defis = null;
             _noir = false;
+            _texteDuRideau = string.Empty;
         }
         ANousLaMain = false;
         _forme?.RefuserLActivation();
@@ -1091,10 +1150,23 @@ public sealed partial class LeaderboardOverlayService : IDisposable
 
             // Le voile de fin de partie seul : du noir, rien d'autre.
             bool noir;
-            lock (_service._gate) noir = _service._noir;
+            string rideau;
+            lock (_service._gate)
+            {
+                noir = _service._noir;
+                rideau = _service._texteDuRideau;
+            }
+
             if (noir)
             {
                 g.Clear(Color.Black);
+                if (rideau.Length > 0)
+                {
+                    using var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+                    g.DrawString(rideau.ToUpperInvariant(), policeTitre, Brushes.White, new RectangleF(0, 0, Width, Height), format);
+                }
+
                 return;
             }
 

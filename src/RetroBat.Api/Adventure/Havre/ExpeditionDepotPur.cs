@@ -14,7 +14,11 @@ public sealed record HerosMarque(string HeroId, string Classe, string Nom, strin
 public sealed record MarqueDeDepart(string Seance, string Univers, DateTime DebutUtc, IReadOnlyList<HerosMarque> Heros);
 
 /// <summary>Le heros joue tel que la fin de seance le retrouve : l'archive native, le niveau connu, d'ou il vient.</summary>
-public sealed record HerosRetrouve(byte[] Octets, int Niveau, string Source);
+public sealed record HerosRetrouve(byte[] Octets, int Niveau, string Source, int? Experience = null, int? Or = null);
+
+/// <summary>La fin d'une seance avec heros : qui a joue, d'ou elle partait, combien de temps, ce que le depot a rendu, ce que l'on sait du heros apres (null : archive opaque).</summary>
+public sealed record ExpeditionFinie(string Cle, string Univers, string? HeroId, string? Nom, string? Classe, bool DepuisLeHavre, DateTime DebutUtc, DateTime FinUtc, string Suite,
+    int? NiveauApres, int? ExperienceApres, int? OrApres, string DossierDuCoeur);
 
 /// <summary>CALCULS PURS du depot du heros apres une expedition (aucun disque, reseau ni horloge, hors <see cref="LireLaMarque"/> qui ne lit que du texte).</summary>
 public static class ExpeditionDepotPur

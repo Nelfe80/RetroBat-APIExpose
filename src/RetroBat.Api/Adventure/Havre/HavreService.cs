@@ -30,6 +30,9 @@ public sealed record HavreChemins(string DossierDeSauvegardes, string Echange)
     public string Interaction => Path.Combine(Echange, "interact.json");
 
     /// <summary>Les faits du havre emis par le coeur (lot 10a, CONTRAT_ETAT_HAVRE.md §4.1) : <c>{"t","keys":{...}}</c>, cumulatif.</summary>
+    /// <summary>Le recapitulatif de la derniere expedition (<c>recap.json</c>, ecrit par l'API avant la relance, lu puis supprime par le coeur).</summary>
+    public string Recap => Path.Combine(Echange, "recap.json");
+
     public string SortieEtat => Path.Combine(Echange, "state.out.json");
 
     public string EnAttente => Path.Combine(DossierDeSauvegardes, "en_attente");
@@ -606,6 +609,8 @@ public sealed class HavreService
         }
 
         var meta = HavrePur.LireHeroJson(Lire(c.HeroMeta));
+        // Le « avant » du recapitulatif d'expedition : le heros tel que la sortie du havre le laisse (hero.json est efface plus bas).
+        DerniereSortie = RecapDExpeditionPur.DepuisLaSortie(entree.Univers, entree.Hero.Id, entree.Hero.Nom, entree.Hero.Classe, entree.Hero.Niveau, Lire(c.HeroMeta), _maintenant());
         var empreinte = octets is { Length: > 0 } ? HavrePur.Hex(octets) : null;
         // Le couple hero.json + hero.out ne vaut que si l'empreinte annoncee est celle du fichier (sinon le coeur l'ecrivait encore) : sans cela, rien ne se depose.
         var coherent = meta is null || empreinte is null || string.Equals(meta.Sha256, empreinte, StringComparison.OrdinalIgnoreCase);
@@ -654,7 +659,7 @@ public sealed class HavreService
             await _site.DeverrouillerAsync(verrou.HeroId, verrou.Jeton, CancellationToken.None).ConfigureAwait(false);
         }
 
-        foreach (var f in new[] { c.HeroIn, c.HeroOut, c.HeroMeta, c.Moi, c.Fantomes, c.Portail, c.Interaction, c.SortieEtat })
+        foreach (var f in new[] { c.HeroIn, c.HeroOut, c.HeroMeta, c.Moi, c.Fantomes, c.Portail, c.Interaction, c.SortieEtat, c.Recap })
         {
             try
             {
@@ -744,6 +749,9 @@ public sealed class HavreService
 
         return rangees;
     }
+
+    /// <summary>Le heros tel que le dernier havre l'a laisse (niveau, experience, or) : le « avant » du recapitulatif de l'expedition qui suit.</summary>
+    public SortieDuHavre? DerniereSortie { get; private set; }
 
     /// <summary>Le rattrapage des expeditions dont le heros n'a pas ete depose (<see cref="HerosDeSeance.RattraperAsync"/>), branche par Program ; avant chaque entree et au demarrage.</summary>
     public Func<CancellationToken, Task>? RattrapageDesExpeditions { get; set; }

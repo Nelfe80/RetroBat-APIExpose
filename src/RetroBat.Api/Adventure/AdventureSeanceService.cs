@@ -1063,7 +1063,7 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
         {
             using var limite = CancellationTokenSource.CreateLinkedTokenSource(ct);
             limite.CancelAfter(TimeSpan.FromSeconds(30));
-            var lignes = await heros.PreparerAsync(room.Room, univers, _stockage.DossierDesSauvegardes(id), depart?.Classe, depart?.Niveau ?? 0, limite.Token).ConfigureAwait(false);
+            var lignes = await heros.PreparerAsync(room.Room, univers, _stockage.DossierDesSauvegardes(id), depart?.Classe, depart?.Niveau ?? 0, limite.Token, depart is not null).ConfigureAwait(false);
             return lignes + await LignesDEtatAsync(room, univers, id, limite.Token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException)
@@ -1090,12 +1090,30 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
     /// <summary>Le heros joue devient celui du joueur (naissance) ou sa version suivante, pour un jeu qui porte un univers de heros. Jamais bloquant.</summary>
     internal Task DeposerLeHerosAsync(MultiplayerRoom room, Seance seance) => TerminerLesHerosAsync(room, seance.DossierDesSauvegardes, seance.Aventure.Id);
 
+    /// <summary>L'expedition du havre vient de se terminer (RetroArch ferme) : le panneau pose le rideau « retour au havre » AVANT le depot du heros (qui prend quelques secondes).</summary>
+    public event Action<MultiplayerRoom>? ExpeditionQuittee;
+
+    /// <summary>Le heros de l'expedition du havre est depose (ou ne l'a pas pu) : le panneau ecrit le recapitulatif et relance le havre.</summary>
+    public event Action<MultiplayerRoom, Havre.ExpeditionFinie>? ExpeditionDeposee;
+
     /// <summary>La fin des heros d'une seance, hote ou invite (avec ou sans copie locale de l'aventure). Jamais bloquant.</summary>
     internal async Task TerminerLesHerosAsync(MultiplayerRoom room, string dossierDesSauvegardes, string? aventure)
     {
         if (Heros is not { } heros || UniversDesHeros(room) is not { } univers)
         {
             return;
+        }
+
+        if (heros.DepartDuHavre(room.Room))
+        {
+            try
+            {
+                ExpeditionQuittee?.Invoke(room);
+            }
+            catch (Exception ex)
+            {
+                _journal?.LogWarning(ex, "ADVENTURE : rideau du retour au havre non pose");
+            }
         }
 
         try
@@ -1112,6 +1130,23 @@ public sealed partial class AdventureSeanceService : BackgroundService, IAdventu
         catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException)
         {
             _journal?.LogDebug(ex, "ADVENTURE : heros de la seance non depose");
+        }
+
+        // Meme si le depot a ete coupe : le panneau doit savoir que l'expedition est finie (rideau, recapitulatif, retour au havre).
+        if (heros.DepartDuHavre(room.Room) || heros.ExpeditionDe(room.Room) is { DepuisLeHavre: true })
+        {
+            var fin = heros.ExpeditionDe(room.Room);
+            if (fin is not null)
+            {
+                try
+                {
+                    ExpeditionDeposee?.Invoke(room, fin);
+                }
+                catch (Exception ex)
+                {
+                    _journal?.LogWarning(ex, "ADVENTURE : retour au havre non lance");
+                }
+            }
         }
     }
 
