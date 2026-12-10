@@ -41,6 +41,7 @@ public sealed partial class MultiplayerPanelService
                 _havre.QuandOnInteragit += SurUneInteraction;
                 _havre.InvitantsDuMoment = HandlesDesInvitants;
                 _havre.GroupeDuMoment = HandlesDuGroupe;
+                _havre.Groupe = ContexteDuGroupe();
             }
 
             return _havre;

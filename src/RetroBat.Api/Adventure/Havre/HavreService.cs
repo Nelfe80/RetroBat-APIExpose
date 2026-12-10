@@ -111,6 +111,8 @@ public sealed class HavreService
 
         public string? Poignee { get; init; }
 
+        public HavreGroupeSession? Groupe { get; set; }
+
         public string SeanceId { get; } = Guid.NewGuid().ToString("N");
     }
 
@@ -183,6 +185,11 @@ public sealed class HavreService
             }
 
             var entree = new Entree { Hero = hero, Univers = univers, JeuId = jeu.Game.Id, Chemins = chemins, EmpreinteDEntree = HavrePur.Hex(recu.Valeur.Octets), Verrou = pris, Poignee = poignee };
+            if (Groupe is { } contexte)
+            {
+                entree.Groupe = new HavreGroupeSession(_site, chemins, univers, hero, poignee, contexte, _racine, _journal);
+            }
+
             var session = await _lanceur.LancerAsync(new HavreLancement(jeu, univers, chemins), ct).ConfigureAwait(false);
             if (session is null)
             {
@@ -218,6 +225,9 @@ public sealed class HavreService
 
     /// <summary>L'etat du havre garde par joueur (lot 10a) : relu a l'entree pour <c>player.ini</c>, nourri par <c>state.out.json</c>. Absent : comme avant.</summary>
     public HavreEtatService? Etat { get; init; }
+
+    /// <summary>Le groupe et le chat du havre (CONTRAT_GROUPE_HAVRE.md) : fourni par le panneau MULTIPLAYER (la salle d'aventure fait le groupe). Absent : le havre reste solo, <c>portal.json</c> comme avant.</summary>
+    public HavreGroupeContexte? Groupe { get; set; }
 
     /// <summary>
     /// LE HAVRE SE FERME POUR UNE AVENTURE (portail du chef, decompte de la salle, A maintenu) : la classe du heros du havre et l'etage du portail (0 : la ville)
@@ -264,7 +274,8 @@ public sealed class HavreService
         try
         {
             Directory.CreateDirectory(chemins.Echange);
-            foreach (var vieux in new[] { chemins.HeroOut, chemins.HeroMeta, chemins.Moi, chemins.Fantomes, chemins.Portail, chemins.Interaction, chemins.SortieEtat })
+            foreach (var vieux in new[] { chemins.HeroOut, chemins.HeroMeta, chemins.Moi, chemins.Fantomes, chemins.Portail, chemins.Interaction, chemins.SortieEtat }
+                .Concat(new[] { "party.json", "party_cmd.json", "vote.json", "vote_cmd.json", "chat_in.json", "chat_out.json", "inspect.json" }.Select(n => Path.Combine(chemins.Echange, n))))
             {
                 File.Delete(vieux);
             }
@@ -388,10 +399,26 @@ public sealed class HavreService
                     entree.EtatTraite = await Etat.NoterLaSortieDuHavreAsync(entree.Poignee, entree.Hero.Id, entree.Univers, Lire(chemins.SortieEtat), entree.EtatTraite, entree.SeanceId, CancellationToken.None).ConfigureAwait(false);
                 }
 
+                if (entree.Groupe is { } groupe)
+                {
+                    try
+                    {
+                        await groupe.TournerAsync(maintenant, entree.Presents, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _journal?.LogDebug(ex, "HAVRE : tour du groupe en erreur");
+                    }
+                }
+
                 if (HavrePur.LirePortail(Lire(chemins.Portail)) is { } portail && portail.T != entree.PortailTraite)
                 {
                     entree.PortailTraite = portail.T;
-                    QuandUnPortailEstFranchi?.Invoke(portail);
+                    // Ecart A : avec un groupe (meme d'un seul), le portail ne part plus seul : le chef choisit puis lance (party_cmd), l'API enchaine.
+                    if (HavreGroupePur.PortailDirectAutorise(Groupe?.Instantane()))
+                    {
+                        QuandUnPortailEstFranchi?.Invoke(portail);
+                    }
                 }
 
                 try

@@ -44,6 +44,9 @@ public interface IHavreSite
     /// <summary><c>haven/state/put</c> : le site fusionne (monotone) et rend l'ensemble fusionne. Par defaut : injoignable.</summary>
     Task<ReponseHavre<EtatDuHavre>> DeposerEtatAsync(string univers, string heroId, IReadOnlyDictionary<string, string> cles, string? seance, CancellationToken ct)
         => Task.FromResult(ReponseHavre<EtatDuHavre>.Hors());
+
+    /// <summary>UN APPEL BRUT du groupe et du chat du havre (<c>haven/party/*</c>, <c>haven/chat/*</c>, CONTRAT_GROUPE_HAVRE.md §4) : le corps JSON rendu tel quel. Par defaut : injoignable.</summary>
+    Task<ReponseBrute> AppelerLeSiteAsync(string chemin, JsonObject corps, CancellationToken ct) => Task.FromResult(ReponseBrute.Hors());
 }
 
 /// <summary>Le client du site pour les heros : <c>/api/v1/agent/heroes/...</c> et <c>/api/v1/agent/haven/poll</c>, avec l'identifiant de la borne.</summary>
@@ -205,6 +208,9 @@ public sealed class HavreSiteClient : IHavreSite
 
     public Task<ReponseHavre<EtatDuHavre>> DeposerEtatAsync(string univers, string heroId, IReadOnlyDictionary<string, string> cles, string? seance, CancellationToken ct)
         => AppelerAsync("haven/state/put", new { universe = univers, hero_id = heroId, keys = cles, session_id = seance }, LireEtat, ct);
+
+    public async Task<ReponseBrute> AppelerLeSiteAsync(string chemin, JsonObject corps, CancellationToken ct)
+        => await AppelerAsync(chemin, corps, ct).ConfigureAwait(false) is not { } r ? ReponseBrute.Hors() : new ReponseBrute(r.Ok, r.Raison, r.Corps);
 
     internal static EtatDuHavre? LireEtat(JsonObject c)
         => c["keys"] is JsonObject ? new EtatDuHavre(Entier(c["rev"]), HavreEtatPur.LireCles(c["keys"])) : null;
