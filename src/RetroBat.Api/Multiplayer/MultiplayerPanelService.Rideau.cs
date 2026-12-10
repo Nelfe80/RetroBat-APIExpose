@@ -194,7 +194,14 @@ public sealed partial class MultiplayerPanelService
             }
 
             var avant = havre.DerniereSortie is { } sortie && sortie.HeroId == fin.HeroId ? sortie : null;
-            var recap = RecapDExpeditionPur.Composer(fin, avant, progression, DateTime.UtcNow);
+            string? heroJson = null;
+            var cheminHero = Path.Combine(fin.DossierDuCoeur, "hero.json");
+            if (File.Exists(cheminHero))
+            {
+                heroJson = File.ReadAllText(cheminHero);
+            }
+
+            var recap = RecapDExpeditionPur.Composer(fin, avant, progression, DateTime.UtcNow, heroJson);
             var echange = HavreChemins.Pour(RetroBat.Domain.Paths.RetroBatPaths.PluginRoot, fin.Univers).Echange;
             Directory.CreateDirectory(echange);
             HavrePur.EcrireAtomique(Path.Combine(echange, RecapDExpeditionPur.NomDuFichier), recap);

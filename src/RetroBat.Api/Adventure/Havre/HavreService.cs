@@ -35,6 +35,9 @@ public sealed record HavreChemins(string DossierDeSauvegardes, string Echange)
 
     public string SortieEtat => Path.Combine(Echange, "state.out.json");
 
+    /// <summary>L'expedition sur place, ecrite par le coeur (<see cref="ExpeditionSurPlacePur"/>) : jamais effacee pendant la seance, rangee a l'entree suivante.</summary>
+    public string Expedition => Path.Combine(Echange, ExpeditionSurPlacePur.NomDuFichier);
+
     public string EnAttente => Path.Combine(DossierDeSauvegardes, "en_attente");
 
     public string Perdus => Path.Combine(DossierDeSauvegardes, "perdus");
@@ -138,6 +141,12 @@ public sealed class HavreService
 
         public long EtatTraite { get; set; }
 
+        /// <summary>Le drapeau <c>expedition=inplace</c> est pose dans <c>player.ini</c> de cette entree (havre seul).</summary>
+        public bool SurPlace { get; init; }
+
+        /// <summary>La derniere ligne d'<c>expedition.json</c> vue ; son <c>seq</c> et son etat servent a ne journaliser que les changements.</summary>
+        public ExpeditionDuCoeur? Expedition { get; set; }
+
         public string? Poignee { get; init; }
 
         public HavreGroupeSession? Groupe { get; set; }
@@ -167,6 +176,12 @@ public sealed class HavreService
     public string? JeuDuHavre { get { lock (_verrou) return _entree?.JeuId; } }
 
     public string? UniversDuHavre { get { lock (_verrou) return _entree?.Univers; } }
+
+    /// <summary>L'expedition sur place en cours ou la derniere de la seance (<c>expedition.json</c>) ; null hors havre, sans drapeau ou avec un coeur qui ne l'ecrit pas.</summary>
+    public ExpeditionDuCoeur? ExpeditionSurPlace { get { lock (_verrou) return _entree?.Expedition; } }
+
+    /// <summary>Le lieu du heros pour le panneau, le site et ES : « expedition » tant qu'il est dans le donjon du havre, « town » sinon (<see cref="ExpeditionSurPlacePur.Lieu"/>).</summary>
+    public string LieuDuHeros { get { lock (_verrou) return ExpeditionSurPlacePur.Lieu(_entree?.Expedition); } }
 
     public IReadOnlyList<HeroPresent> Presents { get { lock (_verrou) return _entree?.Presents ?? []; } }
 
@@ -208,13 +223,15 @@ public sealed class HavreService
 
             // L'etat du joueur (site puis local) : les cles de quete reecrites dans player.ini que le coeur lit a chaque visite.
             var lignesDEtat = Etat is null ? string.Empty : await Etat.LignesPourLancerAsync(poignee, hero.Id, univers, ct).ConfigureAwait(false);
-            if (!Preparer(chemins, univers, recu.Valeur.Octets, poignee, hero with { Nom = recu.Valeur.RenameTo ?? hero.Nom }, lignesDEtat))
+            // Havre SEUL : le coeur peut descendre dans le donjon sans relance (drapeau). Un groupe de plus d'un heros garde la relance sous le rideau.
+            var surPlace = ExpeditionSurPlacePur.HavreSeul(Groupe?.Instantane());
+            if (!Preparer(chemins, univers, recu.Valeur.Octets, poignee, hero with { Nom = recu.Valeur.RenameTo ?? hero.Nom }, lignesDEtat, surPlace))
             {
                 await _site.DeverrouillerAsync(hero.Id, pris.Jeton, CancellationToken.None).ConfigureAwait(false);
                 return "disk";
             }
 
-            var entree = new Entree { Hero = hero, Univers = univers, JeuId = jeu.Game.Id, Chemins = chemins, EmpreinteDEntree = HavrePur.Hex(recu.Valeur.Octets), Verrou = pris, Poignee = poignee, Debut = _maintenant(), FigeeDepuis = _maintenant() };
+            var entree = new Entree { Hero = hero, Univers = univers, JeuId = jeu.Game.Id, Chemins = chemins, EmpreinteDEntree = HavrePur.Hex(recu.Valeur.Octets), Verrou = pris, Poignee = poignee, Debut = _maintenant(), FigeeDepuis = _maintenant(), SurPlace = surPlace };
             if (Groupe is { } contexte)
             {
                 entree.Groupe = new HavreGroupeSession(_site, chemins, univers, hero, poignee, contexte, _racine, _journal);
@@ -299,22 +316,23 @@ public sealed class HavreService
         }
     }
 
-    private bool Preparer(HavreChemins chemins, string univers, byte[] octets, string? poignee, HeroDuJoueur hero, string lignesDEtat)
+    private bool Preparer(HavreChemins chemins, string univers, byte[] octets, string? poignee, HeroDuJoueur hero, string lignesDEtat, bool surPlace = false)
     {
         try
         {
             Directory.CreateDirectory(chemins.Echange);
             // Un hero.out reste d'une seance jamais deposee (API relancee, sortie en panne) : range AVANT d'etre efface, jamais perdu.
             RangerLeRestant(chemins);
-            foreach (var vieux in new[] { chemins.HeroOut, chemins.HeroMeta, chemins.Moi, chemins.Fantomes, chemins.Portail, chemins.Interaction, chemins.SortieEtat }
+            foreach (var vieux in new[] { chemins.HeroOut, chemins.HeroMeta, chemins.Moi, chemins.Fantomes, chemins.Portail, chemins.Interaction, chemins.SortieEtat, chemins.Expedition }
                 .Concat(new[] { "status.json", "party.json", "party_cmd.json", "vote.json", "vote_cmd.json", "chat_in.json", "chat_out.json", "inspect.json" }.Select(n => Path.Combine(chemins.Echange, n))))
             {
                 File.Delete(vieux);
             }
 
             HavrePur.EcrireAtomique(chemins.HeroIn, octets);
+            // recap.json n'est JAMAIS efface ici : le coeur l'affiche a l'arrivee (retour d'une aventure relancee).
             var ini = HavrePur.PlayerIni(poignee, hero.Nom) + lignesDEtat;
-            HavrePur.EcrireAtomique(chemins.PlayerIni, ini);
+            HavrePur.EcrireAtomique(chemins.PlayerIni, ini + (surPlace ? ExpeditionSurPlacePur.LigneDuDrapeau : string.Empty));
             // Le coeur lit l'identite la ou l'aventure la pose (identity_file du catalogue) : le meme fichier y est aussi range.
             HavrePur.EcrireAtomique(Path.Combine(chemins.DossierDeSauvegardes, "devilutionx-nelfeplay", univers, "adventure", "player.ini"), ini);
             HavrePur.EcrireAtomique(chemins.Fantomes, HavrePur.FantomesJson(_maintenant().Ticks / TimeSpan.TicksPerMillisecond, [], null));
@@ -373,7 +391,13 @@ public sealed class HavreService
                     }
                 }
 
-                if (position is not null && entree.Verrou is { } v2)
+                if (entree.SurPlace)
+                {
+                    SuivreLExpedition(entree, Lire(chemins.Expedition));
+                }
+
+                // Dans le donjon (expedition sur place) me.json porte des coordonnees du donjon : rien n'est envoye au site, qui dessinerait un fantome en ville. Le verrou, lui, est battu.
+                if (position is not null && entree.Verrou is { } v2 && ExpeditionSurPlacePur.PositionAEnvoyer(entree.Expedition))
                 {
                     var reponse = await _site.SonderAsync(entree.Univers, v2.HeroId, v2.Jeton, position, CancellationToken.None).ConfigureAwait(false);
                     if (reponse.Ok && reponse.Valeur is { } autres)
@@ -453,9 +477,14 @@ public sealed class HavreService
                 if (HavrePur.LirePortail(Lire(chemins.Portail)) is { } portail && portail.T != entree.PortailTraite)
                 {
                     entree.PortailTraite = portail.T;
-                    // Ecart A : avec un groupe (meme d'un seul), le portail ne part plus seul : le chef choisit puis lance (party_cmd), l'API enchaine.
-                    if (HavreGroupePur.PortailDirectAutorise(Groupe?.Instantane()))
+                    if (ExpeditionSurPlacePur.LeCoeurSEnOccupe(entree.SurPlace, entree.Expedition, Ms(entree.Debut)))
                     {
+                        // Le coeur mene l'expedition sur place : jamais de PartirSeulAsync ni de relance (un portal.json d'avant ou de trop est ignore).
+                        _journal?.LogInformation("HAVRE : portal.json ignore, l'expedition se joue sur place (seq {Seq})", entree.Expedition?.Seq);
+                    }
+                    else if (HavreGroupePur.PortailDirectAutorise(Groupe?.Instantane()))
+                    {
+                        // Ecart A : avec un groupe (meme d'un seul), le portail ne part plus seul : le chef choisit puis lance (party_cmd), l'API enchaine.
                         QuandUnPortailEstFranchi?.Invoke(portail);
                     }
                 }
@@ -496,6 +525,32 @@ public sealed class HavreService
 
             Change?.Invoke();
         }
+    }
+
+    /// <summary>
+    /// Suit <c>expedition.json</c> du coeur : ne journalise et ne signale (panneau, site) que les CHANGEMENTS (seq, etat, etage). Aucun lancement, aucun depot : le heros n'est
+    /// depose qu'une fois, a la sortie du havre (<see cref="FinirAsync"/>).
+    /// </summary>
+    private void SuivreLExpedition(Entree entree, string? json)
+    {
+        var lue = ExpeditionSurPlacePur.Lire(json);
+        if (lue is null || lue == entree.Expedition)
+        {
+            return;
+        }
+
+        var avant = entree.Expedition;
+        lock (_verrou)
+        {
+            entree.Expedition = lue;
+        }
+
+        if (avant is null || avant.Seq != lue.Seq || avant.Etat != lue.Etat)
+        {
+            _journal?.LogInformation("HAVRE : expedition {Seq} sur place, {Etat} (porte {Porte}, etage {Etage}, le plus profond {Profond}) pour {Heros}", lue.Seq, lue.Etat, lue.Porte, lue.Etage, lue.LePlusProfond, entree.Hero.Nom);
+        }
+
+        Change?.Invoke();
     }
 
     /// <summary>La duree maximale de la sortie (depot, deverrouillage) une fois la fin constatee.</summary>
@@ -568,6 +623,19 @@ public sealed class HavreService
 
     private static long Ms(DateTime t) => new DateTimeOffset(DateTime.SpecifyKind(t, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
 
+    private byte[]? LireLesOctets(string chemin)
+    {
+        try
+        {
+            return File.Exists(chemin) ? File.ReadAllBytes(chemin) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _journal?.LogWarning(ex, "HAVRE : {Fichier} illisible", Path.GetFileName(chemin));
+            return null;
+        }
+    }
+
     private static string? Lire(string chemin)
     {
         try
@@ -598,15 +666,7 @@ public sealed class HavreService
             }
         }
 
-        byte[]? octets = null;
-        try
-        {
-            octets = File.Exists(c.HeroOut) ? File.ReadAllBytes(c.HeroOut) : null;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            _journal?.LogWarning(ex, "HAVRE : hero.out illisible");
-        }
+        var octets = LireLesOctets(c.HeroOut);
 
         var meta = HavrePur.LireHeroJson(Lire(c.HeroMeta));
         // Le « avant » du recapitulatif d'expedition : le heros tel que la sortie du havre le laisse (hero.json est efface plus bas).
@@ -614,13 +674,36 @@ public sealed class HavreService
         var empreinte = octets is { Length: > 0 } ? HavrePur.Hex(octets) : null;
         // Le couple hero.json + hero.out ne vaut que si l'empreinte annoncee est celle du fichier (sinon le coeur l'ecrivait encore) : sans cela, rien ne se depose.
         var coherent = meta is null || empreinte is null || string.Equals(meta.Sha256, empreinte, StringComparison.OrdinalIgnoreCase);
+        // Expedition sur place : le coeur ecrit hero.out au plus toutes les 10 s et le jeu vient de se fermer ; le dernier export (reason exit) arrive en quelques secondes.
+        for (var essai = 0; !coherent && entree.SurPlace && essai < 10; essai++)
+        {
+            await _attendre(TimeSpan.FromMilliseconds(500), CancellationToken.None).ConfigureAwait(false);
+            octets = LireLesOctets(c.HeroOut);
+            meta = HavrePur.LireHeroJson(Lire(c.HeroMeta));
+            empreinte = octets is { Length: > 0 } ? HavrePur.Hex(octets) : null;
+            coherent = meta is null || empreinte is null || string.Equals(meta.Sha256, empreinte, StringComparison.OrdinalIgnoreCase);
+        }
+
         if (!coherent)
         {
             _journal?.LogWarning("HAVRE : hero.out et hero.json ne concordent pas, aucun depot pour {Heros}", entree.Hero.Nom);
+            if (entree.SurPlace && octets is { Length: > 0 } && !string.Equals(empreinte, entree.EmpreinteDEntree, StringComparison.OrdinalIgnoreCase))
+            {
+                // Rien ne se perd : la copie est rangee dans perdus (le depot attendrait un export complet).
+                Ranger(c.Perdus, entree.Hero.Id, octets, null);
+            }
         }
 
         var change = coherent && empreinte is not null && !string.Equals(empreinte, entree.EmpreinteDEntree, StringComparison.OrdinalIgnoreCase);
         var niveau = meta?.Niveau ?? entree.Hero.Niveau;
+        if (change && entree.SurPlace && !ExpeditionSurPlacePur.DepotAdmis(entree.Hero.Niveau, meta?.Niveau))
+        {
+            // Jamais un depot d'un niveau inferieur a celui de l'entree.
+            _journal?.LogWarning("HAVRE : hero.out de niveau {Niveau} < {Entree} a l'entree, range sans depot pour {Heros}", meta?.Niveau, entree.Hero.Niveau, entree.Hero.Nom);
+            Ranger(c.Perdus, entree.Hero.Id, octets!, null);
+            change = false;
+        }
+
         var verrou = entree.Verrou;
         if (verrou is null)
         {

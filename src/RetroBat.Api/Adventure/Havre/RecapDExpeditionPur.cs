@@ -15,15 +15,17 @@ public sealed record SortieDuHavre(string Univers, string HeroId, string Nom, st
 ///  "depth":9|null,"kills":null,"items_new":null,"quests":{"completed":["lazarus","fleshdoom"]},"deposit":"personal"}
 /// </code>
 /// <c>after</c> et <c>gained</c> ne sont donnes que si l'API lit le heros d'apres (<c>hero.json</c> d'un enregistrement de groupe) : sinon le coeur compare <c>before</c> a son heros charge
-/// (l'archive native reste opaque pour l'API). <c>kills</c> et <c>items_new</c> : le coeur les calcule seul (aucun canal ne les donne a l'API). Calculs PURS.
+/// (l'archive native reste opaque pour l'API). <c>kills</c>, <c>items_new</c> et <c>depth</c> : recopies du <c>hero.json</c> du coeur d'aventure (solo relance) quand il les donne, sinon null (le coeur cache la ligne). Calculs PURS.
 /// </summary>
 public static class RecapDExpeditionPur
 {
     public const string NomDuFichier = "recap.json";
 
     /// <summary>Le recapitulatif de l'expedition <paramref name="fin"/>, <paramref name="avant"/> etant le heros a la sortie du havre (null : inconnu), <paramref name="progression"/> le <c>progress.json</c> du coeur.</summary>
-    public static string Composer(ExpeditionFinie fin, SortieDuHavre? avant, string? progression, DateTime maintenantUtc)
+    public static string Composer(ExpeditionFinie fin, SortieDuHavre? avant, string? progression, DateTime maintenantUtc, string? heroJsonDeLAventure = null)
     {
+        // Aventure solo RELANCEE : le coeur d'aventure ecrit kills, items_new et deepest dans son hero.json (10/12) ; l'API les recopie (rien d'invente si absents).
+        var (tues, objets, objetsEnPlus, plusProfond) = ExpeditionSurPlacePur.DuHeroJsonDeLAventure(heroJsonDeLAventure);
         int? profondeur = null;
         var faites = new JsonArray();
         try
@@ -58,7 +60,12 @@ public static class RecapDExpeditionPur
             };
         }
 
-        return new JsonObject
+        if (plusProfond is { } profond)
+        {
+            profondeur = Math.Max(profondeur ?? 0, profond);
+        }
+
+        var recap = new JsonObject
         {
             ["v"] = 1,
             ["t"] = new DateTimeOffset(DateTime.SpecifyKind(maintenantUtc, DateTimeKind.Utc)).ToUnixTimeMilliseconds(),
@@ -70,11 +77,17 @@ public static class RecapDExpeditionPur
             ["after"] = apres,
             ["gained"] = gagne,
             ["depth"] = profondeur,
-            ["kills"] = null,
-            ["items_new"] = null,
+            ["kills"] = tues,
+            ["items_new"] = objets,
             ["quests"] = new JsonObject { ["completed"] = faites },
             ["deposit"] = fin.Suite,
-        }.ToJsonString();
+        };
+        if (objetsEnPlus is { } enPlus && objets is not null)
+        {
+            recap["items_more"] = enPlus;
+        }
+
+        return recap.ToJsonString();
     }
 
     /// <summary>La sortie du havre lue dans <c>hero.json</c> (avant son effacement) ; null si le heros ou son fichier est inconnu. Pur.</summary>
