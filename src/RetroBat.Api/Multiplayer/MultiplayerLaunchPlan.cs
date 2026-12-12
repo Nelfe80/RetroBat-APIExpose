@@ -235,6 +235,7 @@ public static class MultiplayerLaunchPlan
         morceaux.AddRange(RetroBat.Api.Infrastructure.NotificationsRetroArch.Arguments);
         morceaux.AddRange(ArgumentsDuTempsPartage);
         morceaux.AddRange(ArgumentsDuJeu(jeu));
+        reglagesDuLanceur = AvecLesReglagesDuCoeur(coeur, reglagesDuLanceur);
         if (reglagesDuLanceur is { Count: > 0 })
         {
             if (ReglagesRetroArch(reglagesDuLanceur) is not { } reglages)
@@ -328,6 +329,39 @@ public static class MultiplayerLaunchPlan
     /// </summary>
     internal static readonly IReadOnlyList<string> ArgumentsDuTempsPartage =
         ["-rewind", "0", "-autosave", "0", "-runahead", "0", "-fastforward_ratio", "1.000000"];
+
+    /// <summary>
+    /// LE CLAVIER DE DIABLO (12/12, retour du user du 11/12) : dans le havre, des lettres tapees dans la discussion ne
+    /// s'affichaient pas et declenchaient des raccourcis de RetroArch (o coupe le son, h remet a zero, l et espace l'avance
+    /// rapide...) : sans « game focus », RetroArch retire au coeur toute touche liee a un raccourci. Le coeur DevilutionX
+    /// NelfePlay demande le clavier (RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK) : <c>input_auto_game_focus = 2</c> (« si le coeur
+    /// le demande ») donne tout le clavier au jeu pour cette partie (havre, aventures, MULTIPLAYER), Echap compris (le menu de
+    /// Diablo). Le lanceur reecrit <c>input_auto_game_focus</c> a chaque lancement (LibRetroGenerator : 0, ou 1 avec l'option
+    /// d'ES GameFocus) avant de copier les cles <c>retroarch.*</c> de sa ligne : la valeur ne vaut que pour cette partie. Les
+    /// autres coeurs ne changent pas. Une cle deja posee par l'appelant est gardee. Pur.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string>? AvecLesReglagesDuCoeur(string coeur, IReadOnlyDictionary<string, string>? reglages)
+    {
+        if (!string.Equals(coeur, MultiplayerCoeursService.DevilutionxNelfePlay, StringComparison.Ordinal))
+        {
+            return reglages;
+        }
+
+        var tous = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (cle, valeur) in reglages ?? new Dictionary<string, string>())
+        {
+            tous[cle] = valeur;
+        }
+
+        tous.TryAdd(CleDuGameFocus, GameFocusSiLeCoeurLeDemande);
+        return tous;
+    }
+
+    /// <summary>La cle du lanceur pour le « game focus » automatique de RetroArch.</summary>
+    internal const string CleDuGameFocus = "retroarch.input_auto_game_focus";
+
+    /// <summary>AUTO_GAME_FOCUS_DETECT de RetroArch (input/input_types.h) : game focus quand le coeur demande le clavier.</summary>
+    internal const string GameFocusSiLeCoeurLeDemande = "2";
 
     /// <summary>
     /// LES REGLAGES DE RETROARCH QUE LE LANCEUR N'ECRASE PAS (26/11, emulatorLauncher 1.0.0.3744 decompile) : il reecrit
