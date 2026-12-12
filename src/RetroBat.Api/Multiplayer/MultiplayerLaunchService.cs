@@ -1393,7 +1393,9 @@ public sealed class MultiplayerLaunchService : IHostedService
         // LES SUCCES (02/12, revise V24-24) : hardcore quand aucun etat n'est charge, hors hardcore avec un depart pret, coupes en aventure.
         var succes = MultiplayerLaunchPlan.SuccesDeLaPartie(Aventure is { } pourLesSucces && pourLesSucces.EstUneAventure(room), DepartDeLaRoom(room, jeu) is not null);
         _journal.LogInformation("MULTIPLAYER : {Jeu}, succes RetroAchievements {Succes} ({Room})", jeu.Game.Id, succes, room.Room);
-        var arguments = MultiplayerLaunchPlan.Arguments(manettes, systeme, coeur, jeu.Fichier, jeuLance, lancement.Seat, netplay, joueurs, decor, reglagesDuLanceur, succes);
+        // Le clavier au jeu (Diablo, 12/12) seulement sous un RetroArch qui garde les raccourcis de la manette en game focus.
+        var arguments = MultiplayerLaunchPlan.Arguments(manettes, systeme, coeur, jeu.Fichier, jeuLance, lancement.Seat, netplay, joueurs, decor, reglagesDuLanceur, succes,
+            MultiplayerLaunchPlan.ClavierAuCoeurPossible());
         if (arguments is null)
         {
             progression?.Echouer(ProgressionDuLancement.Lanceur);

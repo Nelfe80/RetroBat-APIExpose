@@ -219,10 +219,12 @@ public static class MultiplayerLaunchPlan
     /// Les arguments du lanceur. <paramref name="netplay"/> est la partie netplay de la ligne,
     /// propre a l'hote ou a l'invite (<see cref="ArgumentsHote"/>, <see cref="ArgumentsInvite"/>).
     /// Null quand un nom n'est pas un nom (meme garde que le lancement a moteur impose). <paramref name="decor"/> : le jeu de
-    /// decor qui porte les panneaux en jeu (<see cref="MultiplayerDecor"/>), ou null.
+    /// decor qui porte les panneaux en jeu (<see cref="MultiplayerDecor"/>), ou null. <paramref name="clavierAuCoeur"/> : le RetroArch en
+    /// place garde les raccourcis de la manette en « game focus » (<see cref="ClavierAuCoeurPossible"/>) ; sans lui, rien ne change.
     /// </summary>
     public static string? Arguments(string manettes, string systeme, string coeur, string rom, MultiplayerGame jeu, int place, IEnumerable<string> netplay,
-        int joueurs = 2, string? decor = null, IReadOnlyDictionary<string, string>? reglagesDuLanceur = null, MultiplayerSucces succes = MultiplayerSucces.Coupes)
+        int joueurs = 2, string? decor = null, IReadOnlyDictionary<string, string>? reglagesDuLanceur = null, MultiplayerSucces succes = MultiplayerSucces.Coupes,
+        bool clavierAuCoeur = false)
     {
         if (!CommandsController.NomDeLanceur(systeme) || !CommandsController.NomDeLanceur(coeur))
         {
@@ -235,7 +237,7 @@ public static class MultiplayerLaunchPlan
         morceaux.AddRange(RetroBat.Api.Infrastructure.NotificationsRetroArch.Arguments);
         morceaux.AddRange(ArgumentsDuTempsPartage);
         morceaux.AddRange(ArgumentsDuJeu(jeu));
-        reglagesDuLanceur = AvecLesReglagesDuCoeur(coeur, reglagesDuLanceur);
+        reglagesDuLanceur = AvecLesReglagesDuCoeur(coeur, reglagesDuLanceur, clavierAuCoeur);
         if (reglagesDuLanceur is { Count: > 0 })
         {
             if (ReglagesRetroArch(reglagesDuLanceur) is not { } reglages)
@@ -338,11 +340,14 @@ public static class MultiplayerLaunchPlan
     /// le demande ») donne tout le clavier au jeu pour cette partie (havre, aventures, MULTIPLAYER), Echap compris (le menu de
     /// Diablo). Le lanceur reecrit <c>input_auto_game_focus</c> a chaque lancement (LibRetroGenerator : 0, ou 1 avec l'option
     /// d'ES GameFocus) avant de copier les cles <c>retroarch.*</c> de sa ligne : la valeur ne vaut que pour cette partie. Les
-    /// autres coeurs ne changent pas. Une cle deja posee par l'appelant est gardee. Pur.
+    /// autres coeurs ne changent pas. Une cle deja posee par l'appelant est gardee.
+    /// JAMAIS SANS <paramref name="clavierAuCoeur"/> (banc du 12/12) : en game focus, la 1.22.2 de l'amont ferme aussi les raccourcis
+    /// de la manette (HOTKEY + START ne quitte plus, HOTKEY + B n'ouvre plus le menu) ; seuls les exes de
+    /// <see cref="RetroBat.Api.Infrastructure.RetroArchNelfePlay.ExesQuiGardentLaManetteEnGameFocus"/> les gardent. Pur.
     /// </summary>
-    internal static IReadOnlyDictionary<string, string>? AvecLesReglagesDuCoeur(string coeur, IReadOnlyDictionary<string, string>? reglages)
+    internal static IReadOnlyDictionary<string, string>? AvecLesReglagesDuCoeur(string coeur, IReadOnlyDictionary<string, string>? reglages, bool clavierAuCoeur)
     {
-        if (!string.Equals(coeur, MultiplayerCoeursService.DevilutionxNelfePlay, StringComparison.Ordinal))
+        if (!clavierAuCoeur || !string.Equals(coeur, MultiplayerCoeursService.DevilutionxNelfePlay, StringComparison.Ordinal))
         {
             return reglages;
         }
@@ -362,6 +367,15 @@ public static class MultiplayerLaunchPlan
 
     /// <summary>AUTO_GAME_FOCUS_DETECT de RetroArch (input/input_types.h) : game focus quand le coeur demande le clavier.</summary>
     internal const string GameFocusSiLeCoeurLeDemande = "2";
+
+    /// <summary>
+    /// Le RetroArch en place garde-t-il les raccourcis de la manette en game focus ? Marque <c>.nelfeplay/build.txt</c> ET empreinte de
+    /// <c>retroarch.exe</c> dans <see cref="RetroBat.Api.Infrastructure.RetroArchNelfePlay.ExesQuiGardentLaManetteEnGameFocus"/> (meme
+    /// verification que les portes du replay, empreinte relue seulement quand l'exe change). Faux sur la stable et a toute erreur.
+    /// </summary>
+    public static bool ClavierAuCoeurPossible(string? dossierRetroArch = null)
+        => RetroBat.Api.Replay.Recording.ReplayRecorderService.RetroArchNelfePlayInstalle(dossierRetroArch,
+            RetroBat.Api.Infrastructure.RetroArchNelfePlay.ExesQuiGardentLaManetteEnGameFocus);
 
     /// <summary>
     /// LES REGLAGES DE RETROARCH QUE LE LANCEUR N'ECRASE PAS (26/11, emulatorLauncher 1.0.0.3744 decompile) : il reecrit

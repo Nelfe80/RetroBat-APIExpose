@@ -31,6 +31,15 @@ public static class RetroArchNelfePlay
     /// </summary>
     public static readonly string[] ExesQuiEnregistrentLeNetplay = [ExeNelfePlay2];
 
+    /// <summary>
+    /// LE CLAVIER AU JEU SANS PERDRE LA MANETTE (12/12, branche RetroArch nelfeplay/game-focus-manette 3fe6725) : en « game focus »,
+    /// la 1.22.2 de l'amont (stable, nelfeplay.1, nelfeplay.2, essais du netplay a chaud) ferme AUSSI les raccourcis de la manette :
+    /// HOTKEY + START ne quitte plus le jeu, HOTKEY + B n'ouvre plus le menu (banc du 12/12, temp\interieurs\game_focus). Seuls les
+    /// exes de cette liste les gardent ouverts : l'API ne donne le clavier au coeur (input_auto_game_focus) que sous l'un d'eux.
+    /// 347cf764 = exe d'ESSAI (ee04dae du netplay a chaud + le correctif), jamais livre : le nelfeplay.3 livre s'ajoutera ici.
+    /// </summary>
+    public static readonly string[] ExesQuiGardentLaManetteEnGameFocus = ["347cf7649a5a9b9c74f87180946aa0aaf1d3072e3a3aeaa771b0be96d9f41d16"];
+
     /// <summary>La seule base sur laquelle on pose : le retroarch.exe 1.22.2 du buildbot (RetroBat). Jamais de retrogradation.</summary>
     public const string Stable = "81c11b6f24932bf7918f05eee8928035bff3887335fd2a081507c75e9d94d06a";
 

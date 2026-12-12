@@ -56,7 +56,9 @@ public sealed class HavreLanceur : IHavreLanceur
             ["retroarch.sort_savefiles_enable"] = "false",
             ["retroarch.sort_savefiles_by_content_enable"] = "false",
         };
-        var arguments = MultiplayerLaunchPlan.Arguments(manettes, systeme, coeur, jeu.Fichier, jeu.Game, 1, [], 1, null, reglagesDuLanceur, MultiplayerSucces.Coupes);
+        // Le clavier au jeu (discussion du havre, 12/12) seulement sous un RetroArch qui garde les raccourcis de la manette.
+        var arguments = MultiplayerLaunchPlan.Arguments(manettes, systeme, coeur, jeu.Fichier, jeu.Game, 1, [], 1, null, reglagesDuLanceur, MultiplayerSucces.Coupes,
+            MultiplayerLaunchPlan.ClavierAuCoeurPossible());
         if (arguments is null)
         {
             _journal.LogWarning("HAVRE : lancement refuse (systeme « {Systeme} », coeur « {Coeur} »)", systeme, coeur);

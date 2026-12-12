@@ -6,7 +6,8 @@ namespace RetroBat.Api.Tests;
 /// <summary>
 /// 12/12 : le clavier de Diablo. Le coeur DevilutionX NelfePlay demande le clavier ; sans « game focus », RetroArch retirait au jeu
 /// les lettres liees a un raccourci (o coupe le son, h remet a zero...) quand le joueur tapait dans la discussion du havre. Chaque
-/// lancement du coeur (havre, aventure, MULTIPLAYER) passe <c>-retroarch.input_auto_game_focus 2</c> ; les autres coeurs, rien.
+/// lancement du coeur (havre, aventure, MULTIPLAYER) passe <c>-retroarch.input_auto_game_focus 2</c> ; les autres coeurs, rien. Seulement
+/// sous un RetroArch qui garde les raccourcis de la manette en game focus (la 1.22.2 de l'amont les ferme : on ne pourrait plus quitter).
 /// </summary>
 public class DiabloGameFocusTests
 {
@@ -26,7 +27,7 @@ public class DiabloGameFocusTests
         };
 
         var ligne = MultiplayerLaunchPlan.Arguments("", "devilutionx", "devilutionx_nelfeplay", @"E:\RetroBat\roms\devilutionx\diablo.game\DIABDAT.MPQ",
-            Diablo, 1, [], 1, null, reglages, MultiplayerSucces.Coupes)!;
+            Diablo, 1, [], 1, null, reglages, MultiplayerSucces.Coupes, clavierAuCoeur: true)!;
 
         Assert.Contains(" -retroarch.input_auto_game_focus 2 ", ligne);
         Assert.Contains(" -retroarch.savefile_directory \"E:\\RetroBat\\plugins\\APIExpose\\state\\nelfeplay\\haven\\saves\" ", ligne);
@@ -38,7 +39,8 @@ public class DiabloGameFocusTests
     {
         var netplay = MultiplayerLaunchPlan.ArgumentsHote("NELFEPLAY_player_ab12cd34", "aaaa1111", "bbbb2222", "madrid");
 
-        var ligne = MultiplayerLaunchPlan.Arguments("-p1index 0", "devilutionx", "devilutionx_nelfeplay", @"E:\r\diablo.game\DIABDAT.MPQ", Diablo, 2, netplay)!;
+        var ligne = MultiplayerLaunchPlan.Arguments("-p1index 0", "devilutionx", "devilutionx_nelfeplay", @"E:\r\diablo.game\DIABDAT.MPQ", Diablo, 2, netplay,
+            clavierAuCoeur: true)!;
 
         Assert.Contains(" -retroarch.input_auto_game_focus 2 ", ligne);
         Assert.EndsWith("-rom \"E:\\r\\diablo.game\\DIABDAT.MPQ\"", ligne);
@@ -49,12 +51,13 @@ public class DiabloGameFocusTests
     {
         var netplay = MultiplayerLaunchPlan.ArgumentsHote("NELFEPLAY_player_ab12cd34", "aaaa1111", "bbbb2222", "madrid");
 
-        var ligne = MultiplayerLaunchPlan.Arguments("-p1index 0", "fbneo", "fbneo", @"E:\RetroBat\roms\fbneo\mslug3.zip", Mslug3, 2, netplay)!;
+        var ligne = MultiplayerLaunchPlan.Arguments("-p1index 0", "fbneo", "fbneo", @"E:\RetroBat\roms\fbneo\mslug3.zip", Mslug3, 2, netplay,
+            clavierAuCoeur: true)!;
 
         Assert.DoesNotContain("game_focus", ligne);
-        Assert.Null(MultiplayerLaunchPlan.AvecLesReglagesDuCoeur("fbneo", null));
+        Assert.Null(MultiplayerLaunchPlan.AvecLesReglagesDuCoeur("fbneo", null, true));
         // le devilutionx autonome de RetroBat (exe) n'est pas notre coeur
-        Assert.Null(MultiplayerLaunchPlan.AvecLesReglagesDuCoeur("devilutionx", null));
+        Assert.Null(MultiplayerLaunchPlan.AvecLesReglagesDuCoeur("devilutionx", null, true));
     }
 
     [Fact]
@@ -62,10 +65,44 @@ public class DiabloGameFocusTests
     {
         var recus = new Dictionary<string, string>(StringComparer.Ordinal) { [MultiplayerLaunchPlan.CleDuGameFocus] = "1" };
 
-        var tous = MultiplayerLaunchPlan.AvecLesReglagesDuCoeur("devilutionx_nelfeplay", recus)!;
+        var tous = MultiplayerLaunchPlan.AvecLesReglagesDuCoeur("devilutionx_nelfeplay", recus, true)!;
 
         Assert.Equal("1", tous[MultiplayerLaunchPlan.CleDuGameFocus]);
         Assert.Single(recus);
-        Assert.Equal("2", MultiplayerLaunchPlan.AvecLesReglagesDuCoeur("devilutionx_nelfeplay", null)![MultiplayerLaunchPlan.CleDuGameFocus]);
+        Assert.Equal("2", MultiplayerLaunchPlan.AvecLesReglagesDuCoeur("devilutionx_nelfeplay", null, true)![MultiplayerLaunchPlan.CleDuGameFocus]);
+    }
+
+    [Fact]
+    public void Sous_un_RetroArch_qui_ferme_la_manette_en_game_focus_Diablo_garde_le_clavier_de_RetroArch()
+    {
+        // Banc du 12/12 : sous la 1.22.2 de l'amont, en game focus, HOTKEY + START ne quitte plus le jeu. Sans le bon exe, rien ne change.
+        var ligne = MultiplayerLaunchPlan.Arguments("", "devilutionx", "devilutionx_nelfeplay", @"E:\r\diablo.game\DIABDAT.MPQ", Diablo, 1, [])!;
+
+        Assert.DoesNotContain("game_focus", ligne);
+        Assert.Null(MultiplayerLaunchPlan.AvecLesReglagesDuCoeur("devilutionx_nelfeplay", null, false));
+    }
+
+    [Fact]
+    public void Le_bon_RetroArch_se_reconnait_a_sa_marque_et_a_son_empreinte()
+    {
+        var dossier = Path.Combine(Path.GetTempPath(), "ra-focus-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(Path.Combine(dossier, ".nelfeplay"));
+        try
+        {
+            // la stable : aucune marque
+            File.WriteAllBytes(Path.Combine(dossier, "retroarch.exe"), [1, 2, 3]);
+            Assert.False(MultiplayerLaunchPlan.ClavierAuCoeurPossible(dossier));
+            // une marque qui nomme l'exe d'essai, mais un autre exe en place
+            File.WriteAllText(Path.Combine(dossier, ".nelfeplay", "build.txt"),
+                "build=essai\nexe=" + RetroBat.Api.Infrastructure.RetroArchNelfePlay.ExesQuiGardentLaManetteEnGameFocus[0] + "\n");
+            Assert.False(MultiplayerLaunchPlan.ClavierAuCoeurPossible(dossier));
+            // les exes livres jusqu'ici (nelfeplay.1, nelfeplay.2) ferment la manette en game focus
+            Assert.DoesNotContain(RetroBat.Api.Infrastructure.RetroArchNelfePlay.ExeNelfePlay, RetroBat.Api.Infrastructure.RetroArchNelfePlay.ExesQuiGardentLaManetteEnGameFocus);
+            Assert.DoesNotContain(RetroBat.Api.Infrastructure.RetroArchNelfePlay.ExeNelfePlay2, RetroBat.Api.Infrastructure.RetroArchNelfePlay.ExesQuiGardentLaManetteEnGameFocus);
+        }
+        finally
+        {
+            try { Directory.Delete(dossier, recursive: true); } catch { }
+        }
     }
 }
