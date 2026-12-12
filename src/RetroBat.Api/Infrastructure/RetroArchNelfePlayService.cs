@@ -22,12 +22,22 @@ public static class RetroArchNelfePlay
     /// </summary>
     public const string ExeNelfePlay2 = "a1aff87f0c6f64d675709253067e6c6e3d79450c6ae777aa85e18beda48dbda2";
 
+    /// <summary>
+    /// L'exe nelfeplay.3 (12/12, branche RetroArch nelfeplay/1.22.2-nelfeplay.3 8963c71 = nelfeplay.2 + netplay a chaud
+    /// (nelfeplay/1.22.2-live ee04dae) + game focus a la manette (3fe6725) ; --version « 69a4f0e-nelfeplay.3 »), compile UNE fois et
+    /// essaye au banc sans ecran (temp\interieurs\game_focus\nelfeplay3). NON livre par outils.json : l'API le RECONNAIT (marque
+    /// build.txt + empreinte), elle ne le pose pas.
+    /// </summary>
+    public const string ExeNelfePlay3 = "7b75e33decf55976785504be25e89275ea80dc7eaab1cbbb822a1e736fd32c15";
+
     /// <summary>Les exes NelfePlay reconnus : seuls leur marque ET leur empreinte levent les portes du replay.</summary>
-    public static readonly string[] ExesConnus = [ExeNelfePlay, ExeNelfePlay2];
+    public static readonly string[] ExesConnus = [ExeNelfePlay, ExeNelfePlay2, ExeNelfePlay3];
 
     /// <summary>
     /// Les exes NelfePlay dont le replay porte les entrees de TOUS les joueurs en netplay (lot 3) : seuls ils permettent d'enregistrer
     /// le replay de l'invite. Sous le lot 1 ou la stable, le replay d'un pair netplay n'a que le port 0 : il ne se relit pas.
+    /// nelfeplay.3 porte le lot 3 mais n'est PAS ici (12/12) : le replay de l'invite et netplay_check_frames=0 attendent l'essai du
+    /// lot 3 entre deux bornes ; sous nelfeplay.3 l'API garde donc la conduite de nelfeplay.1 en netplay.
     /// </summary>
     public static readonly string[] ExesQuiEnregistrentLeNetplay = [ExeNelfePlay2];
 
@@ -36,9 +46,9 @@ public static class RetroArchNelfePlay
     /// la 1.22.2 de l'amont (stable, nelfeplay.1, nelfeplay.2, essais du netplay a chaud) ferme AUSSI les raccourcis de la manette :
     /// HOTKEY + START ne quitte plus le jeu, HOTKEY + B n'ouvre plus le menu (banc du 12/12, temp\interieurs\game_focus). Seuls les
     /// exes de cette liste les gardent ouverts : l'API ne donne le clavier au coeur (input_auto_game_focus) que sous l'un d'eux.
-    /// 347cf764 = exe d'ESSAI (ee04dae du netplay a chaud + le correctif), jamais livre : le nelfeplay.3 livre s'ajoutera ici.
+    /// 347cf764 = exe d'ESSAI (ee04dae du netplay a chaud + le correctif), jamais livre ; <see cref="ExeNelfePlay3"/> = le nelfeplay.3.
     /// </summary>
-    public static readonly string[] ExesQuiGardentLaManetteEnGameFocus = ["347cf7649a5a9b9c74f87180946aa0aaf1d3072e3a3aeaa771b0be96d9f41d16"];
+    public static readonly string[] ExesQuiGardentLaManetteEnGameFocus = ["347cf7649a5a9b9c74f87180946aa0aaf1d3072e3a3aeaa771b0be96d9f41d16", ExeNelfePlay3];
 
     /// <summary>La seule base sur laquelle on pose : le retroarch.exe 1.22.2 du buildbot (RetroBat). Jamais de retrogradation.</summary>
     public const string Stable = "81c11b6f24932bf7918f05eee8928035bff3887335fd2a081507c75e9d94d06a";

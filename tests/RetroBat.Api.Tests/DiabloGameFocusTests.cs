@@ -83,6 +83,21 @@ public class DiabloGameFocusTests
     }
 
     [Fact]
+    public void Nelfeplay_3_garde_la_manette_en_game_focus_et_leve_les_portes_sans_le_replay_de_l_invite()
+    {
+        const string n3 = RetroBat.Api.Infrastructure.RetroArchNelfePlay.ExeNelfePlay3;
+        Assert.Contains(n3, RetroBat.Api.Infrastructure.RetroArchNelfePlay.ExesQuiGardentLaManetteEnGameFocus);
+        Assert.Contains(n3, RetroBat.Api.Infrastructure.RetroArchNelfePlay.ExesConnus);
+        // le replay de l'invite netplay attend l'essai du lot 3 entre deux bornes
+        Assert.DoesNotContain(n3, RetroBat.Api.Infrastructure.RetroArchNelfePlay.ExesQuiEnregistrentLeNetplay);
+        // pose SOUS SA marque, l'API le garde ; sous la marque du lot 1, elle le retirerait (exe etranger a sa marque)
+        var etat = new RetroBat.Api.Infrastructure.EtatNelfePlay(true, false, false, true, n3, n3, true, true, true, false);
+        Assert.Equal(RetroBat.Api.Infrastructure.ActionNelfePlay.Rien, RetroBat.Api.Infrastructure.RetroArchNelfePlayService.Decider(etat));
+        Assert.Equal(RetroBat.Api.Infrastructure.ActionNelfePlay.Retirer, RetroBat.Api.Infrastructure.RetroArchNelfePlayService.Decider(
+            etat with { ExeDeLaMarque = RetroBat.Api.Infrastructure.RetroArchNelfePlay.ExeNelfePlay }));
+    }
+
+    [Fact]
     public void Le_bon_RetroArch_se_reconnait_a_sa_marque_et_a_son_empreinte()
     {
         var dossier = Path.Combine(Path.GetTempPath(), "ra-focus-" + Guid.NewGuid().ToString("N")[..8]);
