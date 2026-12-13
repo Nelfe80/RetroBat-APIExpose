@@ -495,7 +495,9 @@ public class DiabloDevilutionxTests : IDisposable
         Assert.Equal("none", options["devilutionx_nelfeplay_checkpoint"]);
         Assert.Equal("devilutionx-nelfeplay/diablo/adventure/player.ini", jeu.IdentityFile);
         Assert.False(jeu.AdmisPar(new Version(1, 9, 241)));
-        Assert.True(jeu.AdmisPar(new Version(1, 9, 242)));
+        // Le min_api suit le coeur livre (1.9.242, puis 1.9.249, 1.9.250...) : l'API EN CONSTRUCTION doit l'admettre (un Data Pack qui
+        // exigerait une API plus recente que celle qu'on livre retirerait Diablo aux bornes a jour). Avant : 1.9.242 en dur (faux des la 1.9.249).
+        Assert.True(jeu.AdmisPar(typeof(MultiplayerCatalogueStore).Assembly.GetName().Version!), $"min_api {jeu.MinApi} au-dessus de l'API construite");
     }
 
     [Fact]
