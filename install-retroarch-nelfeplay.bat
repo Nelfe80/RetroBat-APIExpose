@@ -1,9 +1,12 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 
-rem RETROARCH NELFEPLAY (lot 1, 1.22.2-nelfeplay.1) : la 1.22.2 de RetroBat plus trois correctifs de l'amont (replay des gros
-rem etats, GET_STATUS sans systemid, hote netplay contre un pair sans compression). SEUL retroarch.exe change : les DLL sont
-rem celles de RetroBat. emulatorLauncher ne lance que retroarch.exe : notre exe en prend le nom.
+rem RETROARCH NELFEPLAY (1.22.2-nelfeplay.3, livre depuis APIExpose 1.9.250 ; nelfeplay.1 de la 1.9.216 a la 1.9.249) : la 1.22.2 de
+rem RetroBat plus les trois correctifs de l'amont du lot 1 (replay des gros etats, GET_STATUS sans systemid, hote netplay contre un
+rem pair sans compression), le replay en netplay du lot 3, les commandes de netplay a chaud et le clavier au jeu (game focus) sans
+rem perdre les raccourcis de la manette. SEUL retroarch.exe change : les DLL sont celles de RetroBat. emulatorLauncher ne lance que
+rem retroarch.exe : notre exe en prend le nom. Mise a niveau depuis nelfeplay.1 : APIExpose retire l'ancien (la stable revient de
+rem la sauvegarde), puis lance ce script sur la stable.
 rem
 rem GARDES : jamais pendant une partie (tout processus retroarch*, donc aussi retroarch.patched.RETROBAT.exe et la copie du
 rem spectateur, ni emulatorLauncher) ; seulement par-dessus l'exe officiel connu (sha de la stable 1.22.2) : une RetroBat plus
@@ -15,17 +18,17 @@ rem que si la TAILLE de retroarch.exe change, et il la refait alors depuis notre
 rem La marque est NEUVE (.nelfeplay\build.txt) : jamais installe.txt, que les API 1.9.61 a 1.9.215 desinstallent en le voyant.
 rem
 rem Options : /silencieux (ni pause ni question), /blanc (dit ce qui serait fait, ne touche a rien).
-rem Sources (GPLv3) : https://github.com/Nelfe80/RetroArch/tree/v1.22.2-nelfeplay.1
+rem Sources (GPLv3) : https://github.com/Nelfe80/RetroArch/tree/v1.22.2-nelfeplay.3
 rem Codes : 0 fait ou deja fait ; 1 echec ; 2 un jeu ou RetroArch tourne ; 3 la base n'est pas la stable connue (rien pose).
 
 set "PLUGIN_DIR=%~dp0"
 for %%I in ("%PLUGIN_DIR%..\..") do set "RETROBAT_ROOT=%%~fI"
 set "RA=%RETROBAT_ROOT%\emulators\retroarch"
 set "STABLE=81c11b6f24932bf7918f05eee8928035bff3887335fd2a081507c75e9d94d06a"
-set "NOTRE=aff5d5747bbaa0e533036d025b757667ee1866417b8cf8e46e803f37ca72d0cf"
-set "BUILD=1.22.2-nelfeplay.1"
-set "SOURCES=https://github.com/Nelfe80/RetroArch/tree/v1.22.2-nelfeplay.1"
-set "EXE_SRC=%PLUGIN_DIR%tools\retroarch-nelfeplay\retroarch-1.22.2-nelfeplay.1.exe"
+set "NOTRE=7b75e33decf55976785504be25e89275ea80dc7eaab1cbbb822a1e736fd32c15"
+set "BUILD=1.22.2-nelfeplay.3"
+set "SOURCES=https://github.com/Nelfe80/RetroArch/tree/v1.22.2-nelfeplay.3"
+set "EXE_SRC=%PLUGIN_DIR%tools\retroarch-nelfeplay\retroarch-1.22.2-nelfeplay.3.exe"
 set "ESSAI="
 rem Essais : NELFEPLAY_ESSAI_DOSSIER (autre dossier de RetroArch ; + _STABLE, _NOTRE, _EXE, _BUILD, _SOURCES) ; NELFEPLAY_ESSAI_SANS_GARDE saute la garde
 rem des processus (dossiers de fabrication seulement : sur la borne, la garde reste).

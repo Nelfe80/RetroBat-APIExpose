@@ -48,14 +48,17 @@ public class OutilsHorsArchiveTests
     [Fact]
     public void L_exe_de_retroarch_nelfeplay_est_retenu_avec_son_chemin_et_repris_sur_son_empreinte()
     {
-        // 1.9.216 : le SEUL exe du lot 1 voyage par outils.json, sans version de fichier ; les sources (GPL) sont dans l'entree.
-        var outil = Assert.Single(SelfUpdateService.LireOutils($"{{\"outils\":[{Outil(RetroArchNelfePlay.CheminDeLExe, RetroArchNelfePlay.ExeNelfePlay,
-            "https://github.com/Nelfe80/RetroBat-APIExpose/releases/download/v1.9.216/retroarch-1.22.2-nelfeplay.1.exe", 18000000)}]}}", Depot));
-        Assert.Equal("tools/retroarch-nelfeplay/retroarch-1.22.2-nelfeplay.1.exe", outil.Fichier);
+        // 1.9.216 : le SEUL exe voyage par outils.json, sans version de fichier ; les sources (GPL) sont dans l'entree. 1.9.250 : nelfeplay.3.
+        var outil = Assert.Single(SelfUpdateService.LireOutils($"{{\"outils\":[{Outil(RetroArchNelfePlay.CheminDeLExe, RetroArchNelfePlay.ExeLivre,
+            "https://github.com/Nelfe80/RetroBat-APIExpose/releases/download/v1.9.250/retroarch-1.22.2-nelfeplay.3.exe", 19067818)}]}}", Depot));
+        Assert.Equal("tools/retroarch-nelfeplay/retroarch-1.22.2-nelfeplay.3.exe", outil.Fichier);
         // Un exe sans version se compare par empreinte, pas par version : EstUnExe l'exclut.
         Assert.False(SelfUpdateService.EstUnExe(outil.Fichier));
         Assert.True(SelfUpdateService.EstUnExe("NelfePlay.LiveStreaming.exe"));
-        Assert.StartsWith("https://github.com/Nelfe80/RetroArch/tree/v1.22.2-nelfeplay.1", RetroArchNelfePlay.Sources);
+        Assert.StartsWith("https://github.com/Nelfe80/RetroArch/tree/v1.22.2-nelfeplay.3", RetroArchNelfePlay.Sources);
+        // L'ancien chemin (nelfeplay.1) n'est plus admis : une borne 1.9.250 ne le reprend plus.
+        Assert.Empty(SelfUpdateService.LireOutils($"{{\"outils\":[{Outil("tools/retroarch-nelfeplay/retroarch-1.22.2-nelfeplay.1.exe", RetroArchNelfePlay.ExeNelfePlay,
+            "https://github.com/Nelfe80/RetroBat-APIExpose/releases/download/v1.9.216/retroarch-1.22.2-nelfeplay.1.exe", 18000000)}]}}", Depot));
         // Un autre chemin sous tools n'est pas prevu : il est ignore.
         Assert.Empty(SelfUpdateService.LireOutils($"{{\"outils\":[{Outil("tools/autre/x.7z", Sha,
             "https://github.com/Nelfe80/RetroBat-APIExpose/releases/download/v1/x.7z", 10)}]}}", Depot));
@@ -65,7 +68,8 @@ public class OutilsHorsArchiveTests
         string ici = "", string dansLaMarque = "", bool pret = true, bool installeur = true, bool desinstalleur = true, bool jeu = false)
         => new(auto, refus, nocturne, marque, ici, dansLaMarque, pret, installeur, desinstalleur, jeu);
 
-    private static readonly string Notre = RetroArchNelfePlay.ExeNelfePlay;
+    private static readonly string Notre = RetroArchNelfePlay.ExeLivre;
+    private static readonly string Ancien = RetroArchNelfePlay.ExeNelfePlay;
     private static readonly string Stable = RetroArchNelfePlay.Stable;
     private static readonly string Autre = new('c', 64);
 
@@ -108,6 +112,29 @@ public class OutilsHorsArchiveTests
         Assert.Equal(ActionNelfePlay.Rien, RetroArchNelfePlayService.Decider(Etat(marque: true, ici: Autre, dansLaMarque: Notre, desinstalleur: false)));
         // Option eteinte, la stable revenue : on ne repose pas, on retire la marque.
         Assert.Equal(ActionNelfePlay.Retirer, RetroArchNelfePlayService.Decider(Etat(marque: true, ici: Stable, dansLaMarque: Notre, auto: false)));
+    }
+
+    [Fact]
+    public void Nelfeplay_1_livre_avant_est_mis_a_niveau_vers_l_exe_livre()
+    {
+        // 1.9.250 : nelfeplay.1 en place sous sa marque -> retrait puis pose de nelfeplay.3, au meme releve.
+        Assert.Equal(RetroArchNelfePlay.ExeNelfePlay3, Notre);
+        Assert.Equal(ActionNelfePlay.MettreANiveau, RetroArchNelfePlayService.Decider(Etat(marque: true, ici: Ancien, dansLaMarque: Ancien)));
+        // jamais pendant une partie, ni sans notre exe pret, ni sans les deux scripts, ni option eteinte (alors retrait vers la stable)
+        Assert.Equal(ActionNelfePlay.Rien, RetroArchNelfePlayService.Decider(Etat(marque: true, ici: Ancien, dansLaMarque: Ancien, jeu: true)));
+        Assert.Equal(ActionNelfePlay.Rien, RetroArchNelfePlayService.Decider(Etat(marque: true, ici: Ancien, dansLaMarque: Ancien, pret: false)));
+        Assert.Equal(ActionNelfePlay.Rien, RetroArchNelfePlayService.Decider(Etat(marque: true, ici: Ancien, dansLaMarque: Ancien, installeur: false)));
+        Assert.Equal(ActionNelfePlay.Rien, RetroArchNelfePlayService.Decider(Etat(marque: true, ici: Ancien, dansLaMarque: Ancien, desinstalleur: false)));
+        Assert.Equal(ActionNelfePlay.Rien, RetroArchNelfePlayService.Decider(Etat(marque: true, ici: Ancien, dansLaMarque: Ancien, refus: true)));
+        Assert.Equal(ActionNelfePlay.Retirer, RetroArchNelfePlayService.Decider(Etat(marque: true, ici: Ancien, dansLaMarque: Ancien, auto: false)));
+        // apres le retrait (stable, sans marque) : la pose habituelle
+        Assert.Equal(ActionNelfePlay.Installer, RetroArchNelfePlayService.Decider(Etat(ici: Stable)));
+        // nelfeplay.2 (essai du lot 3) et un exe d'essai sous leur marque restent tels quels
+        Assert.Equal(ActionNelfePlay.Rien, RetroArchNelfePlayService.Decider(Etat(marque: true, ici: RetroArchNelfePlay.ExeNelfePlay2, dansLaMarque: RetroArchNelfePlay.ExeNelfePlay2)));
+        Assert.Equal(ActionNelfePlay.Rien, RetroArchNelfePlayService.Decider(Etat(marque: true, ici: Autre, dansLaMarque: Autre)));
+        // RetroBat a remplace nelfeplay.1 par une autre version : retrait sans restaurer, comme avant
+        Assert.Equal(ActionNelfePlay.Retirer, RetroArchNelfePlayService.Decider(Etat(marque: true, ici: Autre, dansLaMarque: Ancien)));
+        Assert.DoesNotContain(Notre, RetroArchNelfePlay.ExesAMettreANiveau);
     }
 
     [Fact]

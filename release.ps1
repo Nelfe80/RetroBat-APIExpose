@@ -275,8 +275,10 @@ Write-Host 'Construction update.7z...'
 # propres au fork), avec sa licence.
 # TGBDual Multi (29/10) : les deux Game Boy reliees lisibles par leur carte memoire (branche nelfeplay-multi du fork), avec
 # sa licence ; FBNeo Multi 32 y gagne la memoire de travail des jeux MCR-3 (Rampage).
-$exeRetroArchNelfePlay = 'tools/retroarch-nelfeplay/retroarch-1.22.2-nelfeplay.1.exe'
-$sourcesRetroArchNelfePlay = 'https://github.com/Nelfe80/RetroArch/tree/v1.22.2-nelfeplay.1'
+# 1.9.250 : nelfeplay.3 remplace nelfeplay.1 (meme chemin d'outils, autre nom de fichier ; RetroArchNelfePlay.CheminDeLExe de l'API le suit).
+$exeRetroArchNelfePlay = 'tools/retroarch-nelfeplay/retroarch-1.22.2-nelfeplay.3.exe'
+$versionRetroArchNelfePlay = '1.22.2-nelfeplay.3'
+$sourcesRetroArchNelfePlay = 'https://github.com/Nelfe80/RetroArch/tree/v1.22.2-nelfeplay.3'
 $outilsHorsArchive = @('RetroBat.Api.Diagnostic.exe', 'NelfePlay.LiveStreaming.exe',
     'tools/cores/mgba_splitscreen_libretro.dll', 'tools/cores/mgba_splitscreen_libretro.info',
     'tools/cores/mednafen_ngp_link_libretro.dll', 'tools/cores/mednafen_ngp_link_libretro.info',
@@ -553,7 +555,7 @@ foreach ($nomOutil in $outilsHorsArchive) {
                   elseif ($nomOutil -like 'tools/playerdeck/*') { $versionDuDeck }
                   # Les fichiers du vocal (DLL, notices, Krisp) portent la version de leur exe : un lot, une version.
                   elseif ($fichiersDuVocal -contains $nomOutil) { $versionDuVocal }
-                  elseif ($nomOutil -eq $exeRetroArchNelfePlay) { '1.22.2-nelfeplay.1' }
+                  elseif ($nomOutil -eq $exeRetroArchNelfePlay) { $versionRetroArchNelfePlay }
                   else { ($nomActif -replace '^.*?(\d{4})-(\d{2})-(\d{2}).*$', '$1.$2.$3') }
         sha256  = $shaOutil
         taille  = $fichierOutil.Length

@@ -32,8 +32,9 @@ public sealed class ReplayNetplayTests
         Assert.Equal("a1aff87f0c6f64d675709253067e6c6e3d79450c6ae777aa85e18beda48dbda2", RetroArchNelfePlay.ExeNelfePlay2);
         Assert.DoesNotContain(RetroArchNelfePlay.ExeNelfePlay, RetroArchNelfePlay.ExesQuiEnregistrentLeNetplay);
         Assert.Contains(RetroArchNelfePlay.ExeNelfePlay2, RetroArchNelfePlay.ExesQuiEnregistrentLeNetplay);
-        // L'exe livre reste le lot 1 : outils.json n'est pas touche avant l'essai entre deux bornes.
-        Assert.EndsWith("nelfeplay.1.exe", RetroArchNelfePlay.CheminDeLExe);
+        // L'exe livre est nelfeplay.3 depuis la 1.9.250 (lot 3 compris), mais le replay de l'invite attend l'essai entre deux bornes.
+        Assert.EndsWith("nelfeplay.3.exe", RetroArchNelfePlay.CheminDeLExe);
+        Assert.DoesNotContain(RetroArchNelfePlay.ExeLivre, RetroArchNelfePlay.ExesQuiEnregistrentLeNetplay);
     }
 
     [Fact]

@@ -9,10 +9,14 @@ namespace RetroBat.Api.Infrastructure;
 /// <summary>Les chemins et les empreintes de RetroArch NelfePlay, relatifs au dossier d'APIExpose ou de RetroArch.</summary>
 public static class RetroArchNelfePlay
 {
-    /// <summary>L'exe du lot 1, livre par outils.json (SEUL fichier : les DLL sont celles de RetroBat).</summary>
-    public const string CheminDeLExe = "tools/retroarch-nelfeplay/retroarch-1.22.2-nelfeplay.1.exe";
+    /// <summary>
+    /// L'exe LIVRE par outils.json (SEUL fichier : les DLL sont celles de RetroBat). 1.9.216 a 1.9.249 : le lot 1 (nelfeplay.1) ;
+    /// depuis la 1.9.250 : nelfeplay.3 (<see cref="ExeLivre"/>). L'ancien fichier tools/retroarch-nelfeplay/retroarch-1.22.2-nelfeplay.1.exe
+    /// reste sur le disque des bornes, plus rien ne le lit.
+    /// </summary>
+    public const string CheminDeLExe = "tools/retroarch-nelfeplay/retroarch-1.22.2-nelfeplay.3.exe";
 
-    /// <summary>L'empreinte de cet exe, celle qui a ete essayee au banc (aucune signature : l'empreinte epinglee fait foi).</summary>
+    /// <summary>L'exe du lot 1 (1.22.2-nelfeplay.1), livre de la 1.9.216 a la 1.9.249 : reconnu, et remplace par <see cref="ExeLivre"/> (mise a niveau).</summary>
     public const string ExeNelfePlay = "aff5d5747bbaa0e533036d025b757667ee1866417b8cf8e46e803f37ca72d0cf";
 
     /// <summary>
@@ -25,10 +29,20 @@ public static class RetroArchNelfePlay
     /// <summary>
     /// L'exe nelfeplay.3 (12/12, branche RetroArch nelfeplay/1.22.2-nelfeplay.3 8963c71 = nelfeplay.2 + netplay a chaud
     /// (nelfeplay/1.22.2-live ee04dae) + game focus a la manette (3fe6725) ; --version « 69a4f0e-nelfeplay.3 »), compile UNE fois et
-    /// essaye au banc sans ecran (temp\interieurs\game_focus\nelfeplay3). NON livre par outils.json : l'API le RECONNAIT (marque
-    /// build.txt + empreinte), elle ne le pose pas.
+    /// essaye au banc sans ecran (temp\interieurs\game_focus\nelfeplay3), puis sur la borne du user (12-13/12). LIVRE par outils.json
+    /// depuis la 1.9.250 (<see cref="ExeLivre"/>).
     /// </summary>
     public const string ExeNelfePlay3 = "7b75e33decf55976785504be25e89275ea80dc7eaab1cbbb822a1e736fd32c15";
+
+    /// <summary>L'empreinte de l'exe livre (<see cref="CheminDeLExe"/>), celle qui a ete essayee (aucune signature : l'empreinte epinglee fait foi).</summary>
+    public const string ExeLivre = ExeNelfePlay3;
+
+    /// <summary>
+    /// MISE A NIVEAU (1.9.250) : un exe NelfePlay LIVRE avant, en place sous SA marque, est remplace par <see cref="ExeLivre"/> : retrait propre
+    /// (la stable revient de la sauvegarde), puis pose sur la stable, au meme releve, hors partie. Seul nelfeplay.1 (le seul livre) ; nelfeplay.2
+    /// et les exes d'essai poses a la main restent tels quels.
+    /// </summary>
+    public static readonly string[] ExesAMettreANiveau = [ExeNelfePlay];
 
     /// <summary>Les exes NelfePlay reconnus : seuls leur marque ET leur empreinte levent les portes du replay.</summary>
     public static readonly string[] ExesConnus = [ExeNelfePlay, ExeNelfePlay2, ExeNelfePlay3];
@@ -53,8 +67,8 @@ public static class RetroArchNelfePlay
     /// <summary>La seule base sur laquelle on pose : le retroarch.exe 1.22.2 du buildbot (RetroBat). Jamais de retrogradation.</summary>
     public const string Stable = "81c11b6f24932bf7918f05eee8928035bff3887335fd2a081507c75e9d94d06a";
 
-    /// <summary>Les sources correspondantes (GPLv3), a fournir avec l'exe : fork et tag.</summary>
-    public const string Sources = "https://github.com/Nelfe80/RetroArch/tree/v1.22.2-nelfeplay.1";
+    /// <summary>Les sources correspondantes (GPLv3) de l'exe livre, a fournir avec lui : fork et tag.</summary>
+    public const string Sources = "https://github.com/Nelfe80/RetroArch/tree/v1.22.2-nelfeplay.3";
 
     public const string Installeur = "install-retroarch-nelfeplay.bat";
 
@@ -148,7 +162,7 @@ public static class RetroArchNelfePlay
 }
 
 /// <summary>Ce que le service doit faire a ce releve.</summary>
-public enum ActionNelfePlay { Rien, Installer, Retirer, RetirerLaNocturne }
+public enum ActionNelfePlay { Rien, Installer, Retirer, RetirerLaNocturne, MettreANiveau }
 
 /// <summary>Ce que le disque dit, ce que le joueur a choisi : l'entree de la decision. Tout est lu avant, rien ici ne touche au disque.</summary>
 public readonly record struct EtatNelfePlay(
@@ -234,6 +248,8 @@ public sealed class RetroArchNelfePlayService : BackgroundService
     /// celui qu'elle nomme, on le garde (option allumee) ou on remet la stable (option eteinte) ; sinon RetroBat est passe par la :
     /// on se retire sans rien restaurer, et le meme releve repose si la nouvelle base est la stable. Sans marque : on pose si
     /// l'option est allumee, rien de refuse, notre exe pret (empreinte relue) ET la base exactement la stable connue.
+    /// MISE A NIVEAU (1.9.250) : un exe livre avant (<see cref="RetroArchNelfePlay.ExesAMettreANiveau"/>) en place sous sa marque, option allumee,
+    /// notre exe pret et les deux scripts la : retrait (la stable revient) puis pose de l'exe livre, au meme releve.
     /// </summary>
     internal static ActionNelfePlay Decider(EtatNelfePlay e)
     {
@@ -244,6 +260,11 @@ public sealed class RetroArchNelfePlayService : BackgroundService
             && string.Equals(e.ExeEnPlace, RetroArchNelfePlay.Stable, StringComparison.OrdinalIgnoreCase);
         if (e.Marque)
         {
+            if (enPlace && e.AutoInstall && !e.Refus && e.NotreExePret && e.InstalleurPresent && e.DesinstalleurPresent
+                && RetroArchNelfePlay.ExesAMettreANiveau.Contains(e.ExeDeLaMarque, StringComparer.OrdinalIgnoreCase))
+            {
+                return ActionNelfePlay.MettreANiveau;
+            }
             if (enPlace) return !e.AutoInstall && e.DesinstalleurPresent ? ActionNelfePlay.Retirer : ActionNelfePlay.Rien;
             // La stable est revenue sous notre marque : l'installeur ecarte l'ancienne sauvegarde et repose tout seul.
             if (peutPoser) return ActionNelfePlay.Installer;
@@ -279,6 +300,23 @@ public sealed class RetroArchNelfePlayService : BackgroundService
                     _journal.LogInformation("RetroArch NelfePlay : pose de {Exe} sur la stable 1.22.2 (aucun jeu ne tourne). Sources : {Sources}.",
                         RetroArchNelfePlay.CheminDeLExe, RetroArchNelfePlay.Sources);
                     await LancerEtJournaliserAsync(RetroArchNelfePlay.Installeur, "/silencieux", racine, "installation", ct).ConfigureAwait(false);
+                    break;
+                case ActionNelfePlay.MettreANiveau:
+                    // Deux scripts deja prouves : le retrait remet la stable (sauvegarde verifiee), puis la pose habituelle sur la stable.
+                    _journal.LogInformation("RetroArch NelfePlay : mise a niveau de l'exe livre avant ({Ancien}) vers {Exe} (aucun jeu ne tourne) : retrait, puis pose sur la stable. Sources : {Sources}.",
+                        etat.ExeDeLaMarque.Length >= 8 ? etat.ExeDeLaMarque[..8] : etat.ExeDeLaMarque, RetroArchNelfePlay.CheminDeLExe, RetroArchNelfePlay.Sources);
+                    if (await LancerEtJournaliserAsync(RetroArchNelfePlay.Desinstalleur, "/silencieux /annulation", racine, "retrait avant la mise a niveau", ct).ConfigureAwait(false) == 0)
+                    {
+                        var apres = LireLEtat(racine, dossierRetroArch);
+                        if (Decider(apres) == ActionNelfePlay.Installer)
+                        {
+                            await LancerEtJournaliserAsync(RetroArchNelfePlay.Installeur, "/silencieux", racine, "pose de la mise a niveau", ct).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            _journal.LogWarning("RetroArch NelfePlay : apres le retrait, la pose n'est pas possible ({Action}) : nouvel essai au prochain releve.", Decider(apres));
+                        }
+                    }
                     break;
                 case ActionNelfePlay.Retirer:
                     _journal.LogInformation(etat.AutoInstall
@@ -328,7 +366,7 @@ public sealed class RetroArchNelfePlayService : BackgroundService
         }
     }
 
-    private async Task LancerEtJournaliserAsync(string script, string arguments, string racine, string nom, CancellationToken ct)
+    private async Task<int> LancerEtJournaliserAsync(string script, string arguments, string racine, string nom, CancellationToken ct)
     {
         var (code, texte) = await LancerAsync(Path.Combine(racine, script), arguments, racine, ct).ConfigureAwait(false);
         if (code == 0) _journal.LogInformation("RetroArch NelfePlay : {Operation} faite ({Sortie}).", nom, texte);
@@ -337,6 +375,7 @@ public sealed class RetroArchNelfePlayService : BackgroundService
             _pasAvant = DateTime.UtcNow + ApresUnEchec;
             _journal.LogWarning("RetroArch NelfePlay : {Operation} non faite (code {Code}) : {Sortie}. Nouvel essai dans 30 min.", nom, code, texte);
         }
+        return code;
     }
 
     /// <summary>Lit le disque (empreintes comprises) et les reglages ; ce qui ne se lit pas vaut « absent ».</summary>
@@ -355,7 +394,7 @@ public sealed class RetroArchNelfePlayService : BackgroundService
         catch (IOException) { }
         var notre = Path.Combine(racine, RetroArchNelfePlay.CheminDeLExe.Replace('/', Path.DirectorySeparatorChar));
         var notrePret = false;
-        try { notrePret = !unJeuTourne && File.Exists(notre) && string.Equals(RetroArchNelfePlay.Sha256De(notre), RetroArchNelfePlay.ExeNelfePlay, StringComparison.OrdinalIgnoreCase); }
+        try { notrePret = !unJeuTourne && File.Exists(notre) && string.Equals(RetroArchNelfePlay.Sha256De(notre), RetroArchNelfePlay.ExeLivre, StringComparison.OrdinalIgnoreCase); }
         catch (IOException) { }
         return new EtatNelfePlay(
             _configuration.GetValue("ApiExpose:RetroArchNelfePlay:AutoInstall", true),
