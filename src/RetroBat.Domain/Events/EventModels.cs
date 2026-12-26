@@ -35,6 +35,10 @@ public class MameOutputEvent
 /// </summary>
 public class MameSignal
 {
+    // Same representation in arcade deltas and snapshots. No extra event on the bus.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public MsopOutput? Msop => MsopOutput.Parse(Key);
+
     /// <example>genout5</example>
     public string Key { get; set; } = string.Empty;
     /// <example>1</example>

@@ -102,15 +102,28 @@ public class MameOutputsProvider : IProvider
                 using var stream = client.GetStream();
                 using var reader = new StreamReader(stream, Encoding.UTF8);
 
-                while (!token.IsCancellationRequested && client.Connected)
+                // MAME can terminate a signal with CR alone. ReadLineAsync can
+                // wait for the next signal to decide whether LF follows it.
+                var buffer = new char[1024];
+                var line = new StringBuilder();
+                bool overflow = false;
+                int count;
+                while ((count = await reader.ReadAsync(buffer.AsMemory(), token)) > 0)
                 {
-                    var line = await reader.ReadLineAsync(token);
-                    if (line == null) break;
-
-                    if (string.IsNullOrWhiteSpace(line)) continue;
-
-                    ProcessLine(line);
+                    for (int i = 0; i < count; i++)
+                    {
+                        var c = buffer[i];
+                        if (c is '\r' or '\n')
+                        {
+                            if (!overflow && line.Length > 0) ProcessLine(line.ToString());
+                            line.Clear();
+                            overflow = false;
+                        }
+                        else if (line.Length < 4096) line.Append(c);
+                        else overflow = true;
+                    }
                 }
+                if (!overflow && line.Length > 0) ProcessLine(line.ToString());
             }
             catch (OperationCanceledException)
             {
@@ -200,7 +213,18 @@ public class MameOutputsProvider : IProvider
             return;
         }
 
-        if (int.TryParse(rawValue, out var val))
+        if (key.Equals("mame_stop", StringComparison.OrdinalIgnoreCase))
+        {
+            lock (_stateLock)
+            {
+                _machineName = string.Empty;
+                _signals.Clear();
+                _announcedSignals.Clear();
+            }
+            return;
+        }
+
+        if (key.Length > 0 && int.TryParse(rawValue, out var val))
         {
             var discoveredNow = false;
 
