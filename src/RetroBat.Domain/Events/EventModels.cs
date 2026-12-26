@@ -39,6 +39,11 @@ public class MameSignal
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public MsopOutput? Msop => MsopOutput.Parse(Key);
 
+    [System.Text.Json.Serialization.JsonPropertyName("uShoot")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public UShootOutput? UShoot { get; set; }
+
+
     /// <example>genout5</example>
     public string Key { get; set; } = string.Empty;
     /// <example>1</example>

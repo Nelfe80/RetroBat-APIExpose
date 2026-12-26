@@ -15,16 +15,20 @@ public class MameStartupConfigHostedService : IHostedService
     public MameStartupConfigHostedService(
         ILogger<MameStartupConfigHostedService> logger,
         ApiExposeRuntimeOptionsService runtimeOptions,
-        IEsSettingsStore settingsStore)
+        IEsSettingsStore settingsStore,
+        RetroBat.Providers.MameOutputs.MsopOptions? relay = null)
     {
         _logger = logger;
         _runtimeOptions = runtimeOptions;
         _settingsStore = settingsStore;
+        _keepOutput = relay?.Enabled == true;
     }
+
+    private readonly bool _keepOutput;
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        if (_runtimeOptions.IsMameOutputsEnabled())
+        if (!_keepOutput && _runtimeOptions.IsMameOutputsEnabled())
         {
             EnsureSetting(RetroBatPaths.MameIniPath, "output", "network");
             EnsureSetting(RetroBatPaths.EmulatorMameIniPath, "output", "network");

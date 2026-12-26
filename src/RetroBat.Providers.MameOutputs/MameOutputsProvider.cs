@@ -6,8 +6,10 @@ using RetroBat.Domain.Interfaces;
 
 namespace RetroBat.Providers.MameOutputs;
 
-public class MameOutputsProvider : IProvider
+public partial class MameOutputsProvider : IProvider
 {
+    private readonly bool _uShoot;
+    private string NetworkSource => _uShoot ? "ushoot.network" : "mame.network";
     private readonly IEventBus _eventBus;
     private readonly ILogger<MameOutputsProvider>? _logger;
     private CancellationTokenSource? _cts;
@@ -15,21 +17,24 @@ public class MameOutputsProvider : IProvider
     private readonly object _stateLock = new();
     private readonly Dictionary<string, MameSignal> _signals = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _announcedSignals = new(StringComparer.OrdinalIgnoreCase);
+    private string _networkRom = "";
     private string _machineName = string.Empty;
     private bool _hadActiveConnection;
     private bool _waitingForServerLogged;
     private bool _serverUnavailableLogged;
 
-    public MameOutputsProvider(IEventBus eventBus, ILogger<MameOutputsProvider>? logger = null)
+    public MameOutputsProvider(IEventBus eventBus, ILogger<MameOutputsProvider>? logger = null, MsopOptions? msop = null, bool uShoot = false)
     {
         _eventBus = eventBus;
+        _uShoot = uShoot;
         _logger = logger;
+        _msop = msop ?? new();
     }
 
     public Task StartAsync(CancellationToken cancellationToken = default)
     {
         _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _workerTask = RunAsync(_cts.Token);
+        _workerTask = Task.WhenAll(RunAsync(_cts.Token), ListenAsync(_cts.Token));
         _logger?.LogInformation("MameOutputsProvider started in client mode for 127.0.0.1:8000");
         return Task.CompletedTask;
     }
@@ -64,14 +69,14 @@ public class MameOutputsProvider : IProvider
         {
             return new MameOutputEvent
             {
-                Source = "mame.network",
-                Port = 8000,
+                Source = _direct ? "msop.relay" : NetworkSource,
+                Port = _direct ? _port : 8000,
                 MachineName = _machineName,
                 Signals = _signals.Values
                     .OrderBy(s => s.Key, StringComparer.OrdinalIgnoreCase)
                     .Select(s => new MameSignal
                     {
-                        Key = s.Key,
+                        Key = s.Key, UShoot = s.UShoot,
                         Value = s.Value,
                         Ts = s.Ts
                     })
@@ -99,31 +104,15 @@ public class MameOutputsProvider : IProvider
                 _waitingForServerLogged = false;
                 _serverUnavailableLogged = false;
 
-                using var stream = client.GetStream();
-                using var reader = new StreamReader(stream, Encoding.UTF8);
-
-                // MAME can terminate a signal with CR alone. ReadLineAsync can
-                // wait for the next signal to decide whether LF follows it.
-                var buffer = new char[1024];
-                var line = new StringBuilder();
-                bool overflow = false;
-                int count;
-                while ((count = await reader.ReadAsync(buffer.AsMemory(), token)) > 0)
+                try { await ReadFramesAsync(client,false,token); }
+                finally
                 {
-                    for (int i = 0; i < count; i++)
+                    lock (_inputLock)
                     {
-                        var c = buffer[i];
-                        if (c is '\r' or '\n')
-                        {
-                            if (!overflow && line.Length > 0) ProcessLine(line.ToString());
-                            line.Clear();
-                            overflow = false;
-                        }
-                        else if (line.Length < 4096) line.Append(c);
-                        else overflow = true;
+                        _networkRom = "";
+                        if (_uShoot && !_direct) ProcessLine("mame_stop = 1",false);
                     }
                 }
-                if (!overflow && line.Length > 0) ProcessLine(line.ToString());
             }
             catch (OperationCanceledException)
             {
@@ -177,7 +166,38 @@ public class MameOutputsProvider : IProvider
         }
     }
 
-    private void ProcessLine(string line)
+    private readonly object _inputLock = new();
+
+    private async Task ReadFramesAsync(TcpClient client, bool direct, CancellationToken token)
+    {
+        using var stream = client.GetStream();
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+
+        // MAME can terminate a signal with CR alone. ReadLineAsync can
+        // wait for the next signal to decide whether LF follows it.
+        var buffer = new char[1024];
+        var line = new StringBuilder();
+        bool overflow = false;
+        int count;
+        while ((count = await reader.ReadAsync(buffer.AsMemory(), token)) > 0)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var c = buffer[i];
+                if (c is '\r' or '\n')
+                {
+                    if (!overflow && line.Length > 0) lock (_inputLock) ProcessLine(line.ToString(),direct);
+                    line.Clear();
+                    overflow = false;
+                }
+                else if (line.Length < 4096) line.Append(c);
+                else overflow = true;
+            }
+        }
+        if (!overflow && line.Length > 0) lock (_inputLock) ProcessLine(line.ToString(),direct);
+    }
+
+    private void ProcessLine(string line, bool direct)
     {
         var parts = line.Split('=', 2);
         if (parts.Length != 2)
@@ -188,10 +208,27 @@ public class MameOutputsProvider : IProvider
         var key = parts[0].Trim();
         var rawValue = parts[1].Trim();
 
-        if (key.Equals("mame_start", StringComparison.OrdinalIgnoreCase))
+        bool start = key.Equals("mame_start", StringComparison.OrdinalIgnoreCase);
+        bool stop = key.Equals("mame_stop", StringComparison.OrdinalIgnoreCase);
+        if (!direct && start && rawValue == "___empty")
+        {
+            start = false;
+            stop = true;
+        }
+        // A live relay owns the session. Network may complement it only for the same ROM.
+        if (!direct && start) _networkRom = rawValue;
+        if (!direct && stop) _networkRom = "";
+        if (!direct && _direct && (start || stop || _networkRom != _machineName)) return;
+        if (direct && !start && !_direct) return;
+        string source = direct ? "msop.relay" : NetworkSource;
+        int port = direct ? _port : 8000;
+        if (start)
         {
             lock (_stateLock)
             {
+                bool sameNetworkGame = direct && !_direct && rawValue == _machineName;
+                _direct = direct;
+                if (sameNetworkGame) return;
                 _machineName = rawValue;
                 _signals.Clear();
                 _announcedSignals.Clear();
@@ -204,8 +241,7 @@ public class MameOutputsProvider : IProvider
                 Type = "mame.session.started",
                 Payload = new
                 {
-                    source = "mame.network",
-                    port = 8000,
+                    source, port,
                     machineName = rawValue,
                     ts = DateTime.Now
                 }
@@ -213,10 +249,11 @@ public class MameOutputsProvider : IProvider
             return;
         }
 
-        if (key.Equals("mame_stop", StringComparison.OrdinalIgnoreCase))
+        if (stop)
         {
             lock (_stateLock)
             {
+                _direct = false;
                 _machineName = string.Empty;
                 _signals.Clear();
                 _announcedSignals.Clear();
@@ -226,12 +263,14 @@ public class MameOutputsProvider : IProvider
 
         if (key.Length > 0 && int.TryParse(rawValue, out var val))
         {
+            if (!direct && _uShoot && _networkRom == "") return;
+            var metadata = !direct && _uShoot ? UShootOutput.Parse(key) : null;
             var discoveredNow = false;
 
             lock (_stateLock)
             {
                 discoveredNow = _announcedSignals.Add(key);
-                _signals[key] = new MameSignal { Key = key, Value = val, Ts = DateTime.Now };
+                _signals[key] = new MameSignal { Key = key, Value = val, UShoot = metadata, Ts = DateTime.Now };
             }
 
             if (discoveredNow)
@@ -241,12 +280,12 @@ public class MameOutputsProvider : IProvider
 
             var payload = new MameOutputEvent
             {
-                Source = "mame.network",
-                Port = 8000,
+                Source = source,
+                Port = port,
                 MachineName = GetMachineName(),
                 Signals = new List<MameSignal>
                 {
-                    new MameSignal { Key = key, Value = val, Ts = DateTime.Now }
+                    new MameSignal { Key = key, Value = val, UShoot = metadata, Ts = DateTime.Now }
                 }
             };
 

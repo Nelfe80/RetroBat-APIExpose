@@ -21,6 +21,10 @@ public class OutputsController : ControllerBase
         _providers = providers;
     }
 
+    [HttpGet("msop")]
+    public IActionResult GetMsopStatus() =>
+        Ok(_providers.OfType<MameOutputsProvider>().FirstOrDefault()?.RelayStatus);
+
     /// <summary>
     /// Returns the latest in-memory snapshot of MAME network outputs.
     /// </summary>

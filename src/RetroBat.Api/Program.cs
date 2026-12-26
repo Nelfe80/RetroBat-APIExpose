@@ -847,7 +847,15 @@ builder.Services.AddSingleton<IProvider, GameSessionEventLogProvider>();
 // et passer par la liste des IProvider pour retrouver celui-la serait fragile.
 builder.Services.AddSingleton<MameLuaIngameProvider>();
 builder.Services.AddSingleton<IProvider>(sp => sp.GetRequiredService<MameLuaIngameProvider>());
-builder.Services.AddSingleton<IProvider, MameOutputsProvider>();
+var relayOptions = builder.Configuration.GetSection("ApiExpose:GameEventsManager:MsopRelay");
+builder.Services.AddSingleton(new MsopOptions(
+    bool.TryParse(relayOptions["Enabled"], out var relayEnabled) && relayEnabled,
+    relayOptions["Manifest"] ?? Path.Combine(RetroBatPaths.RetroBatRoot,"emulators","mame","plugins","stateoutput","plugin.json"),
+    int.TryParse(relayOptions["Port"], out var relayPort) ? relayPort : 0));
+builder.Services.AddSingleton<IProvider>(sp => new MameOutputsProvider(
+    sp.GetRequiredService<IEventBus>(), sp.GetRequiredService<ILogger<MameOutputsProvider>>(),
+    sp.GetRequiredService<MsopOptions>(),
+    string.Equals(builder.Configuration["ApiExpose:GameEventsManager:NetworkSource"], "UShoot", StringComparison.OrdinalIgnoreCase)));
 builder.Services.AddSingleton<IProvider>(sp => sp.GetRequiredService<IngameGameplayStateService>());
 builder.Services.AddSingleton<IProvider>(sp => sp.GetRequiredService<RetroAchievementsService>());
 builder.Services.AddSingleton<IProvider, LiveScoreAggregatorProvider>();
